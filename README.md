@@ -73,6 +73,7 @@ Mở http://127.0.0.1:8000
 Đây là bản MVP kiểu push-to-talk: bạn nói xong, nhấn dừng, hệ thống mới chạy STT → LLM → TTS. Nó chưa phải full-duplex streaming. Bản này ưu tiên dễ cài và ổn định trên Mac.
 
 Để nâng cấp realtime:
+
 1. Thêm VAD để tự chốt câu khi im lặng 500–800 ms.
 2. Gửi audio frame qua WebSocket thay vì đợi MediaRecorder dừng.
 3. Stream token Ollama và gom thành câu ngắn.
@@ -99,8 +100,7 @@ english_tutor_local/
 ├── .env.example
 ├── README.md
 ├── voice/
-│   ├── reference.wav       # bạn tự thêm
-│   └── reference.txt       # bạn tự thêm
+│   └── reference.wav       # bạn tự thêm
 ├── outputs/
 └── static/
     └── index.html
