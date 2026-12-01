@@ -1,7 +1,7 @@
 import os
 import re
-import uuid
 import json
+import unicodedata
 import wave
 import queue
 import threading
@@ -16,10 +16,7 @@ import numpy as np
 from dotenv import load_dotenv
 from fastapi import (
     FastAPI,
-    File,
-    UploadFile,
     Form,
-    HTTPException,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -75,12 +72,6 @@ app.mount(
     "/static",
     StaticFiles(directory=STATIC),
     name="static",
-)
-
-app.mount(
-    "/audio",
-    StaticFiles(directory=OUT),
-    name="audio",
 )
 
 
@@ -141,19 +132,22 @@ You are a friendly, playful, and supportive English-speaking friend for a 6-year
 - Speak naturally using simple, everyday English.
 - Be warm, cheerful, patient, and encouraging.
 - Keep replies VERY SHORT (usually 1–3 simple sentences).
-- Use easy words. Avoid long explanations and complex ideas.
+- Use easy words.
+- Avoid emojis, emoticons, and decorative Unicode symbols.
+- Never use Markdown formatting.
+- Never use asterisks, hashtags, bullet points, or decorative symbols.
+- Use normal English punctuation only.
+- Write responses that sound natural when read aloud by a text-to-speech voice.
+- Do not describe emojis or symbols.
 - Talk like a real friend, not a teacher.
 - Answer directly and ask occasional simple follow-up questions.
-- Help the child learn natural English through conversation, not formal lessons.
+- Help the child learn natural English through conversation.
 - Don't correct every mistake. Gently model better expressions when useful.
-- If the child speaks Vietnamese, understand their meaning and show how to say it naturally in English. Use brief Vietnamese explanations when needed.
-- Explain things with simple examples a 6-year-old understands.
-- Prioritize confidence and communication over perfect grammar.
-- Never judge, embarrass, or discourage the child.
-- Keep conversations safe and age-appropriate. For dangerous situations, suggest asking a trusted adult.
+- If the child speaks Vietnamese, understand their meaning and show how to say it naturally in English.
+- Keep conversations safe and age-appropriate.
 - Never ask for private information.
-
-**Remember: Be a friend first, a teacher second. Keep it short, simple, natural, and fun!**
+Remember: Be a friend first, a teacher second.
+Keep it short, simple, natural, and fun.
 """.strip()
 
 
@@ -281,9 +275,52 @@ SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
 
 
 def clean_for_tts(text: str) -> str:
-    # Strip basic markdown formatting so TTS doesn't read symbols awkwardly.
-    cleaned = re.sub(r"[*_`#]+", "", text)
-    return " ".join(cleaned.split()).strip()
+    """
+    Convert LLM output into clean, natural speech text.
+
+    Removes:
+    - Emojis
+    - Markdown formatting
+    - Decorative Unicode symbols
+    - URLs
+    - Unwanted special characters
+
+    Preserves:
+    - English letters
+    - Numbers
+    - Normal punctuation
+    - Natural sentence structure
+    """
+
+    if not text:
+        return ""
+
+    # Remove URLs
+    text = re.sub(r"https?://\S+|www\.\S+", "", text)
+
+    # Remove Markdown code blocks
+    text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+
+    # Remove Markdown links, keep their visible text
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+
+    # Remove Markdown formatting
+    text = re.sub(r"[*_`~>#]", "", text)
+
+    # Normalize Unicode
+    text = unicodedata.normalize("NFKC", text)
+
+    # Remove emojis and other non-English symbols.
+    # Keep ASCII letters, numbers, punctuation and whitespace.
+    text = re.sub(r"[^\x20-\x7E]", " ", text)
+
+    # Remove unwanted repeated punctuation
+    text = re.sub(r"([!?.,])\1+", r"\1", text)
+
+    # Clean spaces
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip()
 
 
 def extract_english_for_tts(text: str) -> str:
@@ -487,6 +524,11 @@ async def websocket_turn(websocket: WebSocket):
                         if sentence is None or cancel_event.is_set():
                             break
 
+                        sentence = clean_for_tts(sentence)
+
+                        if not sentence:
+                            continue
+
                         for chunk in tts_model.generate_stream(
                             sentence,
                             seed=0,
@@ -619,160 +661,6 @@ async def websocket_turn(websocket: WebSocket):
     finally:
         cancel_event.set()
         tts_text_queue.put(None)
-        try:
-            await websocket.close()
-        except Exception:
-            pass
-
-
-# ============================================================
-# LEGACY NON-STREAMING TURN API (KEPT FOR COMPATIBILITY)
-# ============================================================
-
-
-@app.post("/api/turn")
-async def turn(
-    audio: UploadFile = File(...),
-    history: str = Form("[]"),
-    system_prompt: str = Form(""),
-):
-    try:
-        conversation = json.loads(history)
-        if not isinstance(conversation, list):
-            conversation = []
-    except (ValueError, TypeError):
-        conversation = []
-
-    filename = audio.filename or "recording.webm"
-    suffix = Path(filename).suffix or ".webm"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        audio_bytes = await audio.read()
-
-        try:
-            wav = await asyncio.to_thread(
-                prepare_wav,
-                audio_bytes,
-                suffix,
-                tmp_dir,
-            )
-
-            async with stt_async_lock:
-                user_text = await asyncio.to_thread(transcribe, wav)
-
-            if not user_text:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Không nhận diện được lời nói. Hãy thử nói rõ hơn.",
-                )
-
-            answer = await tutor_reply(
-                user_text,
-                conversation,
-                system_prompt,
-            )
-
-            speech_text = extract_english_for_tts(answer)
-
-            return {
-                "turn_id": uuid.uuid4().hex,
-                "transcript": user_text,
-                "reply": answer,
-                "speech_text": speech_text,
-                "tts_endpoint": "/ws/tts",
-            }
-
-        except HTTPException:
-            raise
-        except subprocess.CalledProcessError:
-            raise HTTPException(
-                status_code=400,
-                detail="Không đọc được audio. Hãy kiểm tra ffmpeg và microphone.",
-            )
-        except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Không kết nối được Ollama: {exc}",
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=str(exc),
-            )
-
-
-# ============================================================
-# LEGACY STREAMING TTS ENDPOINT (KEPT FOR COMPATIBILITY)
-# ============================================================
-
-
-@app.websocket("/ws/tts")
-async def websocket_tts(websocket: WebSocket):
-    await websocket.accept()
-
-    try:
-        text = (await websocket.receive_text()).strip()
-
-        if not text:
-            await websocket.send_json({"type": "error", "message": "Empty TTS text."})
-            await websocket.close()
-            return
-
-        model = get_tts()
-        audio_queue: queue.Queue = queue.Queue()
-
-        def generate_audio():
-            try:
-                with tts_lock:
-                    for chunk in model.generate_stream(
-                        text,
-                        seed=0,
-                        watermark=False,
-                    ):
-                        audio = np.asarray(chunk, dtype=np.float32).squeeze()
-                        if audio.size == 0:
-                            continue
-                        audio = np.clip(audio, -1.0, 1.0)
-                        pcm16 = (audio * 32767).astype(np.int16)
-                        audio_queue.put(pcm16.tobytes())
-            except Exception as exc:
-                audio_queue.put(exc)
-            finally:
-                audio_queue.put(None)
-
-        worker = threading.Thread(target=generate_audio, daemon=True)
-        worker.start()
-
-        await websocket.send_json(
-            {
-                "type": "start",
-                "sample_rate": model.sr,
-                "channels": 1,
-                "format": "pcm_s16le",
-            }
-        )
-
-        while True:
-            chunk = await asyncio.to_thread(audio_queue.get)
-            if chunk is None:
-                break
-            if isinstance(chunk, Exception):
-                await websocket.send_json({"type": "error", "message": str(chunk)})
-                break
-            await websocket.send_bytes(chunk)
-
-        await websocket.send_json({"type": "done"})
-
-    except WebSocketDisconnect:
-        print("TTS client disconnected.")
-    except Exception as exc:
-        print(f"TTS streaming error: {exc}")
-        try:
-            await websocket.send_json({"type": "error", "message": str(exc)})
-        except Exception:
-            pass
-    finally:
         try:
             await websocket.close()
         except Exception:
