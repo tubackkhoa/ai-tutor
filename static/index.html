@@ -2,7 +2,10 @@
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#f5f7fb" />
     <title>Local AI English Tutor</title>
 
@@ -27,7 +30,23 @@
       body {
         margin: 0;
         min-height: 100vh;
-        padding: 24px 16px;
+        min-height: 100dvh;
+        padding: max(14px, env(safe-area-inset-top))
+          max(10px, env(safe-area-inset-right))
+          max(18px, env(safe-area-inset-bottom))
+          max(10px, env(safe-area-inset-left));
+        -webkit-text-size-adjust: 100%;
+        overscroll-behavior-y: contain;
+      }
+
+      button,
+      input,
+      textarea {
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      button {
+        touch-action: manipulation;
       }
 
       button {
@@ -474,7 +493,10 @@
 
       @media (max-width: 520px) {
         body {
-          padding: 14px 10px;
+          padding: max(10px, env(safe-area-inset-top))
+            max(8px, env(safe-area-inset-right))
+            max(14px, env(safe-area-inset-bottom))
+            max(8px, env(safe-area-inset-left));
         }
         .card {
           padding: 16px;
@@ -484,8 +506,34 @@
           font-size: 19px;
         }
         .mic-button {
-          width: 78px;
-          height: 78px;
+          width: 82px;
+          height: 82px;
+          font-size: 30px;
+          touch-action: manipulation;
+        }
+        .actions {
+          gap: 10px;
+        }
+        .secondary,
+        .primary-sm {
+          min-height: 42px;
+        }
+        .settings-bar {
+          align-items: stretch;
+          gap: 12px;
+        }
+        .setting-item {
+          min-height: 34px;
+        }
+        .setting-item input[type='range'] {
+          width: min(34vw, 120px);
+        }
+        .conversation {
+          max-height: min(42vh, 360px);
+          -webkit-overflow-scrolling: touch;
+        }
+        .tts-area {
+          padding: 12px;
         }
       }
     </style>
@@ -677,6 +725,10 @@
       let turnWs = null;
 
       let ttsAudioContext = null;
+      let ttsAudioUnlockPromise = null;
+      let audioUnlockAttempted = false;
+      let pageIsVisible = !document.hidden;
+      let interruptionNoticeShown = false;
       let nextStartTime = 0;
       let activeSources = new Set();
       let ttsFinished = false;
@@ -1018,22 +1070,50 @@
         silenceDurationMs = 0;
       }
 
+      function microphoneErrorMessage(error) {
+        const name = error?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          return 'Bạn đã chặn quyền microphone. Hãy mở cài đặt trang web trong Safari, cho phép Microphone rồi tải lại trang.';
+        }
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          return 'Không tìm thấy microphone trên thiết bị.';
+        }
+        if (name === 'NotReadableError' || name === 'TrackStartError') {
+          return 'Microphone đang được ứng dụng khác sử dụng hoặc không thể khởi động. Hãy đóng ứng dụng đang dùng mic rồi thử lại.';
+        }
+        if (name === 'OverconstrainedError') {
+          return 'Thiết bị không hỗ trợ cấu hình microphone yêu cầu. Hãy thử lại với cấu hình âm thanh mặc định.';
+        }
+        if (!window.isSecureContext) {
+          return 'Microphone cần HTTPS (hoặc localhost). Hãy mở ứng dụng bằng địa chỉ HTTPS.';
+        }
+        return (
+          error?.message ||
+          'Không thể truy cập microphone. Hãy kiểm tra quyền Microphone của Safari.'
+        );
+      }
+
       async function startSession() {
         if (sessionActive) return;
 
         try {
-          if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error(
-              'Trình duyệt không hỗ trợ microphone hoặc cần HTTPS/localhost.'
-            );
+          if (
+            !window.isSecureContext ||
+            !navigator.mediaDevices?.getUserMedia
+          ) {
+            throw new Error('MICROPHONE_SECURE_CONTEXT_REQUIRED');
           }
+
+          // The session button is a user gesture. Unlock output audio here too,
+          // before any asynchronous network response can arrive.
+          unlockTTSAudioFromGesture();
 
           mediaStream = await navigator.mediaDevices.getUserMedia({
             audio: {
-              channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
+              channelCount: { ideal: 1 },
+              echoCancellation: { ideal: true },
+              noiseSuppression: { ideal: true },
+              autoGainControl: { ideal: true }
             }
           });
 
@@ -1045,6 +1125,11 @@
           }
 
           await micAudioContext.resume();
+          if (micAudioContext.state !== 'running') {
+            throw new Error(
+              'Safari chưa thể khởi động xử lý âm thanh. Hãy chạm nút micro để thử lại.'
+            );
+          }
 
           const source = micAudioContext.createMediaStreamSource(mediaStream);
           micGainNode = micAudioContext.createGain();
@@ -1069,8 +1154,11 @@
               const blobUrl = URL.createObjectURL(
                 new Blob([workletCode], { type: 'application/javascript' })
               );
-              await micAudioContext.audioWorklet.addModule(blobUrl);
-              URL.revokeObjectURL(blobUrl);
+              try {
+                await micAudioContext.audioWorklet.addModule(blobUrl);
+              } finally {
+                URL.revokeObjectURL(blobUrl);
+              }
 
               micWorkletNode = new AudioWorkletNode(
                 micAudioContext,
@@ -1113,10 +1201,12 @@
           refreshSessionUI();
         } catch (error) {
           stopSession();
-          setStatus(
-            'Không truy cập được microphone: ' + error.message,
-            'error'
-          );
+          const message =
+            error?.message === 'MICROPHONE_SECURE_CONTEXT_REQUIRED'
+              ? 'Microphone cần HTTPS (hoặc localhost) và trình duyệt hỗ trợ getUserMedia.'
+              : microphoneErrorMessage(error);
+          setStatus(message, 'error');
+          recordHint.textContent = message;
         }
       }
 
@@ -1125,7 +1215,7 @@
         micPaused = false;
 
         abortActiveTurn();
-        stopStreamingAudio();
+        stopStreamingAudio(true);
 
         if (micWorkletNode) {
           micWorkletNode.disconnect();
@@ -1154,7 +1244,14 @@
       }
 
       function processMicFrame(rawFrame, sampleRate) {
-        if (!sessionActive || micPaused || !rawFrame || !rawFrame.length)
+        if (
+          !sessionActive ||
+          micPaused ||
+          !pageIsVisible ||
+          document.hidden ||
+          !rawFrame ||
+          !rawFrame.length
+        )
           return;
 
         const chunk16k = downsampleTo16k(rawFrame, sampleRate);
@@ -1296,7 +1393,7 @@
         }
       }
 
-      function sendTurnStreaming(wavBuffer) {
+      function sendTurnStreaming(wavBuffer, retryAttempt = 0) {
         abortActiveTurn();
         stopStreamingAudio();
 
@@ -1315,9 +1412,20 @@
         let streamedText = '';
         let userTranscript = '';
         let ttsInitialized = false;
+        let wsOpened = false;
+        let connectTimeout = setTimeout(() => {
+          if (
+            seq === currentTurnSeq &&
+            ws.readyState === WebSocket.CONNECTING
+          ) {
+            ws.close();
+          }
+        }, 12000);
 
         ws.onopen = () => {
           if (seq !== currentTurnSeq) return;
+          wsOpened = true;
+          clearTimeout(connectTimeout);
 
           ws.send(
             JSON.stringify({
@@ -1340,7 +1448,14 @@
             return;
           }
 
-          const msg = JSON.parse(event.data);
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch (error) {
+            console.error('Invalid WebSocket message:', error);
+            setStatus('Dữ liệu phản hồi từ máy chủ không hợp lệ.', 'error');
+            return;
+          }
 
           if (msg.type === 'empty_transcript') {
             isProcessingTurn = false;
@@ -1393,11 +1508,23 @@
           }
 
           if (msg.type === 'tts_start') {
-            ttsInitialized = true;
-            await initStreamingAudio(msg.sample_rate || 24000);
-            isAISpeaking = true;
-            setStatus('AI đang trả lời bằng giọng nói...', 'busy');
-            refreshSessionUI();
+            try {
+              await initStreamingAudio(msg.sample_rate || 24000);
+              ttsInitialized = true;
+              isAISpeaking = true;
+              setStatus('AI đang trả lời bằng giọng nói...', 'busy');
+              refreshSessionUI();
+            } catch (error) {
+              isProcessingTurn = false;
+              isAISpeaking = false;
+              setStatus(
+                error?.message ||
+                  'Không thể khởi động phát âm thanh trên Safari.',
+                'error'
+              );
+              ttsState.textContent = 'Hãy chạm nút micro để bật lại âm thanh';
+              refreshSessionUI();
+            }
             return;
           }
 
@@ -1430,15 +1557,47 @@
         ws.onerror = () => {
           if (seq !== currentTurnSeq) return;
           isProcessingTurn = false;
-          setStatus('Lỗi kết nối WebSocket.', 'error');
+          setStatus(
+            'Lỗi kết nối WebSocket. Kiểm tra mạng và backend rồi thử lại.',
+            'error'
+          );
           refreshSessionUI();
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
+          clearTimeout(connectTimeout);
           if (seq !== currentTurnSeq) return;
+          if (turnWs === ws) turnWs = null;
+          const turnHadStarted = Boolean(
+            userTranscript || streamedText || ttsInitialized
+          );
           isProcessingTurn = false;
+          if (!wsOpened && retryAttempt < 1 && sessionActive) {
+            setStatus(
+              'Mất kết nối lúc bắt đầu. Đang thử kết nối lại...',
+              'busy'
+            );
+            setTimeout(() => {
+              if (sessionActive && seq === currentTurnSeq) {
+                sendTurnStreaming(wavBuffer, retryAttempt + 1);
+              }
+            }, 400);
+            refreshSessionUI();
+            return;
+          }
           if (!ttsInitialized && isAISpeaking) {
             onTTSFullyEnded();
+          }
+          if (
+            !event.wasClean &&
+            !ttsFinished &&
+            (!turnHadStarted || wsOpened) &&
+            sessionActive
+          ) {
+            setStatus(
+              'Kết nối bị gián đoạn. Hãy nói lại để gửi lượt mới.',
+              'error'
+            );
           }
           refreshSessionUI();
         };
@@ -1448,16 +1607,47 @@
       // STREAMING TTS AUDIO PLAYBACK
       // ======================================================
 
-      async function initStreamingAudio(sampleRate) {
-        stopStreamingAudio();
+      function ensureTTSAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx)
+          throw new Error('Trình duyệt không hỗ trợ Web Audio API.');
+        if (!ttsAudioContext || ttsAudioContext.state === 'closed') {
+          ttsAudioContext = new AudioCtx();
+        }
+        return ttsAudioContext;
+      }
 
-        ttsAudioContext = new (
-          window.AudioContext || window.webkitAudioContext
-        )();
-        await ttsAudioContext.resume();
+      // Call synchronously from the microphone button's click gesture. Safari
+      // may reject later playback if the output context was not unlocked here.
+      function unlockTTSAudioFromGesture() {
+        audioUnlockAttempted = true;
+        try {
+          const context = ensureTTSAudioContext();
+          if (context.state !== 'running') {
+            ttsAudioUnlockPromise = context.resume().catch((error) => {
+              console.warn('Could not unlock TTS audio yet:', error);
+            });
+          }
+        } catch (error) {
+          console.warn('TTS audio is unavailable:', error);
+        }
+      }
+
+      async function initStreamingAudio(sampleRate) {
+        // Stop queued buffers but keep the unlocked AudioContext alive.
+        stopStreamingAudio(false);
+        const context = ensureTTSAudioContext();
+        if (context.state !== 'running') {
+          await context.resume();
+        }
+        if (context.state !== 'running') {
+          throw new Error(
+            'Safari đang chặn phát âm thanh. Hãy chạm nút micro rồi thử lại.'
+          );
+        }
 
         ttsSampleRate = sampleRate || 24000;
-        nextStartTime = ttsAudioContext.currentTime + 0.08;
+        nextStartTime = context.currentTime + 0.08;
 
         ttsFinished = false;
         ttsTotalDuration = 0;
@@ -1468,8 +1658,18 @@
         stopAudioBtn.disabled = false;
       }
 
-      function playPCMChunk(arrayBuffer) {
-        if (!ttsAudioContext) return;
+      async function playPCMChunk(arrayBuffer) {
+        if (!ttsAudioContext || ttsAudioContext.state === 'closed') return;
+        if (ttsAudioContext.state !== 'running') {
+          try {
+            await ttsAudioContext.resume();
+          } catch (error) {
+            console.warn('Could not resume TTS playback:', error);
+            ttsState.textContent = 'Chạm nút micro để bật lại âm thanh';
+            return;
+          }
+        }
+        if (ttsAudioContext.state !== 'running') return;
 
         const pcm16 = new Int16Array(arrayBuffer);
         if (!pcm16.length) return;
@@ -1524,11 +1724,8 @@
         ttsProgress.style.width = '100%';
         stopAudioBtn.disabled = true;
 
-        if (ttsAudioContext) {
-          ttsAudioContext.close().catch(() => {});
-          ttsAudioContext = null;
-        }
-
+        // Keep the output context alive. iOS Safari is more reliable when the
+        // same user-unlocked context is reused for every streamed response.
         onTTSFullyEnded();
       }
 
@@ -1545,7 +1742,7 @@
         refreshSessionUI();
       }
 
-      function stopStreamingAudio() {
+      function stopStreamingAudio(closeContext = false) {
         activeSources.forEach((source) => {
           try {
             source.stop();
@@ -1553,7 +1750,7 @@
         });
         activeSources.clear();
 
-        if (ttsAudioContext) {
+        if (closeContext && ttsAudioContext) {
           ttsAudioContext.close().catch(() => {});
           ttsAudioContext = null;
         }
@@ -1565,6 +1762,70 @@
       }
 
       // ======================================================
+      // IOS SAFARI LIFECYCLE / AUDIO INTERRUPTIONS
+      // ======================================================
+
+      document.addEventListener('visibilitychange', async () => {
+        pageIsVisible = !document.hidden;
+        if (!pageIsVisible) {
+          // Avoid sending partial speech captured while Safari is backgrounded.
+          resetVadBuffers();
+          interruptionNoticeShown = true;
+          return;
+        }
+
+        if (!sessionActive) return;
+        const audioTrack = mediaStream?.getAudioTracks?.()[0];
+        if (!audioTrack || audioTrack.readyState !== 'live') {
+          setStatus(
+            'Microphone đã bị ngắt khi Safari ở nền. Hãy dừng và bắt đầu lại phiên.',
+            'error'
+          );
+          recordHint.textContent =
+            'iPhone có thể ngắt microphone khi chuyển ứng dụng hoặc khóa màn hình.';
+          return;
+        }
+
+        try {
+          if (micAudioContext && micAudioContext.state !== 'running') {
+            await micAudioContext.resume();
+          }
+          if (ttsAudioContext && ttsAudioContext.state === 'suspended') {
+            await ttsAudioContext.resume();
+          }
+          if (micAudioContext?.state !== 'running') {
+            setStatus(
+              'Safari đã tạm dừng âm thanh. Chạm nút micro để tiếp tục phiên.',
+              'error'
+            );
+          } else {
+            setStatus(
+              'Đã quay lại phiên. Hãy nói tiếng Anh tự nhiên.',
+              'listening'
+            );
+          }
+        } catch (error) {
+          setStatus(
+            'Không thể khôi phục âm thanh tự động. Hãy chạm nút micro để thử lại.',
+            'error'
+          );
+        }
+        if (interruptionNoticeShown) {
+          interruptionNoticeShown = false;
+          refreshSessionUI();
+        }
+      });
+
+      window.addEventListener('pageshow', () => {
+        pageIsVisible = true;
+      });
+
+      window.addEventListener('pagehide', () => {
+        pageIsVisible = false;
+        resetVadBuffers();
+      });
+
+      // ======================================================
       // BUTTON EVENTS
       // ======================================================
 
@@ -1572,6 +1833,7 @@
         if (sessionActive) {
           stopSession();
         } else {
+          unlockTTSAudioFromGesture();
           startSession();
         }
       });
@@ -1619,6 +1881,10 @@
 
       window.addEventListener('beforeunload', () => {
         stopSession();
+        if (ttsAudioContext && ttsAudioContext.state !== 'closed') {
+          ttsAudioContext.close().catch(() => {});
+          ttsAudioContext = null;
+        }
       });
     </script>
   </body>
