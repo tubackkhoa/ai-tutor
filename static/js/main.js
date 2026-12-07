@@ -1,14 +1,24 @@
 import { MicrophoneCapture, microphoneErrorMessage } from './audio/capture.js';
 import { PcmPlayback } from './audio/playback.js';
 import { VadDetector } from './audio/vad.js';
+import { CameraManager, cameraErrorMessage } from './camera/manager.js';
+import { VisualContextCache } from './camera/context.js';
+import {
+  attachmentDataUrl,
+  imageFileToAttachment
+} from './camera/upload.js';
+import { MemoryClient } from './memory/client.js';
 import { ConversationStore, PromptStore } from './state/store.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
+import { observeLiveFrame } from './transport/vision_api.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
-const conversation = new ConversationStore();
+const conversation = new ConversationStore({ storage: window.localStorage });
 const prompts = new PromptStore();
 const vad = new VadDetector();
+const memoryClient = new MemoryClient();
+const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
 
 let sessionActive = false;
 let micPaused = false;
@@ -17,6 +27,7 @@ let isAISpeaking = false;
 let echoGuardUntil = 0;
 let pageIsVisible = !document.hidden;
 let interruptionNoticeShown = false;
+let retryAllowed = false;
 
 let currentUserTranscript = '';
 let currentStreamedText = '';
@@ -24,6 +35,12 @@ let currentUserBubble = null;
 let currentAiBubble = null;
 let currentTtsInitialized = false;
 let currentTtsFinished = false;
+let pendingAttachment = null;
+let pendingVision = null;
+let uploadForVision = false;
+let liveVisualContext = null;
+let liveVisualUpdatedAt = null;
+let liveVisionBusy = false;
 
 const playback = new PcmPlayback({
   onProgress: (percent) => view.setTtsProgress(percent),
@@ -31,15 +48,25 @@ const playback = new PcmPlayback({
 });
 
 const capture = new MicrophoneCapture(processMicFrame);
+const camera = new CameraManager({
+  video: view.cameraPreview,
+  onModeChange: handleCameraModeChange,
+  onLiveFrame: handleLiveVisionFrame,
+  onError: (error) => {
+    view.setCameraState(camera.mode, cameraErrorMessage(error));
+  }
+});
 
 const turnSocket = new TurnSocketClient({
-  shouldRetry: () => sessionActive,
+  shouldRetry: () => retryAllowed,
   onRetry: () => {
     view.setStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
     refreshSessionUI();
   },
   onEmptyTranscript: () => {
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
     if (sessionActive) {
       view.setStatus(
         'Phiên đang bật. Hãy nói tiếng Anh tự nhiên.',
@@ -72,6 +99,8 @@ const turnSocket = new TurnSocketClient({
 
     conversation.appendTurn(currentUserTranscript, finalReply);
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
     refreshSessionUI();
   },
   onTtsStart: async (sampleRate) => {
@@ -101,6 +130,8 @@ const turnSocket = new TurnSocketClient({
   },
   onTtsDone: () => {
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
     currentTtsFinished = true;
     if (currentTtsInitialized) {
       view.setTtsState('Đã tạo xong audio');
@@ -118,6 +149,12 @@ const turnSocket = new TurnSocketClient({
     }
 
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
+    view.hideVisionPrompt();
+    if (currentAiBubble && currentAiBubble.textContent === '...') {
+      currentAiBubble.textContent = `Không thể trả lời: ${message}`;
+    }
     view.setStatus(`Lỗi: ${message}`, 'error');
     refreshSessionUI();
   },
@@ -125,8 +162,11 @@ const turnSocket = new TurnSocketClient({
     console.error('Invalid WebSocket message:', error);
     view.setStatus('Dữ liệu phản hồi từ máy chủ không hợp lệ.', 'error');
   },
+  onVisionRequest: handleVisionRequest,
   onSocketError: () => {
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
     view.setStatus(
       'Lỗi kết nối WebSocket. Kiểm tra mạng và backend rồi thử lại.',
       'error'
@@ -135,6 +175,9 @@ const turnSocket = new TurnSocketClient({
   },
   onClose: ({ wasClean, opened, turnHadStarted }) => {
     isProcessingTurn = false;
+    retryAllowed = false;
+    view.setTextBusy(false);
+    clearPendingVisionRequest();
     if (!currentTtsInitialized && isAISpeaking) {
       onTTSFullyEnded();
     }
@@ -169,6 +212,9 @@ async function checkBackend() {
     const response = await fetch('/api/health');
     if (!response.ok) throw new Error('Backend unavailable');
     const data = await response.json();
+    if (data.visual_context_ttl_seconds) {
+      visualContext.ttlMs = data.visual_context_ttl_seconds * 1000;
+    }
 
     if (data.default_system_prompt) {
       prompts.setDefault(data.default_system_prompt);
@@ -176,8 +222,11 @@ async function checkBackend() {
       view.updatePromptBadge(prompts.isCustom);
     }
 
-    if (!data.ollama) {
-      view.setStatus('Chưa kết nối được Ollama.', 'error');
+    if (!(data.llm ?? data.ollama)) {
+      view.setStatus(
+        `Chưa kết nối được ${data.llm_provider || 'LLM'} (${data.llm_model || 'unknown model'}).`,
+        'error'
+      );
     } else if (!data.voice_files_present) {
       view.setStatus('Ollama OK, nhưng thiếu voice/reference.wav.', 'error');
     } else {
@@ -185,6 +234,199 @@ async function checkBackend() {
     }
   } catch (_) {
     view.setStatus('Không kết nối được backend.', 'error');
+  }
+}
+
+function handleCameraModeChange(mode) {
+  const labels = {
+    off: 'Camera đang tắt. Không có khung hình nào được gửi.',
+    ready: 'Camera sẵn sàng cục bộ. Chỉ chụp khi hội thoại cần hình ảnh.',
+    live: 'Live Vision đang gửi các khung hình đã chọn để phân tích.'
+  };
+  view.setCameraState(mode, labels[mode]);
+  if (mode === 'off') {
+    visualContext.clear();
+    liveVisualContext = null;
+    liveVisualUpdatedAt = null;
+  }
+}
+
+async function enableCameraReady() {
+  try {
+    await camera.enableReady();
+    view.setStatus('Camera Ready. Camera chỉ chụp khi bạn hỏi về hình ảnh.');
+  } catch (error) {
+    view.setStatus(cameraErrorMessage(error), 'error');
+  }
+}
+
+async function enableLiveVision() {
+  try {
+    const interval = Number(view.liveVisionInterval.value);
+    await camera.enableLive(interval);
+    view.setStatus(
+      `Live Vision đang bật. Phân tích khung hình thay đổi mỗi ${interval} giây.`,
+      'busy'
+    );
+  } catch (error) {
+    view.setStatus(cameraErrorMessage(error), 'error');
+  }
+}
+
+async function disableCamera() {
+  await camera.disable();
+  liveVisualContext = null;
+  liveVisualUpdatedAt = null;
+  view.setStatus('Đã tắt camera và xóa bộ nhớ khung hình tạm thời.');
+}
+
+async function handleLiveVisionFrame(frame) {
+  visualContext.add(frame);
+  if (liveVisionBusy) return;
+  liveVisionBusy = true;
+  try {
+    const observation = await observeLiveFrame({
+      conversationId: conversation.id,
+      image: frame,
+      question:
+        'Describe the important visible details briefly and accurately.',
+      priorContext: liveVisualContext
+    });
+    liveVisualContext = observation.summary;
+    liveVisualUpdatedAt = observation.captured_at;
+    view.setCameraState(
+      'live',
+      `Live Vision vừa phân tích ${new Date(
+        observation.captured_at
+      ).toLocaleTimeString()}: ${observation.summary}`
+    );
+  } catch (error) {
+    view.setCameraState(
+      'live',
+      `Live Vision gặp lỗi: ${error.message}`
+    );
+  } finally {
+    liveVisionBusy = false;
+  }
+}
+
+async function captureForVisionRequest(request) {
+  if (!camera.isReady()) {
+    await camera.enableReady();
+  }
+  const frame = camera.capture({ source: 'camera', maxWidth: 960 });
+  const images = [frame].slice(0, request.max_images || 1);
+  visualContext.add(images);
+  return images;
+}
+
+async function handleVisionRequest(request) {
+  const cached = visualContext.select({
+    preferRecent: request.prefer_recent,
+    maxAgeMs: request.max_age_ms,
+    maxImages: request.max_images
+  });
+  if (cached.length) {
+    turnSocket.respondToVision(request.request_id, { images: cached });
+    return;
+  }
+
+  if (camera.isReady()) {
+    try {
+      const images = await captureForVisionRequest(request);
+      turnSocket.respondToVision(request.request_id, { images });
+      return;
+    } catch (error) {
+      view.setStatus(cameraErrorMessage(error), 'error');
+    }
+  }
+
+  view.showVisionPrompt(
+    `${request.message} ${request.reason || ''}`.trim()
+  );
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      finishPendingVision(
+        [],
+        'Hết thời gian chờ ảnh. Hãy thử lại với Camera Ready hoặc ảnh tải lên.'
+      );
+    }, Math.max(5000, (request.timeout_seconds || 30) * 1000 - 3000));
+    pendingVision = { request, resolve, timeout };
+  });
+}
+
+function finishPendingVision(images, unavailableReason = null) {
+  if (!pendingVision) return;
+  const pending = pendingVision;
+  pendingVision = null;
+  clearTimeout(pending.timeout);
+  view.hideVisionPrompt();
+  try {
+    turnSocket.respondToVision(pending.request.request_id, {
+      images,
+      unavailableReason
+    });
+  } catch (_) {}
+  pending.resolve();
+}
+
+function clearPendingVisionRequest() {
+  if (!pendingVision) return;
+  clearTimeout(pendingVision.timeout);
+  pendingVision.resolve();
+  pendingVision = null;
+  view.hideVisionPrompt();
+}
+
+async function handleImageUpload(file) {
+  if (!file) return;
+  try {
+    const attachment = await imageFileToAttachment(file);
+    visualContext.add(attachment);
+    if (uploadForVision && pendingVision) {
+      finishPendingVision([attachment]);
+    } else {
+      pendingAttachment = attachment;
+      view.setPendingImage(attachment, attachmentDataUrl(attachment));
+    }
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  } finally {
+    uploadForVision = false;
+    view.imageUploadInput.value = '';
+  }
+}
+
+async function loadMemories() {
+  try {
+    const items = await memoryClient.list();
+    view.renderMemories(items, {
+      onEdit: editMemory,
+      onDelete: deleteMemory
+    });
+  } catch (error) {
+    view.memoryList.textContent = error.message;
+  }
+}
+
+async function editMemory(memory) {
+  const text = window.prompt('Chỉnh sửa ký ức:', memory.text);
+  if (!text || text.trim() === memory.text) return;
+  try {
+    await memoryClient.update(memory.id, { text: text.trim() });
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+}
+
+async function deleteMemory(memory) {
+  if (!window.confirm(`Xóa ký ức này?\n\n${memory.text}`)) return;
+  try {
+    await memoryClient.delete(memory.id);
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
   }
 }
 
@@ -283,6 +525,51 @@ function commitUtterance(force = false) {
 }
 
 function sendTurnStreaming(wavBuffer) {
+  const attachments = consumePendingAttachment();
+  const supplementalText = view.messageInput.value.trim();
+  if (supplementalText) view.messageInput.value = '';
+  beginTurn({
+    inputMode: 'audio',
+    text: supplementalText || null,
+    audio: wavBuffer,
+    filename: 'vad.wav',
+    attachments,
+    status: 'Đang nhận diện giọng nói...'
+  });
+}
+
+function sendTextTurn() {
+  const text = view.messageInput.value.trim();
+  const attachments = consumePendingAttachment();
+  if (!text && !attachments.length) return;
+  if (isProcessingTurn) return;
+
+  playback.unlockFromGesture();
+  view.messageInput.value = '';
+  beginTurn({
+    inputMode: 'text',
+    text: text || 'What is this?',
+    audio: null,
+    attachments,
+    status: 'Đang xử lý tin nhắn...'
+  });
+}
+
+function consumePendingAttachment() {
+  const attachments = pendingAttachment ? [pendingAttachment] : [];
+  pendingAttachment = null;
+  view.setPendingImage(null);
+  return attachments;
+}
+
+function beginTurn({
+  inputMode,
+  text,
+  audio,
+  filename = null,
+  attachments,
+  status
+}) {
   abortActiveTurn();
   playback.stop(false);
 
@@ -293,20 +580,49 @@ function sendTurnStreaming(wavBuffer) {
   currentTtsInitialized = false;
   currentTtsFinished = false;
   isProcessingTurn = true;
+  retryAllowed = true;
 
-  view.setStatus('Đang nhận diện giọng nói...', 'busy');
+  view.setTextBusy(true);
+  view.setStatus(status, 'busy');
   refreshSessionUI();
+  const currentLiveContext = freshLiveVisualContext();
   turnSocket.start({
+    inputMode,
+    text,
     history: conversation.history,
     systemPrompt: prompts.requestPrompt,
-    audio: wavBuffer,
-    filename: 'vad.wav'
+    audio,
+    filename,
+    conversationId: conversation.id,
+    attachments,
+    cameraMode: camera.mode,
+    liveVisualContext: currentLiveContext?.text || null,
+    liveVisualUpdatedAt: currentLiveContext?.timestamp || null
   });
+}
+
+function freshLiveVisualContext() {
+  if (
+    !liveVisualContext ||
+    !liveVisualUpdatedAt ||
+    Date.now() - liveVisualUpdatedAt > 90000
+  ) {
+    liveVisualContext = null;
+    liveVisualUpdatedAt = null;
+    return null;
+  }
+  return {
+    text: liveVisualContext,
+    timestamp: liveVisualUpdatedAt
+  };
 }
 
 function abortActiveTurn() {
   turnSocket.abort();
   isProcessingTurn = false;
+  retryAllowed = false;
+  view.setTextBusy(false);
+  clearPendingVisionRequest();
 }
 
 function onTTSFullyEnded() {
@@ -363,6 +679,68 @@ view.sensitivitySlider.addEventListener('input', () => {
 
 view.bargeInToggle.addEventListener('change', refreshSessionUI);
 
+view.cameraReadyBtn.addEventListener('click', enableCameraReady);
+view.cameraLiveBtn.addEventListener('click', enableLiveVision);
+view.cameraOffBtn.addEventListener('click', disableCamera);
+view.liveVisionInterval.addEventListener('change', () => {
+  camera.setLiveInterval(Number(view.liveVisionInterval.value));
+});
+
+view.imageUploadInput.addEventListener('change', (event) => {
+  handleImageUpload(event.target.files?.[0]);
+});
+
+view.removeImageBtn.addEventListener('click', () => {
+  pendingAttachment = null;
+  view.setPendingImage(null);
+});
+
+view.captureVisionBtn.addEventListener('click', async () => {
+  if (!pendingVision) return;
+  try {
+    const images = await captureForVisionRequest(pendingVision.request);
+    finishPendingVision(images);
+  } catch (error) {
+    view.setStatus(cameraErrorMessage(error), 'error');
+  }
+});
+
+view.uploadVisionBtn.addEventListener('click', () => {
+  uploadForVision = true;
+  view.imageUploadInput.click();
+});
+
+view.dismissVisionBtn.addEventListener('click', () => {
+  finishPendingVision(
+    [],
+    'Người dùng đã bỏ qua yêu cầu hình ảnh.'
+  );
+});
+
+view.textComposer.addEventListener('submit', (event) => {
+  event.preventDefault();
+  sendTextTurn();
+});
+
+view.memoryBtn.addEventListener('click', async () => {
+  view.memoryPanel.classList.toggle('open');
+  if (view.memoryPanel.classList.contains('open')) {
+    await loadMemories();
+  }
+});
+
+view.refreshMemoryBtn.addEventListener('click', loadMemories);
+
+view.clearMemoryBtn.addEventListener('click', async () => {
+  if (!window.confirm('Xóa toàn bộ bộ nhớ dài hạn?')) return;
+  try {
+    await memoryClient.clear();
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+});
+
 view.sessionBtn.addEventListener('click', () => {
   if (sessionActive) {
     stopSession();
@@ -395,6 +773,9 @@ view.clearBtn.addEventListener('click', () => {
   abortActiveTurn();
   playback.stop(false);
   conversation.clear();
+  visualContext.clear();
+  liveVisualContext = null;
+  liveVisualUpdatedAt = null;
   view.clearConversation();
   view.setTtsState('Chưa phát âm thanh');
   view.setTtsProgress(0);
@@ -457,7 +838,9 @@ window.addEventListener('pagehide', () => {
 
 window.addEventListener('beforeunload', () => {
   stopSession();
+  camera.disable();
 });
 
 refreshSessionUI();
+view.setCameraState('off', 'Camera đang tắt. Không có khung hình nào được gửi.');
 checkBackend();

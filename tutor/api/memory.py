@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request
+
+from tutor.contracts.memory import (
+    MemoryCreateRequest,
+    MemoryItemResponse,
+    MemoryListResponse,
+    MemoryUpdateRequest,
+)
+from tutor.ports.memory import MemoryRecord
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/memories", response_model=MemoryListResponse)
+async def list_memories(request: Request) -> MemoryListResponse:
+    memories = await asyncio.to_thread(request.app.state.memory_manager.list)
+    return MemoryListResponse(items=[_response(memory) for memory in memories])
+
+
+@router.post("/memories", response_model=MemoryItemResponse, status_code=201)
+async def create_memory(
+    payload: MemoryCreateRequest,
+    request: Request,
+) -> MemoryItemResponse:
+    expires_at = _parse_datetime(payload.expires_at)
+    memory = await asyncio.to_thread(
+        request.app.state.memory_manager.remember,
+        payload.text,
+        kind=payload.kind,
+        importance=payload.importance,
+        source="manual",
+        expires_at=expires_at,
+    )
+    if not memory:
+        raise HTTPException(
+            status_code=422,
+            detail="Memory is empty or appears to contain sensitive data.",
+        )
+    return _response(memory)
+
+
+@router.patch("/memories/{memory_id}", response_model=MemoryItemResponse)
+async def update_memory(
+    memory_id: str,
+    payload: MemoryUpdateRequest,
+    request: Request,
+) -> MemoryItemResponse:
+    try:
+        memory = await asyncio.to_thread(
+            request.app.state.memory_manager.update,
+            memory_id,
+            text=payload.text,
+            kind=payload.kind,
+            importance=payload.importance,
+            expires_at=_parse_datetime(payload.expires_at),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not memory:
+        raise HTTPException(status_code=404, detail="Memory not found.")
+    return _response(memory)
+
+
+@router.delete("/memories/{memory_id}", status_code=204)
+async def delete_memory(memory_id: str, request: Request) -> None:
+    deleted = await asyncio.to_thread(
+        request.app.state.memory_manager.delete,
+        memory_id,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Memory not found.")
+
+
+@router.delete("/memories", status_code=204)
+async def clear_memories(request: Request) -> None:
+    await asyncio.to_thread(request.app.state.memory_manager.clear)
+
+
+def _response(memory: MemoryRecord) -> MemoryItemResponse:
+    return MemoryItemResponse(
+        id=memory.id,
+        kind=memory.kind,
+        text=memory.text,
+        importance=memory.importance,
+        source=memory.source,
+        created_at=memory.created_at.isoformat(),
+        updated_at=memory.updated_at.isoformat(),
+        last_used_at=(memory.last_used_at.isoformat() if memory.last_used_at else None),
+        expires_at=memory.expires_at.isoformat() if memory.expires_at else None,
+    )
+
+
+def _parse_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="expires_at must be an ISO-8601 timestamp.",
+        ) from exc

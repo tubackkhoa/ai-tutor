@@ -1,5 +1,15 @@
 export class ConversationStore {
-  constructor() {
+  constructor({
+    storage = null,
+    key = 'companion_conversation_id'
+  } = {}) {
+    this.storage = storage;
+    this.key = key;
+    this.id =
+      storage?.getItem(key) ||
+      globalThis.crypto?.randomUUID?.() ||
+      `conversation-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    storage?.setItem(key, this.id);
     this.history = [];
   }
 

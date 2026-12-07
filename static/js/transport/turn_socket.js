@@ -7,11 +7,22 @@ export class TurnSocketClient {
     this.messageChain = Promise.resolve();
   }
 
-  start({ history, systemPrompt, audio, filename = 'vad.wav' }) {
+  start(turn) {
     this.abort();
-    this._connect(
-      { history, systemPrompt, audio, filename },
-      0
+    this._connect(turn, 0);
+  }
+
+  respondToVision(requestId, { images = [], unavailableReason = null }) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      throw new Error('WebSocket is not open.');
+    }
+    this.socket.send(
+      JSON.stringify({
+        type: 'vision_response',
+        request_id: requestId,
+        images,
+        unavailable_reason: unavailableReason
+      })
     );
   }
 
@@ -62,12 +73,19 @@ export class TurnSocketClient {
       socket.send(
         JSON.stringify({
           type: 'config',
-          history: turn.history,
-          system_prompt: turn.systemPrompt,
-          filename: turn.filename
+          input_mode: turn.inputMode || 'audio',
+          text: turn.text || null,
+          history: turn.history || [],
+          system_prompt: turn.systemPrompt || null,
+          filename: turn.filename || 'vad.wav',
+          conversation_id: turn.conversationId,
+          attachments: turn.attachments || [],
+          camera_mode: turn.cameraMode || 'off',
+          live_visual_context: turn.liveVisualContext || null,
+          live_visual_updated_at: turn.liveVisualUpdatedAt || null
         })
       );
-      socket.send(turn.audio);
+      if (turn.audio) socket.send(turn.audio);
     };
 
     socket.onmessage = (event) => {
@@ -158,6 +176,9 @@ export class TurnSocketClient {
         break;
       case 'tts_error':
         this.handlers.onError?.('tts_error', message.message);
+        break;
+      case 'vision_request':
+        await this.handlers.onVisionRequest?.(message);
         break;
       case 'error':
         this.handlers.onError?.('error', message.message);

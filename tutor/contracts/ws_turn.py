@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import base64
+import binascii
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class HistoryMessage(BaseModel):
@@ -13,18 +21,56 @@ class HistoryMessage(BaseModel):
     content: str = Field(max_length=16_000)
 
 
+class ImageAttachment(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(default="", max_length=100)
+    mime_type: Literal["image/jpeg", "image/png", "image/webp"] = "image/jpeg"
+    data: str = Field(min_length=16, max_length=5_600_000)
+    source: Literal["camera", "upload", "live"] = "camera"
+    captured_at: float = Field(gt=0)
+    width: int | None = Field(default=None, ge=1, le=8192)
+    height: int | None = Field(default=None, ge=1, le=8192)
+
+    @field_validator("data")
+    @classmethod
+    def validate_base64(cls, value: str) -> str:
+        if value.startswith("data:"):
+            _, _, value = value.partition(",")
+        try:
+            decoded = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Image data must be valid base64") from exc
+        if len(decoded) > 4_000_000:
+            raise ValueError("Image attachment exceeds 4 MB")
+        return value
+
+
 class TurnConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     type: Literal["config"] = "config"
-    history: list[HistoryMessage] = Field(default_factory=list)
+    input_mode: Literal["audio", "text"] = "audio"
+    text: str | None = Field(default=None, max_length=16_000)
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
     system_prompt: str | None = Field(default=None, max_length=32_000)
     filename: str = Field(default="recording.wav", max_length=255)
+    conversation_id: str = Field(default="local-session", max_length=100)
+    attachments: list[ImageAttachment] = Field(default_factory=list, max_length=4)
+    camera_mode: Literal["off", "ready", "live"] = "off"
+    live_visual_context: str | None = Field(default=None, max_length=8_000)
+    live_visual_updated_at: float | None = Field(default=None, gt=0)
 
     @field_validator("filename")
     @classmethod
     def normalize_filename(cls, value: str) -> str:
         return value.strip() or "recording.wav"
+
+    @model_validator(mode="after")
+    def validate_input(self) -> TurnConfig:
+        if self.input_mode == "text" and not (self.text or "").strip():
+            raise ValueError("Text input cannot be empty")
+        return self
 
     @property
     def suffix(self) -> str:
@@ -73,13 +119,42 @@ class TtsErrorEvent(BaseModel):
     message: str
 
 
+class VisionRequestEvent(BaseModel):
+    type: Literal["vision_request"] = "vision_request"
+    request_id: str
+    reason: str
+    prefer_recent: bool
+    max_age_ms: int
+    max_images: int = 1
+    allow_upload: bool = True
+    timeout_seconds: float = 30.0
+    message: str
+
+
+class VisionResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["vision_response"] = "vision_response"
+    request_id: str
+    images: list[ImageAttachment] = Field(default_factory=list, max_length=4)
+    unavailable_reason: str | None = Field(default=None, max_length=1_000)
+
+
 class HealthResponse(BaseModel):
     ok: bool = True
     ollama: bool
+    llm: bool
+    llm_provider: str
+    llm_model: str
     voice_files_present: bool
     stt_model: str
     tts_model: str
+    vision_model: str
+    vision_available: bool
     tts_streaming: bool = True
+    memory_enabled: bool = True
+    live_vision_interval_seconds: int
+    visual_context_ttl_seconds: int
     default_system_prompt: str
 
 
@@ -92,4 +167,5 @@ WireMessage = (
     | EmptyTranscriptEvent
     | ErrorEvent
     | TtsErrorEvent
+    | VisionRequestEvent
 )

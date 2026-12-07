@@ -38,6 +38,18 @@ class EmptyTranscript:
 
 
 @dataclass(frozen=True, slots=True)
+class VisualInputRequested:
+    request_id: str
+    reason: str
+    prefer_recent: bool
+    max_age_ms: int
+    max_images: int
+    allow_upload: bool = True
+    timeout_seconds: float = 30.0
+    message: str = "Cần một hình ảnh để trả lời câu hỏi này."
+
+
+@dataclass(frozen=True, slots=True)
 class TurnError:
     message: str
     kind: str = "error"
@@ -51,5 +63,6 @@ TurnEvent = (
     | TextDone
     | TtsDone
     | EmptyTranscript
+    | VisualInputRequested
     | TurnError
 )

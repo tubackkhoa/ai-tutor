@@ -1,12 +1,12 @@
 # AI Tutor Architecture
 
-Status: implemented baseline, 2026-12-07
+Status: multimodal memory companion implemented, 2026-12-07
 
 ## Summary
 
-The MVP now uses a modular monolith with clear API, application, port, adapter,
-contract, runtime, and browser-module boundaries. `app.py` remains a small
-compatibility entrypoint and the browser page is now a semantic HTML shell.
+The companion uses a modular monolith with clear API, application, port,
+adapter, contract, runtime, and browser-module boundaries. `app.py` remains a
+small compatibility entrypoint and the browser page is a semantic HTML shell.
 
 This is deliberately not a microservice redesign. One process keeps model
 loading, local inference, WebSocket streaming, and deployment simple while
@@ -17,32 +17,41 @@ making the code independently testable and replaceable.
 | Area | Implementation |
 |------|----------------|
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
-| Application | `tutor/application/` owns sentence streaming and the turn pipeline |
-| Providers | `tutor/ports/` defines capabilities; `tutor/adapters/` contains FFmpeg, Parakeet, Ollama, and Chatterbox |
+| Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
+| Providers | `tutor/ports/` defines capabilities; `tutor/adapters/` contains FFmpeg, Parakeet, Ollama, OpenAI-compatible text/vision, SQLite memory, and Chatterbox |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
-| Frontend | `static/index.html` is markup only; CSS and ES modules own capture, VAD, WAV, playback, transport, state, and view behavior |
-| Tests | Python unit/contract/integration tests and Node browser-module tests use fakes and never load MLX models |
+| Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
+| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load MLX models |
+| Memory | Browser-session short-term history; local SQLite long-term memories only |
+| Privacy | Camera/mic require explicit actions; frames are client-session-only and never persisted by default |
 | Remaining risk | Dependency versions are not locked and the real Apple Silicon smoke baseline still needs recording |
 
 ## Runtime Flow
 
 ```text
-Browser microphone
-  -> AudioWorklet/ScriptProcessor capture
-  -> continuous VAD + pre-roll + end-of-speech detection
-  -> 16 kHz mono PCM16 WAV
-  -> POST-equivalent WebSocket config + binary frame
-  -> audio preprocessor (fast path or FFmpeg)
-  -> Parakeet STT
-  -> transcript event
-  -> Ollama streaming deltas
-       -> text_delta events to browser immediately
+Browser text / microphone / uploaded image / Camera Ready / Live Vision
+  -> short-term browser conversation history
+  -> /ws/turn validated config (+ optional binary audio)
+  -> Parakeet STT for voice turns
+  -> MultimodalInputOrchestrator classifies visual intent
+       -> reuse fresh client visual context
+       -> or vision_request -> local capture/upload -> vision_response
+  -> ConversationOrchestrator retrieves relevant long-term memories
+  -> configured text provider (Ollama or OpenAI-compatible), or configured
+     vision provider with original question + image(s)
+  -> text_delta events immediately
        -> sentence splitter
        -> serialized Chatterbox sentence generation
        -> PCM16 binary frames
   -> browser Web Audio scheduling
   -> text_done + tts_done
+
+Live Vision (explicit mode)
+  -> local frame interval + pixel-change selection
+  -> /api/vision/observe
+  -> local vision Ollama model
+  -> temporary live observation in browser; no image persistence
 ```
 
 Stop-audio and barge-in invalidate the current turn, close its socket, cancel
@@ -59,46 +68,58 @@ responsibility needs a home.
 ├── tutor/
 │   ├── main.py                    # create_app + single composition root
 │   ├── config.py                  # typed settings loaded once
-│   ├── lifecycle.py               # model/runtime resource lifecycle
 │   ├── api/
 │   │   ├── http.py                # / and /api/health
-│   │   └── ws_turn.py             # WebSocket framing and protocol translation
+│   │   ├── ws_turn.py             # text/audio/vision turn protocol
+│   │   ├── vision.py              # selected-frame live observation endpoint
+│   │   └── memory.py              # long-term memory CRUD
 │   ├── application/
-│   │   ├── turn_service.py        # STT -> LLM -> TTS orchestration
+│   │   ├── turn_service.py        # input -> vision/memory -> LLM -> TTS
+│   │   ├── conversation_orchestrator.py
+│   │   ├── vision_orchestrator.py # intent planning + VisionManager
+│   │   ├── memory_manager.py      # extraction, retrieval, dedup, privacy
 │   │   ├── events.py              # provider-neutral turn events
 │   │   └── text_stream.py         # sentence splitting and cancellation
 │   ├── contracts/
-│   │   ├── http.py                # health/home response contracts
-│   │   └── ws_turn.py             # validated inbound/outbound wire messages
+│   │   ├── ws_turn.py             # text/audio/image/vision wire schemas
+│   │   ├── vision.py              # live observation contracts
+│   │   └── memory.py              # memory CRUD contracts
 │   ├── domain/
 │   │   ├── messages.py            # roles, bounded conversation history
-│   │   ├── prompts.py             # tutor prompt policy
+│   │   ├── prompts.py             # configurable companion personality
 │   │   └── speech_text.py         # TTS-safe text normalization
 │   ├── ports/
 │   │   ├── audio.py               # AudioPreprocessor
 │   │   ├── stt.py                 # SpeechToText
 │   │   ├── llm.py                 # StreamingChatModel
+│   │   ├── vision.py              # StreamingVisionProvider
+│   │   ├── memory.py              # repository + embedding interfaces
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
 │   │   ├── audio/ffmpeg.py
-│   │   ├── stt/parakeet_mlx.py
+│   │   ├── stt/parakeet.py
 │   │   ├── llm/ollama.py
-│   │   └── tts/chatterbox_mlx.py
+│   │   ├── vision/ollama.py
+│   │   ├── openai_compatible/chat.py
+│   │   ├── openai_compatible/vision.py
+│   │   ├── memory/sqlite.py
+│   │   ├── memory/hashing.py
+│   │   └── tts/chatterbox.py
 │   └── runtime/
 │       └── providers.py           # model caches, locks, adapter construction
+├── data/                          # SQLite long-term memory (gitignored)
 ├── static/
 │   ├── index.html                 # semantic shell only
 │   ├── css/app.css
 │   └── js/
 │       ├── main.js                # browser composition root
+│       ├── audio/                 # capture, VAD, WAV, playback
+│       ├── camera/                # consent modes, capture, upload, context
+│       ├── memory/client.js
 │       ├── state/store.js
-│       ├── audio/capture.js
-│       ├── audio/vad.js
-│       ├── audio/wav.js
-│       ├── audio/playback.js
 │       ├── transport/turn_socket.js
-│       ├── conversation/history.js
-│       └── ui/dom.js
+│       ├── transport/vision_api.js
+│       └── ui/view.js
 ├── tests/
 │   ├── unit/
 │   ├── contract/
@@ -119,15 +140,20 @@ The top-level `tutor` package avoids a module and package both being named
 | Module | Owns | Must not own |
 |--------|------|--------------|
 | `api/http.py` | HTTP routes and response mapping | Prompt policy or provider calls |
-| `api/ws_turn.py` | Accept/close, frame order, contract validation, event serialization | STT/LLM/TTS implementation details |
-| `application/turn_service.py` | Turn lifecycle, concurrency, cancellation, ordered events | FastAPI or MLX SDK types |
+| `api/ws_turn.py` | Text/audio/vision frame order, validation, event serialization | Model or memory implementation details |
+| `application/turn_service.py` | Turn lifecycle, visual resolution, concurrency, cancellation | FastAPI, SQLite, or MLX SDK types |
+| `application/vision_orchestrator.py` | Visual-intent classification, frame policy, live observation | Camera permission UI or storage |
+| `application/memory_manager.py` | Memory extraction, retrieval, deduplication, expiry, privacy | HTTP or raw SQL |
+| `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | Parakeet, Ollama, Chatterbox, FFmpeg integration | API framing or browser behavior |
+| `adapters/` | Parakeet, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Chatterbox, FFmpeg | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
 | Browser `audio/` | Capture, VAD, WAV encoding, playback scheduling | Conversation policy |
+| Browser `camera/` | Explicit camera modes, local stream, frame capture, upload, visual cache | Model calls or memory persistence |
+| Browser `memory/` | Memory API client | Raw memory decisions |
 | Browser `state/` + `ui/` | Explicit state and rendering | Model/provider behavior |
 
 ## Dependency Rules
@@ -164,6 +190,18 @@ class SpeechToText(Protocol):
 class StreamingChatModel(Protocol):
     def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]: ...
 
+class StreamingVisionProvider(Protocol):
+    def stream(
+        self,
+        messages: Sequence[Mapping[str, object]],
+        images: Sequence[VisionImage],
+    ) -> AsyncIterator[str]: ...
+
+class MemoryRepository(Protocol):
+    def list_memories(self) -> list[MemoryRecord]: ...
+    def save_memory(self, memory: MemoryRecord) -> None: ...
+    def delete_memory(self, memory_id: str) -> bool: ...
+
 class StreamingTextToSpeech(Protocol):
     sample_rate: int
     def stream_pcm16(self, text: str) -> Iterator[bytes]: ...
@@ -171,7 +209,7 @@ class StreamingTextToSpeech(Protocol):
 
 `TurnService` moves blocking provider calls to worker threads, serializes TTS
 where required by MLX, and emits a provider-neutral event stream. The
-WebSocket API translates those events into the existing wire format.
+WebSocket API translates those events into the wire format.
 
 ## Shared Contracts And Configuration
 
@@ -182,20 +220,81 @@ WebSocket API translates those events into the existing wire format.
 - Preserve the current unversioned `/ws/turn` during migration. Add capability
   or version negotiation only through a separate approved change.
 - Load environment values once into a frozen typed settings object.
+- Select text and vision providers independently through `LLM_PROVIDER` and
+  `VISION_PROVIDER`; both default to `ollama`.
+- OpenAI-compatible providers use bearer authentication when an API key is set
+  and consume standard SSE `choices[].delta.content` chunks.
+- `auto` thinking mode disables DeepSeek thinking for direct spoken responses;
+  explicit `enabled` or `disabled` values override this behavior.
+- Vision image inputs cross the port as typed `VisionImage` values; the
+  OpenAI-compatible adapter converts them to data-URL content parts.
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
+
+## Multimodal Turn Contract
+
+- `input_mode` supports `audio` and `text`; legacy clients that omit it remain
+  audio turns.
+- A turn may include up to four validated JPEG/PNG/WebP attachments.
+- Visual intent planning runs after text or STT produces the user message.
+- Current-scene/object/read intents may request a new frame. Follow-up and
+  comparison intents prefer cached frames within their TTL.
+- `vision_request` is sent on the same WebSocket only when visual input is
+  required. The browser responds with `vision_response` containing validated
+  images or an explicit unavailable reason.
+- The original user question and selected images reach one vision-model request.
+- Turns with images include explicit response guidance for natural spoken scene
+  descriptions, cautious interpretation, and no invented visual details.
+- Text-only turns never invoke the vision model.
+
+## Camera Modes
+
+| Mode | Local stream | Upload/analysis behavior |
+|------|--------------|--------------------------|
+| Off | Stopped and cleared | Visual request offers explicit camera enable or upload |
+| Ready | Active after user consent | Frames captured only for visual turns |
+| Live | Active after explicit live enable | Changed frames analyzed at configured interval |
+
+The browser retains at most three frames in memory with a server-configured
+TTL. Camera Off clears this cache and the live observation. Images never pass
+through the memory repository.
+
+## Memory Model
+
+- Short-term conversation memory is browser-session state sent as bounded
+  history.
+- Long-term SQLite memories are limited to preference, fact, and profile items.
+- Local hashing embeddings provide deterministic semantic retrieval without a
+  model download. The embedding interface can later use MLX or another local
+  embedding provider.
+- Normalization and cosine similarity deduplicate memories.
+- Expired memories are excluded from retrieval; importance and recency affect
+  ranking.
+- Memory creation rejects likely emails, phone numbers, passwords, tokens,
+  account numbers, and similar sensitive content.
+- `/api/memories` supports list, create, edit, delete, and clear.
 
 ## Extension Paths
 
 New LLM provider: implement `StreamingChatModel`, select it in the composition
 root, and reuse the turn service and browser protocol.
 
+Existing OpenAI-compatible endpoint: set `LLM_PROVIDER=openai_compatible`,
+`LLM_BASE_URL`, `LLM_MODEL`, and optionally `LLM_API_KEY`. DeepSeek Flash uses
+model ID `deepseek-flash`; `deepseek` and `openai` are accepted provider aliases.
+
 New STT or TTS provider: implement the corresponding port and preserve sample
 rate/format metadata on emitted audio.
 
 New voice model: keep model loading and conditioning in a TTS adapter/runtime
 cache; UI and turn orchestration remain unchanged.
+
+New vision provider: implement `StreamingVisionProvider`; intent planning,
+camera consent, and turn streaming remain unchanged.
+
+New memory backend or embedding model: implement `MemoryRepository` or
+`EmbeddingProvider`; memory policy and UI contracts remain unchanged.
 
 New learning capability: add an application service and ports under a feature
 namespace only after its behavior and storage contract are known. Do not build
@@ -211,14 +310,20 @@ a generic plugin platform preemptively.
 | Preserve wire format during refactor | Avoids simultaneous frontend/backend risk and protects streaming behavior |
 | Introduce composition root and typed config | Makes model caches, locks, and providers explicit and replaceable |
 | Add contract tests before route extraction | Prevents subtle event-order, cancellation, and PCM regressions |
+| Keep camera frames client-session-only | Satisfies privacy goals while preserving follow-up visual context |
+| Use server-driven visual intent | Voice questions are classified only after STT, and one multimodal request keeps image + question aligned |
+| Persist long-term memories only | Avoids storing raw conversation or images by default |
+| Use local hashing embeddings initially | Provides zero-download semantic retrieval behind a replaceable interface |
+| Keep provider selection in runtime configuration | Allows Ollama, DeepSeek, or another compatible endpoint without application/browser changes |
+| Normalize image inputs at the vision port | Prevents provider-specific base64/data-URL assumptions from leaking into orchestration |
 
 These decisions are now represented in code and covered by the baseline test
 suite.
 
 ## Non-Goals
 
-- No microservices, message broker, database, authentication, or cloud
-  dependency in this architecture phase.
+- No microservices, message broker, authentication, or cloud dependency.
+- No cloud storage or remote image analysis by default.
 - No framework or TypeScript migration without a separate measured decision.
 - No change to VAD thresholds, TTS chunking, playback scheduling, or wire
   payloads as part of a structural-only refactor.

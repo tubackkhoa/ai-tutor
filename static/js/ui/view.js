@@ -9,6 +9,7 @@ export class TutorView {
     this.statusEl = query('#status');
     this.statusDot = query('#statusDot');
     this.vadBadge = query('#vadBadge');
+    this.micBadge = query('#micBadge');
     this.pauseMicBtn = query('#pauseMicBtn');
     this.sendNowBtn = query('#sendNowBtn');
     this.stopAudioBtn = query('#stopAudioBtn');
@@ -27,6 +28,31 @@ export class TutorView {
     this.conversationEl = query('#conversationEl');
     this.ttsState = query('#ttsState');
     this.ttsProgress = query('#ttsProgress');
+    this.memoryBtn = query('#memoryBtn');
+    this.memoryPanel = query('#memoryPanel');
+    this.memoryList = query('#memoryList');
+    this.refreshMemoryBtn = query('#refreshMemoryBtn');
+    this.clearMemoryBtn = query('#clearMemoryBtn');
+    this.cameraPreview = query('#cameraPreview');
+    this.cameraPreviewWrap = query('.camera-preview-wrap');
+    this.cameraModeBadge = query('#cameraModeBadge');
+    this.cameraStatus = query('#cameraStatus');
+    this.cameraReadyBtn = query('#cameraReadyBtn');
+    this.cameraLiveBtn = query('#cameraLiveBtn');
+    this.cameraOffBtn = query('#cameraOffBtn');
+    this.liveVisionInterval = query('#liveVisionInterval');
+    this.imageUploadInput = query('#imageUploadInput');
+    this.pendingImageWrap = query('#pendingImageWrap');
+    this.pendingImagePreview = query('#pendingImagePreview');
+    this.removeImageBtn = query('#removeImageBtn');
+    this.visionPrompt = query('#visionPrompt');
+    this.visionPromptText = query('#visionPromptText');
+    this.captureVisionBtn = query('#captureVisionBtn');
+    this.uploadVisionBtn = query('#uploadVisionBtn');
+    this.dismissVisionBtn = query('#dismissVisionBtn');
+    this.textComposer = query('#textComposer');
+    this.messageInput = query('#messageInput');
+    this.sendTextBtn = query('#sendTextBtn');
   }
 
   setStatus(text, type = 'ready') {
@@ -101,7 +127,96 @@ export class TutorView {
     this.togglePromptBtn.classList.toggle('active', isCustom);
   }
 
+  setCameraState(mode, statusText) {
+    const labels = {
+      off: 'CAMERA OFF',
+      ready: 'CAMERA READY',
+      live: 'LIVE VISION'
+    };
+    this.cameraModeBadge.textContent = labels[mode] || labels.off;
+    this.cameraModeBadge.className = `camera-badge ${mode}`;
+    this.cameraStatus.textContent = statusText;
+    this.cameraPreviewWrap.classList.toggle('active', mode !== 'off');
+    this.cameraReadyBtn.classList.toggle('active', mode === 'ready');
+    this.cameraLiveBtn.classList.toggle('active', mode === 'live');
+  }
+
+  showVisionPrompt(text) {
+    this.visionPromptText.textContent = text;
+    this.visionPrompt.hidden = false;
+  }
+
+  hideVisionPrompt() {
+    this.visionPrompt.hidden = true;
+  }
+
+  setPendingImage(attachment, dataUrl) {
+    if (!attachment) {
+      this.pendingImageWrap.hidden = true;
+      this.pendingImagePreview.removeAttribute('src');
+      return;
+    }
+    this.pendingImagePreview.src = dataUrl;
+    this.pendingImageWrap.hidden = false;
+  }
+
+  setTextBusy(busy) {
+    this.messageInput.disabled = busy;
+    this.sendTextBtn.disabled = busy;
+  }
+
+  renderMemories(items, { onEdit, onDelete }) {
+    this.memoryList.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'memory-empty';
+      empty.textContent =
+        'Chưa có ký ức dài hạn. Hãy nói hoặc nhập điều bạn muốn trợ lý nhớ.';
+      this.memoryList.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'memory-item';
+      const body = document.createElement('div');
+      const text = document.createElement('div');
+      text.className = 'memory-text';
+      text.textContent = item.text;
+      const meta = document.createElement('div');
+      meta.className = 'memory-meta';
+      meta.textContent = `${item.kind} · importance ${Math.round(
+        item.importance * 100
+      )}%`;
+      body.append(text, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'memory-item-actions';
+      const edit = document.createElement('button');
+      edit.className = 'secondary';
+      edit.textContent = 'Sửa';
+      edit.addEventListener('click', () => onEdit(item));
+      const remove = document.createElement('button');
+      remove.className = 'secondary danger';
+      remove.textContent = 'Xóa';
+      remove.addEventListener('click', () => onDelete(item));
+      actions.append(edit, remove);
+
+      row.append(body, actions);
+      this.memoryList.appendChild(row);
+    }
+  }
+
   refreshSessionUI(state) {
+    this.micBadge.textContent = state.sessionActive
+      ? state.micPaused
+        ? 'MIC PAUSED'
+        : 'MIC ON'
+      : 'MIC OFF';
+    this.micBadge.className = `mic-badge ${
+      state.sessionActive && !state.micPaused ? 'on' : 'off'
+    }`;
+
     if (!state.sessionActive) {
       this.sessionBtn.textContent = '🎙';
       this.sessionBtn.className = 'mic-button';

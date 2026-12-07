@@ -1,0 +1,57 @@
+import asyncio
+import json
+
+import httpx
+
+from tutor.adapters.openai_compatible.chat import OpenAICompatibleChatModel
+
+
+def test_openai_compatible_chat_streams_sse_and_uses_bearer_auth() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("Authorization")
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=(
+                b'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}\n\n'
+                b'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
+                b'data: {"choices":[{"delta":{"content":"there"}}]}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        )
+
+    async def collect() -> list[str]:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = OpenAICompatibleChatModel(
+            base_url="https://api.deepseek.com",
+            model="deepseek-flash",
+            api_key="test-secret",
+            timeout_seconds=5,
+            temperature=0.5,
+            max_tokens=100,
+            thinking_mode="disabled",
+            client=client,
+        )
+        try:
+            return [
+                content
+                async for content in provider.stream(
+                    [
+                        {"role": "system", "content": "Be helpful."},
+                        {"role": "user", "content": "Hello"},
+                    ]
+                )
+            ]
+        finally:
+            await client.aclose()
+
+    assert asyncio.run(collect()) == ["Hello ", "there"]
+    assert captured["url"] == "https://api.deepseek.com/chat/completions"
+    assert captured["authorization"] == "Bearer test-secret"
+    assert captured["payload"]["model"] == "deepseek-flash"
+    assert captured["payload"]["stream"] is True
+    assert captured["payload"]["thinking"] == {"type": "disabled"}

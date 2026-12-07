@@ -1,6 +1,6 @@
 # Testing Strategy
 
-Status: baseline suite implemented, 2026-12-07
+Status: companion multimodal/memory suite implemented, 2026-12-07
 
 ## Objective
 
@@ -11,24 +11,26 @@ run without downloading models or starting Ollama.
 
 ## Current Coverage
 
-The baseline suite now covers domain text rules, bounded history, the FFmpeg
-fast path, Ollama NDJSON streaming, the anonymous WebSocket turn contract,
-empty input, invalid history, health/static responses, WAV encoding,
-downsampling, VAD completion, and barge-in. All application tests use fake
-providers and avoid loading MLX models.
+The suite covers domain text rules, bounded history, FFmpeg, text/vision Ollama
+NDJSON adapters, OpenAI-compatible Chat Completions SSE, bearer auth, vision
+data URLs, provider configuration, anonymous WebSocket turns, visual-intent requests, image
+responses, missing-image rejection, health/static responses, WAV/VAD/barge-in,
+camera permission failure, visual-context reuse/expiry, SQLite memory
+deduplication/retrieval/privacy/CRUD, and memory UI API calls. All application
+tests use fake providers and temporary databases.
 
-Still missing: real-browser Playwright scenarios, dependency lock verification,
-and measured Apple Silicon performance baselines.
+Still missing: real hardware camera/model smoke tests, dependency locking, and
+measured Apple Silicon multimodal latency/resource baselines.
 
 ## Test Pyramid
 
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
-| Unit | Prompts, history, sentence splitter, text cleaning, WAV checks, VAD math | Seconds | Every pure-logic change |
-| Adapter contract | FFmpeg, Parakeet, Ollama, Chatterbox against fakes or mocked transports | Seconds | Provider changes |
-| WebSocket integration | `/ws/turn` with fake ports and real ASGI stack | Seconds | Any route/orchestration change |
-| Browser | WAV encoder, VAD state machine, transport, cancellation, playback scheduling | Fast and deterministic | Frontend module changes |
-| Hardware smoke | Real Parakeet, Ollama, Chatterbox, microphone, speakers | Manual/Apple Silicon | Before releases |
+| Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
+| Adapter contract | FFmpeg, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
+| Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
+| Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
+| Hardware smoke | Real Parakeet, text/vision Ollama, Chatterbox, camera, mic, speakers | Manual/Apple Silicon | Before releases |
 
 ## Critical Regression Cases
 
@@ -42,6 +44,35 @@ and measured Apple Silicon performance baselines.
 - Binary chunks are little-endian PCM16 with no WAV header.
 - `text_done` and `tts_done` each arrive exactly once on success.
 - Provider errors emit a typed error event and close queued work.
+- Text-only ordinary conversation never emits `vision_request`.
+- Visual intent emits one request and uses the returned image with the original text.
+- Missing image emits an explicit error and never calls the vision model.
+
+### Provider Integration
+
+- Ollama and OpenAI-compatible providers can be selected independently.
+- OpenAI-compatible text streaming uses standard SSE chunks and ignores reasoning-only fields.
+- OpenAI-compatible vision sends base64 images as data-URL content parts.
+- Missing API keys remain valid for local compatible servers; configured keys use bearer auth.
+
+### Vision And Camera
+
+- Camera remains off until an explicit user action.
+- Permission denial leaves camera mode off and reports an upload fallback.
+- Camera Ready captures only for visual turns.
+- Follow-up visual intent reuses a fresh cached image without another capture.
+- Cached images expire according to TTL.
+- Live Vision analyzes selected changed frames at configured intervals.
+- Camera Off immediately stops tracks and clears temporary visual context.
+- Multiple images are forwarded when a comparison plan requests them.
+
+### Memory
+
+- Sensitive patterns are rejected.
+- Similar facts update/deduplicate rather than creating duplicates.
+- Search ranks only active, unexpired relevant memories.
+- User can list, edit, delete, and clear memories.
+- Raw short-term conversation and camera images are not persisted in SQLite.
 
 ### History And Configuration
 
@@ -84,6 +115,7 @@ and measured Apple Silicon performance baselines.
 - Generate short deterministic WAV data in fixtures instead of committing
   private speech.
 - Export pure browser VAD/WAV helpers as ES modules for Node tests.
+- Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
 - Use Playwright or the Codex browser tooling only for browser integration; use
   unit tests for deterministic state-machine cases.
 - Keep a separate opt-in hardware marker/suite for real MLX providers.

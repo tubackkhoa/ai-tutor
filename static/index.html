@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#f5f7fb" />
-    <title>Local AI English Tutor</title>
+    <title>Local AI Companion</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/static/css/app.css" />
 
@@ -19,14 +19,17 @@
         <div class="brand">
           <div class="logo">🎧</div>
           <div>
-            <h1>English Speaking Tutor</h1>
+            <h1>Local AI Companion</h1>
             <div class="subtitle">
-              Hội thoại liên tục với VAD &amp; Streaming AI chạy local
+              Voice, vision và bộ nhớ dài hạn — chạy local
             </div>
           </div>
         </div>
 
-        <button class="secondary" id="togglePromptBtn">⚙ System Prompt</button>
+        <div class="header-actions">
+          <button class="secondary" id="memoryBtn">🧠 Bộ nhớ</button>
+          <button class="secondary" id="togglePromptBtn">⚙ System Prompt</button>
+        </div>
       </header>
 
       <main class="card">
@@ -35,8 +38,27 @@
             <span class="dot" id="statusDot"></span>
             <span id="status">Đang kiểm tra backend...</span>
           </div>
-          <span class="vad-badge" id="vadBadge">Chưa bật</span>
+          <div class="status-badges">
+            <span class="mic-badge off" id="micBadge">MIC OFF</span>
+            <span class="vad-badge" id="vadBadge">Chưa bật</span>
+          </div>
         </div>
+
+        <section class="vision-prompt" id="visionPrompt" hidden>
+          <div>
+            <strong>Cần hình ảnh cho câu hỏi này</strong>
+            <p id="visionPromptText">
+              Bật Camera Ready và chụp ảnh, hoặc tải một ảnh lên.
+            </p>
+          </div>
+          <div class="vision-prompt-actions">
+            <button class="primary-sm" id="captureVisionBtn">
+              📷 Bật camera &amp; chụp
+            </button>
+            <button class="secondary" id="uploadVisionBtn">🖼 Tải ảnh</button>
+            <button class="secondary" id="dismissVisionBtn">Bỏ qua</button>
+          </div>
+        </section>
 
         <section class="prompt-panel" id="promptPanel">
           <div class="prompt-header">
@@ -56,6 +78,87 @@
                 Khôi phục mặc định
               </button>
               <button class="primary-sm" id="savePromptBtn">Lưu Prompt</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="prompt-panel memory-panel" id="memoryPanel">
+          <div class="prompt-header">
+            <div>
+              <div class="prompt-title">Bộ nhớ dài hạn</div>
+              <div class="prompt-note">
+                Lưu cục bộ trong SQLite. Ảnh không được lưu vào bộ nhớ.
+              </div>
+            </div>
+            <div class="memory-actions">
+              <button class="secondary" id="refreshMemoryBtn">↻</button>
+              <button class="secondary" id="clearMemoryBtn">Xóa tất cả</button>
+            </div>
+          </div>
+          <div class="memory-list" id="memoryList"></div>
+        </section>
+
+        <section class="camera-panel">
+          <div class="camera-header">
+            <div>
+              <div class="camera-title">Camera &amp; hình ảnh</div>
+              <div class="camera-status" id="cameraStatus">
+                Camera đang tắt. Không có khung hình nào được gửi.
+              </div>
+            </div>
+            <span class="camera-badge off" id="cameraModeBadge">
+              CAMERA OFF
+            </span>
+          </div>
+
+          <div class="camera-grid">
+            <div class="camera-preview-wrap">
+              <video
+                id="cameraPreview"
+                autoplay
+                muted
+                playsinline
+                aria-label="Xem trước camera cục bộ"
+              ></video>
+              <div class="camera-placeholder" id="cameraPlaceholder">
+                Camera chỉ bật khi bạn chọn bên cạnh
+              </div>
+            </div>
+
+            <div class="camera-controls">
+              <div class="camera-actions">
+                <button class="secondary" id="cameraReadyBtn">
+                  Bật Camera Ready (khuyến nghị)
+                </button>
+                <button class="secondary" id="cameraLiveBtn">
+                  Bật Live Vision
+                </button>
+                <button class="secondary danger" id="cameraOffBtn">
+                  Tắt camera ngay
+                </button>
+              </div>
+              <label class="setting-item">
+                <span>Live Vision mỗi</span>
+                <select id="liveVisionInterval">
+                  <option value="4">4 giây</option>
+                  <option value="8" selected>8 giây</option>
+                  <option value="15">15 giây</option>
+                  <option value="30">30 giây</option>
+                </select>
+              </label>
+              <label class="upload-button" for="imageUploadInput">
+                🖼 Chọn ảnh cho lượt tiếp theo
+              </label>
+              <input
+                type="file"
+                id="imageUploadInput"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+              />
+              <div class="pending-image" id="pendingImageWrap" hidden>
+                <img id="pendingImagePreview" alt="Ảnh sẽ gửi" />
+                <button class="secondary" id="removeImageBtn">Bỏ ảnh</button>
+              </div>
             </div>
           </div>
         </section>
@@ -127,6 +230,17 @@
           </label>
         </div>
 
+        <form class="text-composer" id="textComposer">
+          <textarea
+            id="messageInput"
+            rows="2"
+            placeholder="Nhập tin nhắn hoặc mô tả ảnh đã chọn..."
+          ></textarea>
+          <button class="primary-sm" id="sendTextBtn" type="submit">
+            Gửi
+          </button>
+        </form>
+
         <div class="section-title">Hội thoại</div>
 
         <section class="conversation" id="conversationEl">
@@ -148,8 +262,8 @@
       </main>
 
       <div class="footer">
-        Local AI English Tutor · Web Audio VAD · Parakeet STT · Streaming Ollama
-        · Chatterbox Nano
+        Local AI Companion · Web Audio VAD · Parakeet STT · Multimodal Ollama
+        · SQLite Memory · Chatterbox Nano
       </div>
     </div>
 

@@ -5,16 +5,24 @@ from dataclasses import dataclass
 
 from tutor.adapters.audio.ffmpeg import FFmpegAudioProcessor
 from tutor.adapters.llm.ollama import OllamaChatModel
+from tutor.adapters.openai_compatible import (
+    OpenAICompatibleChatModel,
+    OpenAICompatibleVisionProvider,
+)
 from tutor.adapters.stt.parakeet import ParakeetSTT
 from tutor.adapters.tts.chatterbox import ChatterboxTTS
+from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
+from tutor.ports.llm import StreamingChatModel
+from tutor.ports.vision import StreamingVisionProvider
 
 
 @dataclass(slots=True)
 class LocalProviderSet:
     audio: FFmpegAudioProcessor
     stt: ParakeetSTT
-    llm: OllamaChatModel
+    llm: StreamingChatModel
+    vision: StreamingVisionProvider
     tts: ChatterboxTTS
 
     async def warmup(self) -> None:
@@ -23,20 +31,78 @@ class LocalProviderSet:
 
     async def close(self) -> None:
         await self.llm.close()
+        await self.vision.close()
 
 
 def build_local_providers(settings: Settings) -> LocalProviderSet:
     return LocalProviderSet(
         audio=FFmpegAudioProcessor(),
         stt=ParakeetSTT(settings.stt_model),
-        llm=OllamaChatModel(
-            base_url=settings.ollama_url,
-            model=settings.ollama_model,
+        llm=_build_llm(settings),
+        vision=_build_vision(settings),
+        tts=ChatterboxTTS(settings.voice_audio),
+    )
+
+
+def _build_llm(settings: Settings) -> StreamingChatModel:
+    if settings.llm_provider == "ollama":
+        return OllamaChatModel(
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
             timeout_seconds=settings.llm_timeout_seconds,
             temperature=settings.llm_temperature,
             max_tokens=settings.llm_max_tokens,
             context_size=settings.llm_context_size,
             keep_alive=settings.llm_keep_alive,
+        )
+    return OpenAICompatibleChatModel(
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        api_key=settings.llm_api_key,
+        timeout_seconds=settings.llm_timeout_seconds,
+        temperature=settings.llm_temperature,
+        max_tokens=settings.llm_max_tokens,
+        thinking_mode=_thinking_mode(
+            settings.llm_thinking_mode,
+            settings.llm_base_url,
+            settings.llm_model,
         ),
-        tts=ChatterboxTTS(settings.voice_audio),
     )
+
+
+def _build_vision(settings: Settings) -> StreamingVisionProvider:
+    if settings.vision_provider == "ollama":
+        return OllamaVisionProvider(
+            base_url=settings.vision_base_url,
+            model=settings.vision_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            temperature=0.35,
+            max_tokens=180,
+            context_size=4096,
+            keep_alive=settings.llm_keep_alive,
+        )
+    return OpenAICompatibleVisionProvider(
+        base_url=settings.vision_base_url,
+        model=settings.vision_model,
+        api_key=settings.vision_api_key,
+        timeout_seconds=settings.llm_timeout_seconds,
+        temperature=0.35,
+        max_tokens=180,
+        thinking_mode=_thinking_mode(
+            settings.vision_thinking_mode,
+            settings.vision_base_url,
+            settings.vision_model,
+        ),
+    )
+
+
+def _thinking_mode(
+    configured: str,
+    base_url: str,
+    model: str,
+) -> str | None:
+    if configured != "auto":
+        return configured
+    if "deepseek" in base_url.lower() or model.lower().startswith("deepseek"):
+        return "disabled"
+    return None

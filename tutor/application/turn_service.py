@@ -4,10 +4,12 @@ import asyncio
 import queue
 import tempfile
 import threading
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from subprocess import CalledProcessError
 
+from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
@@ -17,42 +19,53 @@ from tutor.application.events import (
     TtsDone,
     TtsStarted,
     TurnError,
+    VisualInputRequested,
 )
 from tutor.application.text_stream import SentenceTTSSplitter
+from tutor.application.vision_orchestrator import (
+    MultimodalInputOrchestrator,
+    VisualInputResolution,
+    resolve_visual_images,
+)
 from tutor.contracts.ws_turn import TurnConfig
-from tutor.domain.messages import build_messages
 from tutor.domain.speech_text import clean_for_tts, extract_english_for_tts
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
-from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
 from tutor.ports.tts import StreamingTextToSpeech
 
 _QUEUE_DONE = object()
+VisualResolver = Callable[
+    [VisualInputRequested],
+    Awaitable[VisualInputResolution],
+]
 
 
 class TurnService:
-    """Orchestrate one STT -> streaming LLM -> streaming TTS voice turn."""
+    """Orchestrate one audio/text + vision + memory + response turn."""
 
     def __init__(
         self,
         *,
         audio: AudioProcessor,
         stt: SpeechToText,
-        llm: StreamingChatModel,
         tts: StreamingTextToSpeech,
-        history_limit: int = 6,
+        conversation: ConversationOrchestrator,
+        modal_orchestrator: MultimodalInputOrchestrator,
+        visual_request_timeout_seconds: float = 30.0,
     ) -> None:
         self._audio = audio
         self._stt = stt
-        self._llm = llm
         self._tts = tts
-        self._history_limit = history_limit
+        self._conversation = conversation
+        self._modal_orchestrator = modal_orchestrator
+        self._visual_request_timeout_seconds = visual_request_timeout_seconds
 
     async def stream(
         self,
         config: TurnConfig,
-        audio_bytes: bytes,
+        audio_bytes: bytes | None,
+        visual_resolver: VisualResolver,
     ) -> AsyncIterator[
         Transcript
         | TextDelta
@@ -61,12 +74,9 @@ class TurnService:
         | TextDone
         | TtsDone
         | EmptyTranscript
+        | VisualInputRequested
         | TurnError
     ]:
-        if not audio_bytes:
-            yield EmptyTranscript()
-            return
-
         cancel_event = threading.Event()
         sentence_queue: queue.Queue[str | None] = queue.Queue()
         audio_queue: queue.Queue[bytes | Exception | None] = queue.Queue()
@@ -74,30 +84,45 @@ class TurnService:
         tasks: list[asyncio.Task[None]] = []
 
         try:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                try:
-                    wav_path = await asyncio.to_thread(
-                        self._audio.prepare,
-                        audio_bytes,
-                        config.suffix,
-                        Path(temp_dir),
-                    )
-                except CalledProcessError:
-                    yield TurnError(
-                        "Không đọc được audio. Hãy kiểm tra ffmpeg và microphone."
-                    )
-                    return
-
-                user_text = await asyncio.to_thread(
-                    self._stt.transcribe,
-                    wav_path,
-                )
-
+            user_text = await self._read_user_text(config, audio_bytes)
             if not user_text:
                 yield EmptyTranscript()
                 return
 
             yield Transcript(user_text)
+
+            visual_plan = self._modal_orchestrator.plan(
+                user_text,
+                attachments=config.attachments,
+                camera_mode=config.camera_mode,
+                has_live_context=bool(config.live_visual_context),
+            )
+            images = tuple(config.attachments[: visual_plan.max_images])
+            if visual_plan.needs_input:
+                request = VisualInputRequested(
+                    request_id=str(uuid.uuid4()),
+                    reason=visual_plan.reason,
+                    prefer_recent=visual_plan.prefer_recent,
+                    max_age_ms=visual_plan.max_age_ms,
+                    max_images=visual_plan.max_images,
+                    timeout_seconds=self._visual_request_timeout_seconds,
+                )
+                yield request
+                resolution = await visual_resolver(request)
+                images = resolve_visual_images(visual_plan, resolution)
+                if not images:
+                    yield TurnError(
+                        resolution.unavailable_reason
+                        or "Không có hình ảnh nên tôi không thể mô tả chắc chắn."
+                    )
+                    return
+
+            prepared = await self._conversation.prepare(
+                user_text,
+                config,
+                images,
+                include_live_context=visual_plan.intent.value != "none",
+            )
 
             try:
                 tts_sample_rate = await asyncio.to_thread(lambda: self._tts.sample_rate)
@@ -107,11 +132,7 @@ class TurnService:
 
             worker = threading.Thread(
                 target=self._tts_worker,
-                args=(
-                    sentence_queue,
-                    audio_queue,
-                    cancel_event,
-                ),
+                args=(sentence_queue, audio_queue, cancel_event),
                 daemon=True,
             )
             worker.start()
@@ -119,8 +140,8 @@ class TurnService:
             tasks = [
                 asyncio.create_task(
                     self._produce_llm_events(
-                        config,
                         user_text,
+                        prepared,
                         sentence_queue,
                         event_queue,
                         cancel_event,
@@ -156,6 +177,40 @@ class TurnService:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def _read_user_text(
+        self,
+        config: TurnConfig,
+        audio_bytes: bytes | None,
+    ) -> str:
+        if config.input_mode == "text":
+            return (config.text or "").strip()
+        if not audio_bytes:
+            return ""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            try:
+                wav_path = await asyncio.to_thread(
+                    self._audio.prepare,
+                    audio_bytes,
+                    config.suffix,
+                    Path(temp_dir),
+                )
+            except CalledProcessError as exc:
+                raise ValueError(
+                    "Không đọc được audio. Hãy kiểm tra ffmpeg và microphone."
+                ) from exc
+            transcript = await asyncio.to_thread(
+                self._stt.transcribe,
+                wav_path,
+            )
+
+        supplemental_text = (config.text or "").strip()
+        return (
+            f"{transcript.strip()}\n{supplemental_text}"
+            if supplemental_text
+            else transcript.strip()
+        )
+
     def _tts_worker(
         self,
         sentence_queue: queue.Queue[str | None],
@@ -185,8 +240,8 @@ class TurnService:
 
     async def _produce_llm_events(
         self,
-        config: TurnConfig,
         user_text: str,
+        prepared,
         sentence_queue: queue.Queue[str | None],
         event_queue: asyncio.Queue[object],
         cancel_event: threading.Event,
@@ -195,14 +250,7 @@ class TurnService:
         reply_parts: list[str] = []
 
         try:
-            messages = build_messages(
-                user_text,
-                [message.model_dump() for message in config.history],
-                system_prompt=config.system_prompt,
-                history_limit=self._history_limit,
-            )
-
-            async for delta in self._llm.stream(messages):
+            async for delta in self._conversation.stream(prepared):
                 if cancel_event.is_set():
                     break
 
@@ -216,6 +264,9 @@ class TurnService:
                 sentence_queue.put(sentence)
 
             reply = "".join(reply_parts).strip()
+            if not reply and prepared.images:
+                raise ProviderUnavailableError("The vision model returned no response.")
+            await self._conversation.record_turn(user_text)
             await event_queue.put(
                 TextDone(
                     reply=reply,

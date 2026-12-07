@@ -9,13 +9,17 @@
 ## Architecture Boundaries
 
 - Keep routes and WebSocket framing in `tutor/api/`; keep turn orchestration in `tutor/application/`.
-- Keep audio conversion, STT, LLM, and TTS provider details in `tutor/adapters/`.
+- Keep audio conversion, STT, LLM, vision, TTS, and memory storage details in `tutor/adapters/`.
 - Define provider-neutral interfaces in `tutor/ports/` and wire implementations in one composition root.
 - Put shared environment settings in `tutor/config.py`; put WebSocket and HTTP schemas in `tutor/contracts/`.
 - Keep prompt policy and TTS text normalization independent of provider SDKs.
 - Import MLX, Chatterbox, and other heavy runtime dependencies only inside adapters or model factories.
 - Keep browser transport, VAD/capture, TTS playback, and DOM rendering in separate ES modules.
+- Keep camera permission, frame selection, visual context, and live-vision timers in `static/js/camera/`.
+- Keep memory extraction/retrieval in application code; persistence belongs behind memory ports.
 - Do not pass provider SDK objects or provider-specific exceptions across module boundaries.
+- Select text/vision providers only in runtime composition; never hardcode DeepSeek or another remote provider in application/browser code.
+- OpenAI-compatible adapters use Chat Completions SSE and must not expose reasoning-only fields to users or TTS.
 
 ## Compatibility Contract
 
@@ -25,11 +29,18 @@
 - Preserve 16 kHz mono PCM16 WAV handling, continuous VAD, sentence-level TTS startup, cancellation, and barge-in.
 - Preserve Apple Silicon/MLX behavior, model caching, serialized TTS access, and iOS Safari audio-unlock behavior.
 - Validate payloads at boundaries, enforce history limits, and propagate cancellation through queued work.
+- Preserve `vision_request` / `vision_response` frame resolution within `/ws/turn`.
+- Never open camera or microphone without an explicit user action; show active indicators and immediate off controls.
+- Do not upload, analyze, or persist camera frames unless required by a turn or Live Vision.
+- Do not persist images in memory storage. Default image retention is browser-session-only and expires.
+- Reject sensitive data from long-term memory and expose inspect/edit/delete controls.
+- Never log or return provider API keys.
 
 ## Change Rules
 
 - Refactor in small behavior-preserving slices; do not combine a move, behavior change, and UI redesign.
 - Add or update tests before moving critical logic.
+- Test text-only, audio, image, visual-intent, permission-denied, memory-deduplication, and memory-CRUD paths.
 - Capture a latency or behavior baseline before changing streaming, VAD, cancellation, or playback paths.
 - Prefer standard-library and existing dependencies over new frameworks or infrastructure.
 - Use explicit public type hints and small interfaces; avoid `Any` except at validated external boundaries.

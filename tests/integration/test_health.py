@@ -15,6 +15,7 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
         env={
             "STT_MODEL": "fake-stt",
             "VOICE_AUDIO": str(voice),
+            "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )
     app = create_app(settings=settings, providers=FakeProviders())
@@ -26,5 +27,10 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     payload = response.json()
     assert payload["ok"] is True
     assert payload["ollama"] is True
+    assert payload["llm"] is True
+    assert payload["llm_provider"] == "ollama"
+    assert payload["llm_model"] == "fake-llm"
     assert payload["tts_model"] == "fake-tts"
     assert payload["stt_model"] == "fake-stt"
+    assert payload["vision_model"] == "fake-vision"
+    assert payload["vision_available"] is True

@@ -1,10 +1,10 @@
 # Incremental Refactoring Roadmap
 
-Status: baseline implementation complete, 2026-12-07
+Status: multimodal memory companion complete, 2026-12-07
 
-The user approved the modularization. Priorities 0 through 5 are implemented in
-the current worktree; remaining verification and hardening work is listed
-below. Future behavior changes should continue to use small, reversible slices.
+The user approved the modularization and companion expansion. The voice tutor,
+camera/vision orchestration, long-term memory, text/image input, and privacy
+controls are implemented. Remaining work is hardware verification and hardening.
 
 ## Priority 0: Baseline And Guardrails — Complete Except Hardware Baseline
 
@@ -128,17 +128,41 @@ Exit criteria:
 - Browser tests exercise barge-in, pause/resume, visibility changes, and
   existing-context reuse.
 
-## Priority 6: Hardening And Evolution — Next
+## Priority 6: Hardening And Evolution — Partially Complete
 
 Goal: improve robustness after boundaries are stable.
 
-- Add audio-size, duration, event-size, and history bounds.
+- Add audio duration and event-size limits beyond the current history/image caps.
 - Add structured logs and latency metrics without recording private audio or
   full conversation content by default.
 - Add a documented provider factory/capability mechanism if real provider
   expansion requires it.
 - Add learning-domain modules only when a concrete feature is approved.
 - Reassess Python dependency locking, CI, packaging, and release automation.
+
+## Priority 7: Multimodal Companion And Memory — Complete
+
+- Camera Off / Ready / Live modes with explicit consent and indicators.
+- Server-driven visual intent and same-WebSocket frame resolution.
+- Camera capture, image upload, multi-image context, client-only frame expiry.
+- Text, voice, image, and combined audio + supplemental text turns.
+- Local vision provider, live selected-frame observations, and no-fabrication errors.
+- SQLite long-term memory with semantic retrieval, deduplication, expiry, privacy filtering, and CRUD.
+
+## Priority 8: OpenAI-Compatible Providers — Complete
+
+- Added standalone text and vision adapters for bearer-authenticated Chat Completions.
+- Parse standard SSE `chat.completion.chunk` content without exposing reasoning fields.
+- Added `LLM_PROVIDER` / `VISION_PROVIDER` configuration with Ollama defaults.
+- Added a documented `deepseek-flash` configuration path.
+- Preserved the same application service, WebSocket contract, memory, and frontend behavior.
+
+## Priority 9: Hardware And Release Hardening — Next
+
+- Verify real camera permission and Live Vision on macOS Chrome/Safari and iOS Safari.
+- Verify configured local/OpenAI-compatible text and vision models with real requests.
+- Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
+- Pin dependencies and add CI for Python/Node suites.
 
 ## Explicitly Deferred
 
@@ -147,11 +171,10 @@ Goal: improve robustness after boundaries are stable.
 - Separate audio/LLM/TTS services.
 - New token-stream or WebSocket protocol versions without an adapter period.
 - Server-side VAD replacement of the existing browser VAD.
-- Cloud model fallback, accounts, databases, or learner persistence.
+- Cloud model fallback, accounts, or cloud learner persistence.
 
 ## Next Gate
 
-Run the real Apple Silicon smoke test, record first-token/first-audio latency,
-then lock dependencies. Apply protocol/audio size limits as a separate reviewed
-change so structural refactoring and behavior hardening remain independently
-reversible.
+Run the real Apple Silicon audio + camera + vision smoke test, record latency
+and memory use, then lock dependencies. Apply duration/event limits separately
+so capability changes and hardening remain independently reversible.

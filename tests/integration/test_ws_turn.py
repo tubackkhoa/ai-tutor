@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -19,6 +20,7 @@ def _settings(tmp_path: Path) -> Settings:
             "OLLAMA_MODEL": "fake",
             "STT_MODEL": "fake-stt",
             "VOICE_AUDIO": str(tmp_path / "voice.wav"),
+            "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )
 
@@ -39,6 +41,10 @@ def _receive_until_done(websocket) -> list[dict[str, object] | bytes]:
         messages.append(payload)
         if payload.get("type") == "tts_done":
             return messages
+
+
+def _test_image_data() -> str:
+    return base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 8 + b"\xff\xd9").decode()
 
 
 def test_websocket_preserves_streaming_turn_contract(tmp_path: Path) -> None:
@@ -164,3 +170,105 @@ def test_tts_failure_returns_tts_error_without_hanging(tmp_path: Path) -> None:
     types = [message["type"] for message in messages if isinstance(message, dict)]
     assert "tts_error" in types
     assert types[-1] == "tts_done"
+
+
+def test_visual_intent_requests_frame_then_uses_vision_model(
+    tmp_path: Path,
+) -> None:
+    expected_reply = (
+        "I can see a man sitting at a desk in what looks like a home office. "
+        "He's facing the camera and appears to be smiling. "
+        "There's a computer setup behind him."
+    )
+    providers = FakeProviders()
+    providers.vision.response = expected_reply
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "What do you see?",
+                    "conversation_id": "vision-test",
+                    "camera_mode": "ready",
+                }
+            )
+        )
+        transcript = websocket.receive_json()
+        request = websocket.receive_json()
+        assert transcript["type"] == "transcript"
+        assert request["type"] == "vision_request"
+
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "vision_response",
+                    "request_id": request["request_id"],
+                    "images": [
+                        {
+                            "id": "frame-1",
+                            "mime_type": "image/jpeg",
+                            "data": _test_image_data(),
+                            "source": "camera",
+                            "captured_at": 1_700_000_000,
+                        }
+                    ],
+                }
+            )
+        )
+        messages = _receive_until_done(websocket)
+
+    types = [message["type"] for message in messages if isinstance(message, dict)]
+    assert "text_done" in types
+    assert types[-1] == "tts_done"
+    assert providers.vision.requests
+    assert providers.vision.requests[0][1][0].data == _test_image_data()
+    vision_messages = providers.vision.requests[0][0]
+    assert any(
+        'Begin naturally with "I can see' in str(message.get("content"))
+        for message in vision_messages
+    )
+    text_done = next(
+        message
+        for message in messages
+        if isinstance(message, dict) and message["type"] == "text_done"
+    )
+    assert text_done["reply"] == expected_reply
+
+
+def test_visual_intent_without_frame_does_not_fabricate_answer(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "Can you read this?",
+                    "conversation_id": "vision-unavailable",
+                    "camera_mode": "off",
+                }
+            )
+        )
+        assert websocket.receive_json()["type"] == "transcript"
+        request = websocket.receive_json()
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "vision_response",
+                    "request_id": request["request_id"],
+                    "unavailable_reason": "Camera is off and no image was uploaded.",
+                }
+            )
+        )
+        error = websocket.receive_json()
+
+    assert error["type"] == "error"
+    assert "Camera is off" in error["message"]
+    assert providers.vision.requests == []

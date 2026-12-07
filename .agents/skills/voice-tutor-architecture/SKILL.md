@@ -34,6 +34,8 @@ description: Plan, review, or implement module-boundary and refactoring changes 
 
 - Prefer a modular monolith and explicit constructor wiring.
 - Avoid global provider singletons outside the composition root or model cache.
+- Select Ollama or OpenAI-compatible text/vision providers only through runtime settings.
+- Keep Chat Completions SSE parsing inside adapters and ignore provider reasoning fields.
 - Avoid abstractions with one hypothetical implementation unless it protects a real boundary.
 - Do not combine route moves, protocol changes, and frontend restructuring.
 - Update `docs/architecture.md` and the roadmap when a decision becomes accepted.

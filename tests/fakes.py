@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 
+from tutor.ports.vision import VisionImage
+
 
 class FakeAudioProcessor:
     def __init__(self) -> None:
@@ -76,6 +78,29 @@ class FakeTTS:
         yield from self.chunks
 
 
+class FakeVision:
+    name = "fake-vision"
+
+    def __init__(self, response: str = "I can see a test scene.") -> None:
+        self.response = response
+        self.requests: list[tuple[list[Mapping[str, object]], list[VisionImage]]] = []
+        self.closed = False
+
+    async def stream(
+        self,
+        messages: Sequence[Mapping[str, object]],
+        images: Sequence[VisionImage],
+    ) -> AsyncIterator[str]:
+        self.requests.append((list(messages), list(images)))
+        yield self.response
+
+    async def is_available(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 class FakeProviders:
     def __init__(
         self,
@@ -90,6 +115,7 @@ class FakeProviders:
         self.stt = FakeSTT(transcript)
         self.llm = FakeLLM(deltas)
         self.tts = FakeTTS()
+        self.vision = FakeVision()
         self.closed = False
 
     async def warmup(self) -> None:
@@ -99,3 +125,4 @@ class FakeProviders:
     async def close(self) -> None:
         self.closed = True
         await self.llm.close()
+        await self.vision.close()
