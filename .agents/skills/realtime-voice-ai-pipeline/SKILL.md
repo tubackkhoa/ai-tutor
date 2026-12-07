@@ -1,0 +1,39 @@
+---
+name: realtime-voice-ai-pipeline
+description: Change or debug browser audio capture, VAD, WAV conversion, Parakeet STT, Ollama streaming, Chatterbox/MLX TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
+---
+
+# Real-Time Voice AI Pipeline
+
+## Preserve The Pipeline
+
+Browser microphone -> continuous VAD -> 16 kHz mono PCM16 WAV -> `/ws/turn`
+-> optional FFmpeg preprocessing -> Parakeet STT -> streamed Ollama deltas ->
+sentence splitter -> serialized Chatterbox TTS -> PCM16 chunks -> scheduled
+browser playback.
+
+## Contract
+
+- Send one JSON config frame, then one binary audio frame.
+- Emit transcript before LLM work when STT succeeds.
+- Send `text_delta` immediately as tokens arrive.
+- Start TTS on the first complete speakable sentence.
+- Send `tts_start` with the actual sample rate before the first binary chunk.
+- Send little-endian PCM16 without a WAV header after `tts_start`.
+- Finish with `text_done` and `tts_done`; return an explicit error event on failure.
+
+## Provider Rules
+
+- Keep Parakeet, Ollama, Chatterbox, and FFmpeg specifics in adapters.
+- Lazy-load expensive models and cache them at runtime scope.
+- Serialize one-shot MLX TTS generation and release queues on cancellation.
+- Never load real models in unit tests; use ports with deterministic fakes.
+- Keep browser VAD and playback provider-agnostic.
+
+## Verification
+
+- Check 16 kHz WAV fast path and WebM/AAC/FFmpeg fallback.
+- Check sentence splitting, TTS text filtering, and sample-rate propagation.
+- Check disconnect, stop-audio, and barge-in cancellation paths.
+- Run a short Apple Silicon smoke test after adapter or threading changes.
+- Report first-token and first-audio latency observations when available.

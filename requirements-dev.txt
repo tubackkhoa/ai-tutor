@@ -1,0 +1,4 @@
+-r requirements.txt
+black>=26,<27
+pytest>=8,<10
+ruff>=0.17,<1

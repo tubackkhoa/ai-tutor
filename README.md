@@ -1,6 +1,6 @@
 # Local AI English Tutor (Apple Silicon)
 
-MVP chạy local: browser microphone → WebM upload → FFmpeg WAV → MLX Whisper → Ollama → Qwen3-TTS voice clone → WAV playback.
+MVP chạy local trên Apple Silicon: browser microphone → VAD liên tục → WAV 16 kHz → WebSocket → Parakeet STT → Ollama streaming → Chatterbox Nano MLX TTS theo từng câu → PCM playback tăng dần.
 
 ## 1) Yêu cầu
 
@@ -16,18 +16,18 @@ MVP chạy local: browser microphone → WebM upload → FFmpeg WAV → MLX Whis
 brew install ffmpeg
 ```
 
-Cài Ollama từ https://ollama.com/download, mở ứng dụng Ollama, sau đó:
+Cài Ollama từ https://ollama.com/download, mở ứng dụng Ollama, sau đó tải model mặc định:
 
 ```bash
-ollama pull qwen3:4b
+ollama pull qwen3.5:4b
 ```
 
-Có thể đổi model trong `.env` / biến môi trường. `qwen3:4b` là điểm bắt đầu hợp lý cho RAM 32GB; nếu phản hồi chậm, thử model nhỏ hơn nếu có sẵn trong thư viện Ollama.
+Có thể đổi model trong `.env` / biến môi trường. Giá trị `OLLAMA_MODEL` phải trùng tên model đã có trong Ollama. Nếu phản hồi chậm, thử model nhỏ hơn có sẵn trên máy.
 
 ## 3) Tạo môi trường Python
 
 ```bash
-cd english_tutor_local
+cd ai_tutor
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -35,14 +35,13 @@ cp .env.example .env
 pip install -r requirements.txt
 ```
 
-Lần đầu MLX Whisper và Qwen3-TTS sẽ tải model về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
+Lần đầu Parakeet và Chatterbox Nano sẽ tải model MLX về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
 
 ## 4) Tạo voice profile của chính bạn
 
-Tạo thư mục `voice/` đã có sẵn. Thu một đoạn 8–15 giây, giọng rõ, ít tiếng ồn, chỉ một người nói. Nội dung tiếng Anh sẽ được TTS clone tốt hơn khi transcript khớp chính xác với audio.
+Tạo thư mục `voice/` đã có sẵn. Thu một đoạn 8–15 giây, giọng rõ, ít tiếng ồn, chỉ một người nói.
 
 - Lưu file thành `voice/reference.wav`
-- Lưu nguyên văn nội dung đã nói vào `voice/reference.txt`
 - WAV nên mono, sạch; nếu cần chuẩn hóa:
 
 ```bash
@@ -68,20 +67,16 @@ uvicorn app:app --host 127.0.0.1 --port 8000 --reload
 
 Mở http://127.0.0.1:8000
 
-## 6) Ghi chú hiệu năng
+## 6) Hành vi hiện tại
 
-Đây là bản MVP kiểu push-to-talk: bạn nói xong, nhấn dừng, hệ thống mới chạy STT → LLM → TTS. Nó chưa phải full-duplex streaming. Bản này ưu tiên dễ cài và ổn định trên Mac.
+- VAD chạy liên tục trong browser và tự gửi lượt nói khi phát hiện khoảng lặng.
+- Browser gửi một frame cấu hình JSON và một frame WAV qua `/ws/turn`.
+- Parakeet nhận dạng lời nói; Ollama stream token về UI ngay khi sinh ra.
+- Chatterbox bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
+- Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
+- Mỗi lượt vẫn dùng một WebSocket mới; đây chưa phải full-duplex audio streaming ở cấp transport.
 
-Để nâng cấp realtime:
-
-1. Thêm VAD để tự chốt câu khi im lặng 500–800 ms.
-2. Gửi audio frame qua WebSocket thay vì đợi MediaRecorder dừng.
-3. Stream token Ollama và gom thành câu ngắn.
-4. Gọi TTS theo từng câu; phát audio chunk ngay khi sẵn sàng.
-5. Thêm interrupt/barge-in để người học có thể ngắt AI khi đang nói.
-
-Qwen3-TTS Base được dùng để voice cloning qua `ref_audio` + `ref_text`. API MLX-Audio có thể thay đổi theo phiên bản; nếu `model.generate()` báo sai tham số, kiểm tra quickstart hiện hành tại:
-https://github.com/Neywa-Labs/mlx-audio/blob/main/docs/getting-started/quickstart-python.md
+Đây là ứng dụng local một người dùng, chưa có authentication, database hoặc lưu lịch sử học tập.
 
 ## 7) Troubleshooting
 
@@ -94,14 +89,47 @@ https://github.com/Neywa-Labs/mlx-audio/blob/main/docs/getting-started/quickstar
 ## Cấu trúc
 
 ```text
-english_tutor_local/
-├── app.py
+ai_tutor/
+├── app.py                  # compatibility entrypoint: app:app
+├── tutor/
+│   ├── api/                # HTTP + WebSocket adapters
+│   ├── application/        # streaming turn orchestration
+│   ├── adapters/           # FFmpeg, Parakeet, Ollama, Chatterbox
+│   ├── ports/              # provider interfaces
+│   ├── domain/             # prompts, history, speech text
+│   ├── contracts/          # validated wire contracts
+│   ├── runtime/            # model caches and provider composition
+│   └── main.py             # FastAPI app factory
+├── AGENTS.md
+├── .agents/skills/
+├── .codex/agents/
+├── docs/
+├── tests/                  # unit, contract, integration, browser
 ├── requirements.txt
+├── requirements-dev.txt
+├── pyproject.toml
+├── package.json
 ├── .env.example
 ├── README.md
 ├── voice/
-│   └── reference.wav       # bạn tự thêm
-├── outputs/
+│   └── reference.wav
 └── static/
-    └── index.html
+    ├── index.html
+    ├── css/app.css
+    └── js/                 # capture, VAD, WAV, playback, transport, state, UI
 ```
+
+## Tài liệu kiến trúc
+
+- [Kiến trúc và module responsibilities](docs/architecture.md)
+- [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
+- [Chiến lược kiểm thử](docs/testing-strategy.md)
+
+## Kiểm thử
+
+```bash
+python -m pytest -q
+node --test tests/browser/*.test.js
+```
+
+Test backend dùng provider giả và không tải model MLX.
