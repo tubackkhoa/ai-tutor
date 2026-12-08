@@ -55,7 +55,9 @@ VISION_RESPONSE_GUIDANCE = """
 An image from the user's camera or upload is attached to this turn.
 
 For an open visual question such as "What do you see?":
-- Begin naturally with "I can see ...".
+- Respond in the same language as the user's question.
+- Begin naturally with "I can see ..." for English or "Tôi thấy ..." for
+  Vietnamese; use the equivalent natural opener for other languages.
 - Use two or three conversational sentences suitable for text-to-speech.
 - Describe the main setting, people, visible posture or expression, and
   prominent objects when they are clearly visible.
@@ -63,6 +65,7 @@ For an open visual question such as "What do you see?":
   that cannot be confirmed from the image.
 - Use cautious wording such as "appears to be" or "looks like" for uncertain
   interpretations.
+- Preserve Vietnamese diacritics and natural Vietnamese wording.
 - Do not mention image-analysis mechanics, model limitations, Markdown, or
   decorative symbols.
 """.strip()

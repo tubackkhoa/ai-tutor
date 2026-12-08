@@ -271,10 +271,11 @@ class TurnService:
                 TextDone(
                     reply=reply,
                     speech_text=extract_english_for_tts(reply),
+                    model_used=prepared.model_name,
                 )
             )
         except ProviderUnavailableError as exc:
-            await event_queue.put(TurnError(f"Không kết nối được Ollama: {exc}"))
+            await event_queue.put(TurnError(f"Không kết nối được AI model: {exc}"))
         except Exception as exc:  # noqa: BLE001 - provider boundaries vary
             await event_queue.put(TurnError(str(exc)))
         finally:

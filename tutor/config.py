@@ -27,6 +27,8 @@ class Settings:
     vision_model: str
     vision_thinking_mode: str
     stt_model: str
+    stt_language: str
+    stt_hotwords: tuple[str, ...]
     voice_audio: Path
     data_dir: Path
     memory_db: Path
@@ -70,17 +72,33 @@ class Settings:
         llm_base_url = source.get("LLM_BASE_URL", ollama_url).rstrip("/")
         llm_api_key = source.get("LLM_API_KEY", "").strip()
         llm_provider = _normalize_provider(source.get("LLM_PROVIDER", "ollama"))
-        vision_provider = _normalize_provider(source.get("VISION_PROVIDER", "ollama"))
         llm_thinking_mode = _normalize_thinking_mode(
             source.get("LLM_THINKING_MODE", "auto")
         )
         vision_thinking_mode = _normalize_thinking_mode(
             source.get("VISION_THINKING_MODE", llm_thinking_mode)
         )
+        vision_model = source.get("VISION_MODEL", "qwen2.5vl:3b")
+        vision_provider = _normalize_provider(
+            source.get(
+                "VISION_PROVIDER",
+                _infer_vision_provider(vision_model),
+            )
+        )
+        if (
+            vision_model.strip().lower().startswith("deepseek")
+            and vision_provider == "ollama"
+        ):
+            vision_provider = "openai_compatible"
         vision_base_url = source.get(
             "VISION_BASE_URL",
             ollama_url if vision_provider == "ollama" else llm_base_url,
         ).rstrip("/")
+        if (
+            vision_model.strip().lower().startswith("deepseek")
+            and vision_base_url == ollama_url
+        ):
+            vision_base_url = llm_base_url
 
         return cls(
             project_root=root,
@@ -97,9 +115,11 @@ class Settings:
             vision_provider=vision_provider,
             vision_base_url=vision_base_url,
             vision_api_key=source.get("VISION_API_KEY", llm_api_key).strip(),
-            vision_model=source.get("VISION_MODEL", "qwen2.5vl:3b"),
+            vision_model=vision_model,
             vision_thinking_mode=vision_thinking_mode,
-            stt_model=source.get("STT_MODEL", "mlx-community/parakeet-tdt-0.6b-v3"),
+            stt_model=source.get("STT_MODEL", "mlx-community/Qwen3-ASR-0.6B-8bit"),
+            stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
+            stt_hotwords=_parse_csv(source.get("STT_HOTWORDS", "DORA")),
             voice_audio=voice_audio,
             data_dir=data_dir,
             memory_db=memory_db,
@@ -144,3 +164,22 @@ def _normalize_thinking_mode(value: str) -> str:
             f"(received {value!r})"
         )
     return normalized
+
+
+def _normalize_stt_language(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized not in {"auto", "vi", "en"}:
+        raise ValueError(
+            "STT_LANGUAGE must be 'auto', 'vi', or 'en' " f"(received {value!r})"
+        )
+    return normalized
+
+
+def _infer_vision_provider(model: str) -> str:
+    if model.strip().lower().startswith("deepseek"):
+        return "openai_compatible"
+    return "ollama"
+
+
+def _parse_csv(value: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in value.split(",") if item.strip())

@@ -6,112 +6,171 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#f5f7fb" />
-    <title>Local AI Companion</title>
+    <meta name="theme-color" content="#f2f0eb" />
+    <title>DORA · Companion Protocol</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/static/css/app.css" />
-
   </head>
 
   <body>
-    <div class="app">
-      <header>
-        <div class="brand">
-          <div class="logo">🎧</div>
-          <div>
-            <h1>Local AI Companion</h1>
-            <div class="subtitle">
-              Voice, vision và bộ nhớ dài hạn — chạy local
-            </div>
-          </div>
+    <div class="page-frame">
+      <header class="hero">
+        <div class="hero-overline">
+          <span>DORA / PRODUCT GENESIS</span>
+          <span>COMPANION OPERATING SURFACE</span>
+          <button class="text-control" id="memoryBtn">04 / MEMORY</button>
         </div>
 
-        <div class="header-actions">
-          <button class="secondary" id="memoryBtn">🧠 Bộ nhớ</button>
-          <button class="secondary" id="togglePromptBtn">⚙ System Prompt</button>
+        <div class="hero-grid">
+          <div class="hero-title">
+            <h1>DORA</h1>
+            <div class="hero-subtitle">
+              COMPANION <span>PROTOCOL 1.0</span>
+            </div>
+            <p class="hero-lede">
+              Voice, vision và ký ức trong một hệ tương tác thống nhất.
+              Local-first, có kiểm soát, có thể nuôi dưỡng.
+            </p>
+          </div>
+
+          <aside class="system-summary" aria-label="Trạng thái hệ thống">
+            <div class="statusbar">
+              <div class="status-left">
+                <span class="dot" id="statusDot"></span>
+                <span id="status">Đang kiểm tra backend...</span>
+              </div>
+            </div>
+            <div class="system-flags">
+              <span class="mic-badge off" id="micBadge">MIC OFF</span>
+              <span class="vad-badge" id="vadBadge">Chưa bật</span>
+            </div>
+            <dl class="system-meta">
+              <div><dt>LAYER</dt><dd>COMPANION / LIVE</dd></div>
+              <div><dt>MODE</dt><dd>LOCAL-FIRST</dd></div>
+              <div><dt>MODEL</dt><dd id="activeModel">CHECKING</dd></div>
+              <div><dt>PRIVACY</dt><dd>CONSENT BOUND</dd></div>
+            </dl>
+          </aside>
+        </div>
+
+        <nav class="section-index" aria-label="Điều hướng giao diện">
+          <a href="#conversationSection">01 / HỘI THOẠI</a>
+          <a href="#perceptionSection">02 / NHẬN THỨC</a>
+          <a href="#presenceSection">03 / HIỆN DIỆN</a>
+          <button class="text-control" id="togglePromptBtn">
+            SYSTEM PROMPT
+          </button>
+        </nav>
+
+        <div class="constitution-note">
+          <strong>NGUYÊN TẮC VẬN HÀNH:</strong>
+          camera và microphone chỉ hoạt động từ lựa chọn rõ ràng của người
+          dùng. Hình ảnh không được lưu dài hạn; ký ức phải có thể xem, sửa và
+          xóa.
         </div>
       </header>
 
-      <main class="card">
-        <div class="statusbar">
-          <div class="status-left">
-            <span class="dot" id="statusDot"></span>
-            <span id="status">Đang kiểm tra backend...</span>
+      <section class="vision-prompt" id="visionPrompt" hidden>
+        <div>
+          <div class="layer-label">PERCEPTION GATE</div>
+          <strong>Cần hình ảnh cho câu hỏi này</strong>
+          <p id="visionPromptText">
+            Bật Camera Ready và chụp ảnh, hoặc tải một ảnh lên.
+          </p>
+        </div>
+        <div class="vision-prompt-actions">
+          <button class="primary-sm" id="captureVisionBtn">
+            BẬT CAMERA &amp; CHỤP
+          </button>
+          <button class="secondary" id="uploadVisionBtn">TẢI ẢNH</button>
+          <button class="secondary" id="dismissVisionBtn">BỎ QUA</button>
+        </div>
+      </section>
+
+      <section class="prompt-panel" id="promptPanel">
+        <div class="panel-heading">
+          <div>
+            <div class="layer-label">PERSONALITY LAYER</div>
+            <h2>System Prompt</h2>
           </div>
-          <div class="status-badges">
-            <span class="mic-badge off" id="micBadge">MIC OFF</span>
-            <span class="vad-badge" id="vadBadge">Chưa bật</span>
+          <span class="panel-code">P-00</span>
+        </div>
+        <textarea
+          class="prompt-textarea"
+          id="systemPromptInput"
+          placeholder="Nhập system prompt tùy chỉnh..."
+        ></textarea>
+        <div class="prompt-actions">
+          <span class="prompt-note" id="promptSaveNote">Đã đồng bộ</span>
+          <div class="inline-actions">
+            <button class="secondary" id="resetPromptBtn">
+              KHÔI PHỤC MẶC ĐỊNH
+            </button>
+            <button class="primary-sm" id="savePromptBtn">LƯU PROMPT</button>
           </div>
         </div>
+      </section>
 
-        <section class="vision-prompt" id="visionPrompt" hidden>
-          <div>
-            <strong>Cần hình ảnh cho câu hỏi này</strong>
-            <p id="visionPromptText">
-              Bật Camera Ready và chụp ảnh, hoặc tải một ảnh lên.
-            </p>
+      <main class="workspace">
+        <section class="panel conversation-panel" id="conversationSection">
+          <div class="panel-heading">
+            <div>
+              <div class="layer-label">TẦNG I / TƯƠNG TÁC</div>
+              <h2><span>01</span> Hội thoại sống</h2>
+            </div>
+            <div class="panel-tools">
+              <span class="panel-code">COM-01</span>
+              <button class="text-control" id="clearBtn">XÓA HỘI THOẠI</button>
+            </div>
           </div>
-          <div class="vision-prompt-actions">
-            <button class="primary-sm" id="captureVisionBtn">
-              📷 Bật camera &amp; chụp
+
+          <div class="conversation-rule">
+            <span>OPEN DIALOGUE</span>
+            <span>CONTEXT / MEMORY / VISION</span>
+          </div>
+
+          <section class="conversation" id="conversationEl">
+            <div class="placeholder" id="emptyPlaceholder">
+              Bắt đầu một phiên trò chuyện. DORA sẽ trả lời bằng giọng nói,
+              quan sát khi được yêu cầu và ghi nhớ có chọn lọc.
+            </div>
+          </section>
+
+          <form class="text-composer" id="textComposer">
+            <label for="messageInput" class="composer-label">MESSAGE INPUT</label>
+            <textarea
+              id="messageInput"
+              rows="2"
+              placeholder="Nhập tin nhắn hoặc mô tả ảnh đã chọn..."
+            ></textarea>
+            <button class="primary-sm" id="sendTextBtn" type="submit">
+              GỬI
             </button>
-            <button class="secondary" id="uploadVisionBtn">🖼 Tải ảnh</button>
-            <button class="secondary" id="dismissVisionBtn">Bỏ qua</button>
-          </div>
+          </form>
+
+          <section class="tts-area">
+            <div class="tts-top">
+              <div class="tts-title">VOICE OUTPUT / STREAMING</div>
+              <div class="tts-state" id="ttsState">Chưa phát âm thanh</div>
+            </div>
+            <div class="progress-track">
+              <div class="progress" id="ttsProgress"></div>
+            </div>
+          </section>
         </section>
 
-        <section class="prompt-panel" id="promptPanel">
-          <div class="prompt-header">
-            <div class="prompt-title">
-              System Prompt (áp dụng cho các lượt nói tiếp theo)
-            </div>
-          </div>
-          <textarea
-            class="prompt-textarea"
-            id="systemPromptInput"
-            placeholder="Nhập system prompt tùy chỉnh..."
-          ></textarea>
-          <div class="prompt-actions">
-            <span class="prompt-note" id="promptSaveNote">Đã đồng bộ</span>
-            <div style="display: flex; gap: 8px">
-              <button class="secondary" id="resetPromptBtn">
-                Khôi phục mặc định
-              </button>
-              <button class="primary-sm" id="savePromptBtn">Lưu Prompt</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="prompt-panel memory-panel" id="memoryPanel">
-          <div class="prompt-header">
-            <div>
-              <div class="prompt-title">Bộ nhớ dài hạn</div>
-              <div class="prompt-note">
-                Lưu cục bộ trong SQLite. Ảnh không được lưu vào bộ nhớ.
+        <aside class="right-column">
+          <section class="panel perception-panel" id="perceptionSection">
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG II / NHẬN THỨC</div>
+                <h2><span>02</span> Perception</h2>
               </div>
+              <span class="camera-badge off" id="cameraModeBadge">
+                CAMERA OFF
+              </span>
             </div>
-            <div class="memory-actions">
-              <button class="secondary" id="refreshMemoryBtn">↻</button>
-              <button class="secondary" id="clearMemoryBtn">Xóa tất cả</button>
-            </div>
-          </div>
-          <div class="memory-list" id="memoryList"></div>
-        </section>
 
-        <section class="camera-panel">
-          <div class="camera-header">
-            <div>
-              <div class="camera-title">Camera &amp; hình ảnh</div>
-              <div class="camera-status" id="cameraStatus">
-                Camera đang tắt. Không có khung hình nào được gửi.
-              </div>
-            </div>
-            <span class="camera-badge off" id="cameraModeBadge">
-              CAMERA OFF
-            </span>
-          </div>
-
-          <div class="camera-grid">
             <div class="camera-preview-wrap">
               <video
                 id="cameraPreview"
@@ -121,33 +180,49 @@
                 aria-label="Xem trước camera cục bộ"
               ></video>
               <div class="camera-placeholder" id="cameraPlaceholder">
-                Camera chỉ bật khi bạn chọn bên cạnh
+                <span>CONSENT REQUIRED</span>
+                Camera chỉ bật khi bạn chọn một chế độ bên dưới.
               </div>
+              <span class="frame-corner top-left"></span>
+              <span class="frame-corner top-right"></span>
+              <span class="frame-corner bottom-left"></span>
+              <span class="frame-corner bottom-right"></span>
             </div>
 
-            <div class="camera-controls">
-              <div class="camera-actions">
-                <button class="secondary" id="cameraReadyBtn">
-                  Bật Camera Ready (khuyến nghị)
-                </button>
-                <button class="secondary" id="cameraLiveBtn">
-                  Bật Live Vision
-                </button>
-                <button class="secondary danger" id="cameraOffBtn">
-                  Tắt camera ngay
-                </button>
-              </div>
-              <label class="setting-item">
-                <span>Live Vision mỗi</span>
+            <div class="camera-status" id="cameraStatus">
+              Camera đang tắt. Không có khung hình nào được gửi.
+            </div>
+
+            <div class="camera-mode-grid">
+              <button class="mode-card" id="cameraReadyBtn">
+                <span class="mode-number">A</span>
+                <span class="mode-name">CAMERA READY</span>
+                <span class="mode-description">Chỉ chụp khi hội thoại cần</span>
+              </button>
+              <button class="mode-card" id="cameraLiveBtn">
+                <span class="mode-number">B</span>
+                <span class="mode-name">LIVE VISION</span>
+                <span class="mode-description">Phân tích frame đã chọn</span>
+              </button>
+              <button class="mode-card off" id="cameraOffBtn">
+                <span class="mode-number">X</span>
+                <span class="mode-name">CAMERA OFF</span>
+                <span class="mode-description">Dừng và xóa context tạm</span>
+              </button>
+            </div>
+
+            <div class="camera-options">
+              <label class="setting-item" for="liveVisionInterval">
+                <span>LIVE INTERVAL</span>
                 <select id="liveVisionInterval">
-                  <option value="4">4 giây</option>
-                  <option value="8" selected>8 giây</option>
-                  <option value="15">15 giây</option>
-                  <option value="30">30 giây</option>
+                  <option value="4">4 SEC</option>
+                  <option value="8" selected>8 SEC</option>
+                  <option value="15">15 SEC</option>
+                  <option value="30">30 SEC</option>
                 </select>
               </label>
               <label class="upload-button" for="imageUploadInput">
-                🖼 Chọn ảnh cho lượt tiếp theo
+                UPLOAD IMAGE
               </label>
               <input
                 type="file"
@@ -155,116 +230,123 @@
                 accept="image/jpeg,image/png,image/webp"
                 hidden
               />
-              <div class="pending-image" id="pendingImageWrap" hidden>
-                <img id="pendingImagePreview" alt="Ảnh sẽ gửi" />
-                <button class="secondary" id="removeImageBtn">Bỏ ảnh</button>
+            </div>
+
+            <div class="pending-image" id="pendingImageWrap" hidden>
+              <img id="pendingImagePreview" alt="Ảnh sẽ gửi" />
+              <div>
+                <div class="layer-label">ATTACHED INPUT</div>
+                <button class="text-control" id="removeImageBtn">BỎ ẢNH</button>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section class="recorder">
-          <button
-            class="mic-button"
-            id="sessionBtn"
-            aria-label="Bắt đầu phiên nói chuyện"
-          >
-            🎙
-          </button>
+          <section class="panel voice-panel" id="presenceSection">
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG III / HIỆN DIỆN</div>
+                <h2><span>03</span> Voice presence</h2>
+              </div>
+              <span class="panel-code">VOX-03</span>
+            </div>
 
-          <div class="record-label" id="recordLabel">
-            Nhấn để bắt đầu phiên nói chuyện
-          </div>
-          <div class="record-hint" id="recordHint">
-            AI tự nhận diện khi bạn nói và tự gửi khi bạn ngừng nói
-          </div>
+            <div class="recorder">
+              <button
+                class="mic-button"
+                id="sessionBtn"
+                aria-label="Bắt đầu phiên nói chuyện"
+              >
+                MIC
+              </button>
+              <div class="record-copy">
+                <div class="record-label" id="recordLabel">
+                  Nhấn để bắt đầu phiên nói chuyện
+                </div>
+                <div class="record-hint" id="recordHint">
+                  DORA tự nhận diện khi bạn nói và gửi khi bạn ngừng nói.
+                </div>
+              </div>
+            </div>
 
-          <div class="meter-wrap">
-            <div class="meter-bar" id="meterBar"></div>
-          </div>
-        </section>
+            <div class="meter-label">
+              <span>INPUT SIGNAL</span>
+              <span>0 — 100</span>
+            </div>
+            <div class="meter-wrap">
+              <div class="meter-bar" id="meterBar"></div>
+            </div>
 
-        <div class="actions">
-          <button class="secondary" id="pauseMicBtn" disabled>
-            ⏸ Tạm dừng mic
-          </button>
-          <button class="secondary" id="sendNowBtn" disabled>
-            📤 Gửi ngay
-          </button>
-          <button class="secondary" id="stopAudioBtn" disabled>
-            ■ Dừng phát
-          </button>
-          <button class="secondary" id="clearBtn">↻ Xóa hội thoại</button>
-        </div>
+            <div class="actions">
+              <button class="secondary" id="pauseMicBtn" disabled>
+                TẠM DỪNG MIC
+              </button>
+              <button class="secondary" id="sendNowBtn" disabled>
+                GỬI NGAY
+              </button>
+              <button class="secondary" id="stopAudioBtn" disabled>
+                DỪNG PHÁT
+              </button>
+            </div>
 
-        <div class="settings-bar">
-          <label class="setting-item">
-            <span>Ngưng nói để gửi:</span>
-            <input
-              type="range"
-              id="silenceSlider"
-              min="600"
-              max="2000"
-              step="100"
-              value="1000"
-            />
-            <strong id="silenceValue">1.0s</strong>
-          </label>
+            <div class="settings-bar">
+              <label class="setting-item">
+                <span>END SILENCE</span>
+                <input
+                  type="range"
+                  id="silenceSlider"
+                  min="600"
+                  max="2000"
+                  step="100"
+                  value="1000"
+                />
+                <strong id="silenceValue">1.0s</strong>
+              </label>
+              <label class="setting-item">
+                <span>SENSITIVITY</span>
+                <input
+                  type="range"
+                  id="sensitivitySlider"
+                  min="1"
+                  max="10"
+                  step="1"
+                  value="6"
+                />
+                <strong id="sensitivityValue">6</strong>
+              </label>
+              <label class="setting-item checkbox-line">
+                <input type="checkbox" id="bargeInToggle" />
+                <span>CHO PHÉP NGẮT LỜI</span>
+              </label>
+            </div>
+          </section>
 
-          <label class="setting-item">
-            <span>Độ nhạy mic:</span>
-            <input
-              type="range"
-              id="sensitivitySlider"
-              min="1"
-              max="10"
-              step="1"
-              value="6"
-            />
-            <strong id="sensitivityValue">6</strong>
-          </label>
-
-          <label class="setting-item" style="cursor: pointer">
-            <input type="checkbox" id="bargeInToggle" />
-            <span>Ngắt lời AI (nên đeo tai nghe)</span>
-          </label>
-        </div>
-
-        <form class="text-composer" id="textComposer">
-          <textarea
-            id="messageInput"
-            rows="2"
-            placeholder="Nhập tin nhắn hoặc mô tả ảnh đã chọn..."
-          ></textarea>
-          <button class="primary-sm" id="sendTextBtn" type="submit">
-            Gửi
-          </button>
-        </form>
-
-        <div class="section-title">Hội thoại</div>
-
-        <section class="conversation" id="conversationEl">
-          <div class="placeholder" id="emptyPlaceholder">
-            Nhấn nút micro để bắt đầu phiên trò chuyện tiếng Anh tự nhiên.
-          </div>
-        </section>
-
-        <section class="tts-area">
-          <div class="tts-top">
-            <div class="tts-title">🔊 AI Voice (Streaming)</div>
-            <div class="tts-state" id="ttsState">Chưa phát âm thanh</div>
-          </div>
-
-          <div class="progress-track">
-            <div class="progress" id="ttsProgress"></div>
-          </div>
-        </section>
+          <section class="prompt-panel memory-panel" id="memoryPanel">
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG IV / LIÊN TỤC</div>
+                <h2><span>04</span> Long-term memory</h2>
+              </div>
+              <div class="memory-actions">
+                <button class="text-control" id="refreshMemoryBtn">REFRESH</button>
+                <button class="text-control danger-text" id="clearMemoryBtn">
+                  CLEAR
+                </button>
+              </div>
+            </div>
+            <div class="memory-privacy">
+              SQLite cục bộ. Chỉ lưu ký ức dài hạn có chọn lọc. Ảnh không được
+              lưu vào bộ nhớ.
+            </div>
+            <div class="memory-list" id="memoryList"></div>
+          </section>
+        </aside>
       </main>
 
-      <div class="footer">
-        Local AI Companion · Web Audio VAD · Parakeet STT · Multimodal Ollama
-        · SQLite Memory · Chatterbox Nano
-      </div>
+      <footer class="document-footer">
+        <span>DORA · PRODUCT GENESIS / COMPANION SURFACE</span>
+        <span>PARAKEET STT · MULTIMODAL MODEL · SQLITE MEMORY · CHATTERBOX TTS</span>
+        <span>LOCAL / CONSENT / CONTINUITY</span>
+      </footer>
     </div>
 
     <script type="module" src="/static/js/main.js"></script>

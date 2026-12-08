@@ -39,18 +39,32 @@ CURRENT_SCENE_PATTERNS = (
     re.compile(r"\bdescribe (?:the|this) (?:scene|room|view)\b", re.IGNORECASE),
     re.compile(r"\blook (?:at|around|there)\b", re.IGNORECASE),
     re.compile(r"\bcan you see\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:take|snap|capture) (?:a |an )?(?:photo|picture|image)\b", re.IGNORECASE
+    ),
+    re.compile(r"\b(?:use|open) the camera\b", re.IGNORECASE),
+    re.compile(r"\b(?:bạn )?(?:có )?(?:nhìn |trông )?thấy gì\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:hãy |giúp tôi )?chụp (?:một )?(?:tấm )?(?:ảnh|hình)\b", re.IGNORECASE
+    ),
+    re.compile(r"\b(?:nhìn|quan sát) (?:xem|giúp|cái này|thử)\b", re.IGNORECASE),
 )
 
 CURRENT_OBJECT_PATTERNS = (
     re.compile(r"\bwhat is (?:this|that)\b", re.IGNORECASE),
     re.compile(r"\bidentify (?:this|that|the object)\b", re.IGNORECASE),
     re.compile(r"\bwhat(?:'s| is) in (?:my|the) hand\b", re.IGNORECASE),
+    re.compile(r"\b(?:cái|vật|đồ vật) này là gì\b", re.IGNORECASE),
+    re.compile(r"\bđây là (?:cái gì|gì)\b", re.IGNORECASE),
+    re.compile(r"\bnhận diện (?:giúp )?(?:vật|đồ vật|cái này)\b", re.IGNORECASE),
 )
 
 READ_PATTERNS = (
     re.compile(r"\bcan you read (?:this|that|it)\b", re.IGNORECASE),
     re.compile(r"\bwhat does (?:this|that|it) say\b", re.IGNORECASE),
     re.compile(r"\bextract (?:the )?text\b", re.IGNORECASE),
+    re.compile(r"\bđọc (?:giúp |hộ )?(?:dòng chữ|chữ|nội dung) này\b", re.IGNORECASE),
+    re.compile(r"\b(?:trong|trên) (?:ảnh|hình) (?:có )?ghi gì\b", re.IGNORECASE),
 )
 
 COMPARE_PATTERNS = (
@@ -58,14 +72,30 @@ COMPARE_PATTERNS = (
     re.compile(r"\bprevious (?:one|image|picture)\b", re.IGNORECASE),
     re.compile(r"\bbefore (?:and|vs|versus)\b", re.IGNORECASE),
     re.compile(r"\bdifference between\b", re.IGNORECASE),
+    re.compile(r"\bso sánh\b", re.IGNORECASE),
+    re.compile(r"\b(?:cái|ảnh|hình) trước\b", re.IGNORECASE),
 )
 
 REUSE_PATTERNS = (
-    re.compile(r"\bwhat colou?r is it\b", re.IGNORECASE),
+    re.compile(r"\bwhat colou?r (?:is|are)\b", re.IGNORECASE),
+    re.compile(r"\bwhat (?:is|'s) the colou?r of\b", re.IGNORECASE),
+    re.compile(r"\bcolou?r of (?:my|the|this|that)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:shirt|t-shirt|top|jacket|dress|pants|hat|glasses)\b"
+        r".*\bcolou?r\b|\bcolou?r\b.*\b(?:shirt|t-shirt|top|jacket|dress|pants|hat|glasses)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bmàu (?:áo|quần|váy|mũ|kính)\b.*\b(?:gì|nào)\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\bon the (?:left|right|middle)\b", re.IGNORECASE),
     re.compile(r"\bhow many (?:are there|objects)\b", re.IGNORECASE),
     re.compile(r"\bwhat about (?:that|this|it)\b", re.IGNORECASE),
     re.compile(r"\b(?:this|that) (?:object|thing|item|picture|image)\b", re.IGNORECASE),
+    re.compile(r"\bmàu gì\b", re.IGNORECASE),
+    re.compile(r"\bbên (?:trái|phải|giữa)\b", re.IGNORECASE),
+    re.compile(r"\bcó bao nhiêu\b", re.IGNORECASE),
 )
 
 

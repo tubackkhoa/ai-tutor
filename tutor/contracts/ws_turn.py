@@ -99,6 +99,7 @@ class TextDoneEvent(BaseModel):
     type: Literal["text_done"] = "text_done"
     reply: str
     speech_text: str
+    model_used: str
 
 
 class TtsDoneEvent(BaseModel):

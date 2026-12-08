@@ -1,6 +1,6 @@
 ---
 name: realtime-voice-ai-pipeline
-description: Change or debug browser audio capture, VAD, WAV conversion, Parakeet STT, Ollama streaming, Chatterbox/MLX TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
+description: Change or debug browser audio capture, VAD, WAV conversion, Qwen3/Whisper STT, Ollama streaming, Chatterbox/MLX TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
 ---
 
 # Real-Time Voice AI Pipeline
@@ -8,7 +8,7 @@ description: Change or debug browser audio capture, VAD, WAV conversion, Parakee
 ## Preserve The Pipeline
 
 Browser microphone -> continuous VAD -> 16 kHz mono PCM16 WAV -> `/ws/turn`
--> optional FFmpeg preprocessing -> Parakeet STT -> streamed Ollama deltas ->
+-> optional FFmpeg preprocessing -> Qwen3-ASR STT -> streamed LLM deltas ->
 sentence splitter -> serialized Chatterbox TTS -> PCM16 chunks -> scheduled
 browser playback.
 
@@ -24,7 +24,7 @@ browser playback.
 
 ## Provider Rules
 
-- Keep Parakeet, Ollama, Chatterbox, and FFmpeg specifics in adapters.
+- Keep Qwen3-ASR, Whisper, Ollama, Chatterbox, and FFmpeg specifics in adapters.
 - Lazy-load expensive models and cache them at runtime scope.
 - Serialize one-shot MLX TTS generation and release queues on cancellation.
 - Never load real models in unit tests; use ports with deterministic fakes.

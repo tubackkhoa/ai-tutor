@@ -18,7 +18,7 @@ making the code independently testable and replaceable.
 |------|----------------|
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; `tutor/adapters/` contains FFmpeg, Parakeet, Ollama, OpenAI-compatible text/vision, SQLite memory, and Chatterbox |
+| Providers | `tutor/ports/` defines capabilities; adapters include FFmpeg, Qwen3-ASR/Whisper, Ollama/OpenAI-compatible text/vision, SQLite memory, and Chatterbox |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
@@ -33,7 +33,7 @@ making the code independently testable and replaceable.
 Browser text / microphone / uploaded image / Camera Ready / Live Vision
   -> short-term browser conversation history
   -> /ws/turn validated config (+ optional binary audio)
-  -> Parakeet STT for voice turns
+  -> Qwen3-ASR 0.6B STT for multilingual voice turns
   -> MultimodalInputOrchestrator classifies visual intent
        -> reuse fresh client visual context
        -> or vision_request -> local capture/upload -> vision_response
@@ -97,7 +97,9 @@ responsibility needs a home.
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
 │   │   ├── audio/ffmpeg.py
-│   │   ├── stt/parakeet.py
+│   │   ├── stt/qwen3_asr.py
+│   │   ├── stt/whisper_mlx.py     # legacy/local alternative
+│   │   ├── stt/parakeet.py        # legacy/local European-language option
 │   │   ├── llm/ollama.py
 │   │   ├── vision/ollama.py
 │   │   ├── openai_compatible/chat.py
@@ -147,7 +149,7 @@ The top-level `tutor` package avoids a module and package both being named
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | Parakeet, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Chatterbox, FFmpeg | API framing or browser behavior |
+| `adapters/` | Qwen3-ASR/Whisper/Parakeet STT, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Chatterbox, FFmpeg | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
@@ -173,7 +175,8 @@ contracts domain      adapters
 - The composition root is the only place that selects concrete adapters.
 - Browser modules use standard ES module imports with no build step initially.
 - Cross-layer data uses dataclasses, Pydantic models, or primitives, never
-  Parakeet, Ollama, Chatterbox, NumPy model objects, or WebSocket objects.
+  Qwen3-ASR, Whisper, Ollama, Chatterbox, NumPy model objects, or WebSocket
+  objects.
 
 ## Provider Interfaces
 
@@ -222,15 +225,27 @@ WebSocket API translates those events into the wire format.
 - Load environment values once into a frozen typed settings object.
 - Select text and vision providers independently through `LLM_PROVIDER` and
   `VISION_PROVIDER`; both default to `ollama`.
+- If `VISION_MODEL` starts with `deepseek` and `VISION_PROVIDER` is omitted,
+  infer `openai_compatible` and reuse the configured LLM endpoint/key.
 - OpenAI-compatible providers use bearer authentication when an API key is set
   and consume standard SSE `choices[].delta.content` chunks.
 - `auto` thinking mode disables DeepSeek thinking for direct spoken responses;
   explicit `enabled` or `disabled` values override this behavior.
 - Vision image inputs cross the port as typed `VisionImage` values; the
   OpenAI-compatible adapter converts them to data-URL content parts.
+
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
+- `STT_MODEL` selects the concrete local adapter by model identity: Parakeet
+  and Whisper models retain their compatibility adapters, Qwen3-ASR models use
+  the multilingual default adapter, and every other configured model continues
+  through the MLX Whisper adapter.
+- `STT_HOTWORDS` is passed only to Qwen3-ASR as a bounded bias for product
+  names and recurring proper nouns; it must not carry sentences or personal
+  memory.
+- `STT_LANGUAGE` is limited to `auto`, `vi`, or `en`; forced modes trade
+  bilingual switching for more deterministic decoding.
 
 ## Multimodal Turn Contract
 
@@ -240,10 +255,14 @@ WebSocket API translates those events into the wire format.
 - Visual intent planning runs after text or STT produces the user message.
 - Current-scene/object/read intents may request a new frame. Follow-up and
   comparison intents prefer cached frames within their TTL.
+- Intent planning recognizes English and Vietnamese scene/object/read/reuse
+  phrases, including explicit photo-capture requests.
 - `vision_request` is sent on the same WebSocket only when visual input is
   required. The browser responds with `vision_response` containing validated
   images or an explicit unavailable reason.
 - The original user question and selected images reach one vision-model request.
+- Completed turns expose `model_used`; image-bearing turns must report the
+  configured vision model, while ordinary turns report the text model.
 - Turns with images include explicit response guidance for natural spoken scene
   descriptions, cautious interpretation, and no invented visual details.
 - Text-only turns never invoke the vision model.

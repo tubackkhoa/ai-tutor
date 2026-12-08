@@ -76,6 +76,8 @@ def test_websocket_preserves_streaming_turn_contract(tmp_path: Path) -> None:
     assert types[-1] == "tts_done"
     assert types.count("tts_start") == 1
     assert any(isinstance(message, bytes) for message in messages)
+    assert providers.llm.messages
+    assert providers.vision.requests == []
 
     tts_start_index = types.index("tts_start")
     first_audio_index = next(
@@ -89,6 +91,7 @@ def test_websocket_preserves_streaming_turn_contract(tmp_path: Path) -> None:
         if isinstance(message, dict) and message["type"] == "text_done"
     )
     assert text_done["reply"] == "Hello my friend. How are you today?"
+    assert text_done["model_used"] == "fake-llm"
     assert providers.stt.warmed_up
     assert providers.tts.warmed_up
     assert providers.llm.closed
@@ -224,6 +227,7 @@ def test_visual_intent_requests_frame_then_uses_vision_model(
     assert "text_done" in types
     assert types[-1] == "tts_done"
     assert providers.vision.requests
+    assert providers.llm.messages == []
     assert providers.vision.requests[0][1][0].data == _test_image_data()
     vision_messages = providers.vision.requests[0][0]
     assert any(
@@ -236,6 +240,7 @@ def test_visual_intent_requests_frame_then_uses_vision_model(
         if isinstance(message, dict) and message["type"] == "text_done"
     )
     assert text_done["reply"] == expected_reply
+    assert text_done["model_used"] == "fake-vision"
 
 
 def test_visual_intent_without_frame_does_not_fabricate_answer(

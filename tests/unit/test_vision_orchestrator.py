@@ -56,6 +56,20 @@ def test_follow_up_reuses_recent_visual_context() -> None:
     assert plan.max_age_ms == 90_000
 
 
+def test_clothing_color_question_requests_or_reuses_visual_context() -> None:
+    orchestrator = MultimodalInputOrchestrator()
+    plan = orchestrator.plan(
+        "What is the color of my shirt?",
+        attachments=[],
+        camera_mode="ready",
+        has_live_context=True,
+    )
+
+    assert plan.intent is VisualIntent.REUSE_CONTEXT
+    assert plan.needs_input is True
+    assert plan.prefer_recent is True
+
+
 def test_compare_requests_multiple_relevant_images() -> None:
     orchestrator = MultimodalInputOrchestrator()
     plan = orchestrator.plan(
@@ -79,3 +93,42 @@ def test_attached_image_skips_capture() -> None:
     )
 
     assert plan.needs_input is False
+
+
+def test_vietnamese_photo_capture_requests_vision() -> None:
+    orchestrator = MultimodalInputOrchestrator()
+    plan = orchestrator.plan(
+        "Hãy chụp ảnh và cho tôi biết bạn thấy gì.",
+        attachments=[],
+        camera_mode="ready",
+        has_live_context=False,
+    )
+
+    assert plan.intent is VisualIntent.CURRENT_SCENE
+    assert plan.needs_input is True
+
+
+def test_vietnamese_object_question_requests_vision() -> None:
+    orchestrator = MultimodalInputOrchestrator()
+    plan = orchestrator.plan(
+        "Cái này là gì?",
+        attachments=[],
+        camera_mode="ready",
+        has_live_context=False,
+    )
+
+    assert plan.intent is VisualIntent.CURRENT_OBJECT
+    assert plan.needs_input is True
+
+
+def test_vietnamese_visual_follow_up_reuses_context() -> None:
+    orchestrator = MultimodalInputOrchestrator()
+    plan = orchestrator.plan(
+        "Cái ở bên phải màu gì?",
+        attachments=[],
+        camera_mode="ready",
+        has_live_context=True,
+    )
+
+    assert plan.intent is VisualIntent.REUSE_CONTEXT
+    assert plan.prefer_recent is True

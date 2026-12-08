@@ -6,4 +6,5 @@ numpy
 soundfile
 chatterbox-mlx
 mlx-audio
+mlx-whisper
 python-dotenv

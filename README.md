@@ -37,7 +37,9 @@ cp .env.example .env
 pip install -r requirements.txt
 ```
 
-Lần đầu Parakeet và Chatterbox Nano sẽ tải model MLX về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
+Lần đầu Qwen3-ASR 0.6B và Chatterbox Nano sẽ tải model về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
+
+`STT_LANGUAGE=auto` tự nhận diện tiếng Việt, tiếng Anh và các ngôn ngữ Qwen3-ASR hỗ trợ. Đặt `STT_LANGUAGE=vi` nếu bạn chỉ nói tiếng Việt và muốn giảm nhầm ngôn ngữ; đổi lại, chế độ này kém linh hoạt hơn khi hội thoại chuyển qua lại nhiều ngôn ngữ.
 
 ## 4) Dùng OpenAI-compatible / DeepSeek Flash
 
@@ -61,6 +63,17 @@ LLM_THINKING_MODE=enabled
 VISION_THINKING_MODE=disabled
 ```
 
+`STT_HOTWORDS` accepts a comma-separated list of names or recurring terms that
+the local recognizer should favor, for example `STT_HOTWORDS=DORA,DeepSeek`.
+For DeepSeek vision, use `deepseek-flash`; according to the current DeepSeek
+API model table, `deepseek-v4-pro` does not support image input.
+
+`STT_LANGUAGE` accepts only `auto`, `vi`, or `en`. Use `vi` or `en` to force
+one language per session, or `auto` for mixed Vietnamese/English speech. The
+default 8-bit Qwen model is the quality/latency balance; the 4-bit variant is
+smaller but did not provide a consistent inference speed advantage in local
+Apple Silicon measurements.
+
 Vision được cấu hình độc lập:
 
 ```dotenv
@@ -70,6 +83,8 @@ VISION_MODEL=qwen2.5vl:3b
 ```
 
 Nếu model/endpoint OpenAI-compatible hỗ trợ vision, đổi `VISION_PROVIDER=openai_compatible`, `VISION_BASE_URL`, `VISION_MODEL`, `VISION_API_KEY`. Nếu không, tiếp tục dùng Ollama cho vision trong khi chat dùng DeepSeek Flash.
+
+Nếu chỉ đặt `VISION_MODEL=deepseek-flash`, app tự suy ra `VISION_PROVIDER=openai_compatible` và dùng `LLM_BASE_URL`/`LLM_API_KEY` làm endpoint/key fallback. Vì vậy không cần cấu hình riêng `VISION_PROVIDER` hoặc `VISION_BASE_URL` khi chat và vision cùng dùng DeepSeek.
 
 Không commit API key trong `.env`. `OLLAMA_URL` và `OLLAMA_MODEL` vẫn được hỗ trợ làm fallback cho cấu hình cũ.
 
@@ -111,10 +126,12 @@ Mở http://127.0.0.1:8000
 - Camera Ready giữ stream cục bộ nhưng không upload/analyze frame cho đến khi lượt hội thoại cần ảnh.
 - Live Vision chọn frame theo interval và chỉ gửi frame có thay đổi đáng kể.
 - Visual intent như “What do you see?”, “What is this?”, “Can you read this?” tự yêu cầu frame; câu hỏi follow-up dùng lại frame còn hạn.
+- Các câu tiếng Việt như “chụp ảnh”, “bạn thấy gì”, “cái này là gì”, “đọc chữ này” và follow-up “màu gì”, “bên phải” cũng kích hoạt đúng visual intent.
 - Với “What do you see?”, model nhận ảnh cùng câu hỏi gốc và trả lời tự nhiên 2–3 câu, mô tả người, bối cảnh, biểu cảm và vật thể chỉ khi thật sự nhìn thấy.
 - Ảnh có thể lấy từ camera, ảnh tải lên hoặc cache visual context ngắn hạn trong browser.
 - Nếu không có ảnh, companion trả lỗi rõ ràng và không bịa mô tả.
-- Parakeet nhận dạng lời nói; Ollama stream token về UI ngay khi sinh ra.
+- `text_done.model_used` và dòng `MODEL` trên giao diện cho biết lượt vừa trả lời dùng LLM hay vision model.
+- Qwen3-ASR 0.6B nhận dạng lời nói đa ngôn ngữ, bao gồm tiếng Việt; Ollama stream token về UI ngay khi sinh ra.
 - Model vision nhận câu hỏi gốc cùng một hoặc nhiều ảnh trong cùng request.
 - Chatterbox bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
@@ -151,7 +168,7 @@ ai_tutor/
 ├── tutor/
 │   ├── api/                # HTTP + WebSocket adapters
 │   ├── application/        # conversation, multimodal, memory orchestration
-│   ├── adapters/           # FFmpeg, Parakeet, Ollama/OpenAI-compatible, SQLite, Chatterbox
+│   ├── adapters/           # FFmpeg, Qwen3-ASR/Whisper, Ollama/OpenAI-compatible, SQLite, Chatterbox
 │   ├── ports/              # provider interfaces
 │   ├── domain/             # prompts, history, speech text
 │   ├── contracts/          # validated wire contracts
@@ -180,6 +197,7 @@ ai_tutor/
 ## Tài liệu kiến trúc
 
 - [Kiến trúc và module responsibilities](docs/architecture.md)
+- [DORA companion design system](docs/dora-design-system.md)
 - [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
 - [Chiến lược kiểm thử](docs/testing-strategy.md)
 

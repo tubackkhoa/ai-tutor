@@ -92,6 +92,7 @@ const turnSocket = new TurnSocketClient({
   },
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
+    view.setActiveModel(message.model_used);
     if (currentAiBubble) {
       currentAiBubble.textContent = finalReply;
       view.scrollConversationToBottom();
@@ -215,6 +216,9 @@ async function checkBackend() {
     if (data.visual_context_ttl_seconds) {
       visualContext.ttlMs = data.visual_context_ttl_seconds * 1000;
     }
+    view.setActiveModel(
+      `${data.llm_model || 'LLM'} / ${data.vision_model || 'VISION'}`
+    );
 
     if (data.default_system_prompt) {
       prompts.setDefault(data.default_system_prompt);

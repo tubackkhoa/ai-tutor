@@ -15,6 +15,7 @@
 - Keep prompt policy and TTS text normalization independent of provider SDKs.
 - Import MLX, Chatterbox, and other heavy runtime dependencies only inside adapters or model factories.
 - Keep browser transport, VAD/capture, TTS playback, and DOM rendering in separate ES modules.
+- Preserve the DORA Living Constitution visual system in `docs/dora-design-system.md` when changing UI.
 - Keep camera permission, frame selection, visual context, and live-vision timers in `static/js/camera/`.
 - Keep memory extraction/retrieval in application code; persistence belongs behind memory ports.
 - Do not pass provider SDK objects or provider-specific exceptions across module boundaries.

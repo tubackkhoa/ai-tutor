@@ -10,6 +10,7 @@ export class TutorView {
     this.statusDot = query('#statusDot');
     this.vadBadge = query('#vadBadge');
     this.micBadge = query('#micBadge');
+    this.activeModel = query('#activeModel');
     this.pauseMicBtn = query('#pauseMicBtn');
     this.sendNowBtn = query('#sendNowBtn');
     this.stopAudioBtn = query('#stopAudioBtn');
@@ -74,6 +75,10 @@ export class TutorView {
     this.meterBar.classList.toggle('active', active);
   }
 
+  setActiveModel(modelName) {
+    if (modelName) this.activeModel.textContent = modelName;
+  }
+
   setTtsState(text) {
     this.ttsState.textContent = text;
   }
@@ -97,8 +102,8 @@ export class TutorView {
     const heading = document.createElement('div');
     heading.className = 'message-heading';
     const icon = document.createElement('span');
-    icon.textContent = role === 'user' ? '🎤' : '🤖';
-    heading.append(icon, role === 'user' ? ' BẠN NÓI' : ' AI TUTOR');
+    icon.textContent = role === 'user' ? 'U' : 'D';
+    heading.append(icon, role === 'user' ? ' USER INPUT' : ' DORA RESPONSE');
 
     const content = document.createElement('div');
     content.className = 'message-content';
@@ -116,14 +121,14 @@ export class TutorView {
     placeholder.className = 'placeholder';
     placeholder.id = 'emptyPlaceholder';
     placeholder.textContent =
-      'Nhấn nút micro để bắt đầu phiên trò chuyện tiếng Anh tự nhiên.';
+      'Bắt đầu một phiên trò chuyện. DORA sẽ trả lời bằng giọng nói, quan sát khi được yêu cầu và ghi nhớ có chọn lọc.';
     this.conversationEl.appendChild(placeholder);
   }
 
   updatePromptBadge(isCustom) {
     this.togglePromptBtn.textContent = isCustom
-      ? '⚙ System Prompt (Tùy chỉnh)'
-      : '⚙ System Prompt';
+      ? 'SYSTEM PROMPT / CUSTOM'
+      : 'SYSTEM PROMPT';
     this.togglePromptBtn.classList.toggle('active', isCustom);
   }
 
@@ -218,14 +223,14 @@ export class TutorView {
     }`;
 
     if (!state.sessionActive) {
-      this.sessionBtn.textContent = '🎙';
+      this.sessionBtn.textContent = 'MIC';
       this.sessionBtn.className = 'mic-button';
       this.recordLabel.textContent = 'Nhấn để bắt đầu phiên nói chuyện';
       this.recordHint.textContent =
         'AI tự nhận diện khi bạn nói và tự gửi khi bạn ngừng nói';
       this.pauseMicBtn.disabled = true;
       this.pauseMicBtn.classList.remove('active');
-      this.pauseMicBtn.textContent = '⏸ Tạm dừng mic';
+      this.pauseMicBtn.textContent = 'TẠM DỪNG MIC';
       this.sendNowBtn.disabled = true;
       this.setMeter(0, false);
       this.setVadBadge('Chưa bật');
@@ -235,13 +240,13 @@ export class TutorView {
     this.pauseMicBtn.disabled = false;
 
     if (state.micPaused) {
-      this.sessionBtn.textContent = '■';
+      this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button';
       this.recordLabel.textContent = 'Mic đang tạm dừng';
       this.recordHint.textContent =
         'Nhấn "Tiếp tục mic" để nói hoặc nhấn nút tròn để kết thúc phiên';
       this.pauseMicBtn.classList.add('active');
-      this.pauseMicBtn.textContent = '▶ Tiếp tục mic';
+      this.pauseMicBtn.textContent = 'TIẾP TỤC MIC';
       this.sendNowBtn.disabled = true;
       this.setMeter(0, false);
       this.setVadBadge('Tạm dừng');
@@ -249,17 +254,17 @@ export class TutorView {
     }
 
     this.pauseMicBtn.classList.remove('active');
-    this.pauseMicBtn.textContent = '⏸ Tạm dừng mic';
+    this.pauseMicBtn.textContent = 'TẠM DỪNG MIC';
 
     if (state.vadState === 'speaking') {
-      this.sessionBtn.textContent = '■';
+      this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-speaking';
       this.recordLabel.textContent = 'Đang nghe bạn nói...';
       this.recordHint.textContent = 'Ngưng nói một chút để AI tự động trả lời';
       this.sendNowBtn.disabled = false;
       this.setVadBadge('Đang nói', 'speaking');
     } else if (state.isProcessingTurn) {
-      this.sessionBtn.textContent = '■';
+      this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-listening';
       this.recordLabel.textContent = 'AI đang xử lý...';
       this.recordHint.textContent =
@@ -267,7 +272,7 @@ export class TutorView {
       this.sendNowBtn.disabled = true;
       this.setVadBadge('Đang xử lý', 'busy');
     } else if (state.isAISpeaking) {
-      this.sessionBtn.textContent = '■';
+      this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-listening';
       this.recordLabel.textContent = 'AI đang nói...';
       this.recordHint.textContent = state.bargeInEnabled
@@ -276,7 +281,7 @@ export class TutorView {
       this.sendNowBtn.disabled = true;
       this.setVadBadge('AI đang nói', 'busy');
     } else {
-      this.sessionBtn.textContent = '■';
+      this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-listening';
       this.recordLabel.textContent = 'Phiên đang bật · Hãy nói tiếng Anh';
       this.recordHint.textContent =

@@ -1,6 +1,6 @@
 # Testing Strategy
 
-Status: companion multimodal/memory suite implemented, 2026-12-07
+Status: companion multimodal/memory suite implemented, 2026-12-08
 
 ## Objective
 
@@ -27,10 +27,10 @@ measured Apple Silicon multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | FFmpeg, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | FFmpeg, Qwen3-ASR/Whisper configuration, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real Parakeet, text/vision Ollama, Chatterbox, camera, mic, speakers | Manual/Apple Silicon | Before releases |
+| Hardware smoke | Real Qwen3-ASR, text/vision models, Chatterbox, camera, mic, speakers | Manual/Apple Silicon | Before releases |
 
 ## Critical Regression Cases
 
@@ -57,6 +57,7 @@ measured Apple Silicon multimodal latency/resource baselines.
 
 ### Vision And Camera
 
+- English and Vietnamese photo-capture/scene/object/follow-up prompts classify as visual intent.
 - Camera remains off until an explicit user action.
 - Permission denial leaves camera mode off and reports an upload fallback.
 - Camera Ready captures only for visual turns.
@@ -65,6 +66,7 @@ measured Apple Silicon multimodal latency/resource baselines.
 - Live Vision analyzes selected changed frames at configured intervals.
 - Camera Off immediately stops tracks and clears temporary visual context.
 - Multiple images are forwarded when a comparison plan requests them.
+- Image-bearing turns call the vision provider and leave the text provider untouched; `model_used` is asserted.
 
 ### Memory
 
@@ -86,6 +88,11 @@ measured Apple Silicon multimodal latency/resource baselines.
 
 - A 16 kHz mono PCM16 WAV skips FFmpeg.
 - Non-16 kHz or non-WAV input uses the FFmpeg adapter.
+- Qwen3-ASR uses multilingual language detection by default and accepts a
+  forced language such as `vi`.
+- Configuration rejects unsupported `STT_LANGUAGE` values.
+- Hardware smoke verifies Vietnamese detection, preserved diacritics, and
+  review of short-utterance hallucinations using real microphone recordings.
 - Markdown, URLs, emojis, repeated punctuation, and non-TTS prefixes are
   normalized as currently intended.
 - Sentence splitting flushes on punctuation and final input boundaries.

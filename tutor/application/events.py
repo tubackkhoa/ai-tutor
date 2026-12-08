@@ -25,6 +25,7 @@ class AudioChunk:
 class TextDone:
     reply: str
     speech_text: str
+    model_used: str
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,17 +10,20 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleVisionProvider,
 )
 from tutor.adapters.stt.parakeet import ParakeetSTT
+from tutor.adapters.stt.qwen3_asr import Qwen3ASR
+from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
 from tutor.adapters.tts.chatterbox import ChatterboxTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
+from tutor.ports.stt import SpeechToText
 from tutor.ports.vision import StreamingVisionProvider
 
 
 @dataclass(slots=True)
 class LocalProviderSet:
     audio: FFmpegAudioProcessor
-    stt: ParakeetSTT
+    stt: SpeechToText
     llm: StreamingChatModel
     vision: StreamingVisionProvider
     tts: ChatterboxTTS
@@ -37,10 +40,26 @@ class LocalProviderSet:
 def build_local_providers(settings: Settings) -> LocalProviderSet:
     return LocalProviderSet(
         audio=FFmpegAudioProcessor(),
-        stt=ParakeetSTT(settings.stt_model),
+        stt=_build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),
         tts=ChatterboxTTS(settings.voice_audio),
+    )
+
+
+def _build_stt(settings: Settings) -> SpeechToText:
+    model_name = settings.stt_model.lower()
+    if "parakeet" in model_name:
+        return ParakeetSTT(settings.stt_model)
+    if "qwen3-asr" in model_name or "qwen3_asr" in model_name:
+        return Qwen3ASR(
+            settings.stt_model,
+            language=settings.stt_language,
+            hotwords=settings.stt_hotwords,
+        )
+    return MLXWhisperSTT(
+        settings.stt_model,
+        language=settings.stt_language,
     )
 
 

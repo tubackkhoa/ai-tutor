@@ -15,6 +15,7 @@ from tutor.ports.vision import StreamingVisionProvider, VisionImage
 class PreparedConversation:
     messages: list[dict[str, object]]
     images: tuple[VisionImage, ...]
+    model_name: str
 
 
 class ConversationOrchestrator:
@@ -80,6 +81,7 @@ class ConversationOrchestrator:
                 VisionImage(data=image.data, mime_type=image.mime_type)
                 for image in images
             ),
+            model_name=self._vision.name if images else self._llm.name,
         )
 
     async def stream(self, prepared: PreparedConversation):

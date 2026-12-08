@@ -130,6 +130,7 @@ def _wire_payload(
         return TextDoneEvent(
             reply=event.reply,
             speech_text=event.speech_text,
+            model_used=event.model_used,
         ).model_dump()
     if isinstance(event, TtsDone):
         return TtsDoneEvent().model_dump()
