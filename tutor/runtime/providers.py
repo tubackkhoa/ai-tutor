@@ -9,6 +9,7 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
+from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.parakeet import ParakeetSTT
 from tutor.adapters.stt.qwen3_asr import Qwen3ASR
 from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
@@ -17,6 +18,7 @@ from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
+from tutor.ports.tts import StreamingTextToSpeech
 from tutor.ports.vision import StreamingVisionProvider
 
 
@@ -26,7 +28,7 @@ class LocalProviderSet:
     stt: SpeechToText
     llm: StreamingChatModel
     vision: StreamingVisionProvider
-    tts: ChatterboxTTS
+    tts: StreamingTextToSpeech
 
     async def warmup(self) -> None:
         await asyncio.to_thread(self.stt.warmup)
@@ -43,7 +45,10 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
         stt=_build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),
-        tts=ChatterboxTTS(settings.voice_audio),
+        tts=ChatterboxTTS(
+            settings.voice_audio,
+            device=settings.tts_device,
+        ),
     )
 
 
@@ -57,9 +62,17 @@ def _build_stt(settings: Settings) -> SpeechToText:
             language=settings.stt_language,
             hotwords=settings.stt_hotwords,
         )
-    return MLXWhisperSTT(
+    if "mlx-community/whisper" in model_name:
+        return MLXWhisperSTT(
+            settings.stt_model,
+            language=settings.stt_language,
+        )
+    return FasterWhisperSTT(
         settings.stt_model,
+        device=settings.stt_device,
+        compute_type=settings.stt_compute_type,
         language=settings.stt_language,
+        hotwords=settings.stt_hotwords,
     )
 
 

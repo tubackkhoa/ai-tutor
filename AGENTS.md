@@ -13,7 +13,7 @@
 - Define provider-neutral interfaces in `tutor/ports/` and wire implementations in one composition root.
 - Put shared environment settings in `tutor/config.py`; put WebSocket and HTTP schemas in `tutor/contracts/`.
 - Keep prompt policy and TTS text normalization independent of provider SDKs.
-- Import MLX, Chatterbox, and other heavy runtime dependencies only inside adapters or model factories.
+- Import MLX, PyTorch, Chatterbox, and other heavy runtime dependencies only inside adapters or model factories.
 - Keep browser transport, VAD/capture, TTS playback, and DOM rendering in separate ES modules.
 - Preserve the DORA Living Constitution visual system in `docs/dora-design-system.md` when changing UI.
 - Keep camera permission, frame selection, visual context, and live-vision timers in `static/js/camera/`.
@@ -28,7 +28,7 @@
 - Preserve streamed JSON event names and ordering: `transcript`, `text_delta`, `tts_start`, `text_done`, `tts_done`.
 - Preserve binary little-endian PCM16 audio and the `sample_rate` supplied by `tts_start`.
 - Preserve 16 kHz mono PCM16 WAV handling, continuous VAD, sentence-level TTS startup, cancellation, and barge-in.
-- Preserve Apple Silicon/MLX behavior, model caching, serialized TTS access, and iOS Safari audio-unlock behavior.
+- Preserve cross-platform provider behavior, optional Apple Silicon/MLX acceleration, model caching, serialized TTS access, and iOS Safari audio-unlock behavior.
 - Validate payloads at boundaries, enforce history limits, and propagate cancellation through queued work.
 - Preserve `vision_request` / `vision_response` frame resolution within `/ws/turn`.
 - Never open camera or microphone without an explicit user action; show active indicators and immediate off controls.
@@ -56,6 +56,10 @@ source .venv/bin/activate
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
 ```
+
+Ubuntu hosts use `requirements.txt` with `faster-whisper` and PyTorch
+Chatterbox. Apple Silicon may additionally install `requirements-apple.txt`
+for optional MLX STT adapters.
 
 ## File-Scoped Commands
 

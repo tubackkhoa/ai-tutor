@@ -1,17 +1,26 @@
-# Local AI Companion for English Learning (Apple Silicon)
+# Local AI Companion for English Learning (Cross-platform)
 
-Companion local-first: hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, hiểu ảnh qua multimodal model, bộ nhớ dài hạn SQLite và phản hồi streaming bằng Chatterbox Nano MLX.
+Companion local-first: hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, hiểu ảnh qua multimodal model, bộ nhớ dài hạn SQLite và phản hồi streaming bằng Chatterbox Nano.
 
 ## 1) Yêu cầu
 
-- Mac Apple Silicon, macOS 14+ khuyến nghị
+- Ubuntu 22.04+ or macOS 14+ Apple Silicon
 - Python 3.11 hoặc 3.12
-- Homebrew và FFmpeg
+- FFmpeg and libsndfile
 - Ollama
 - Một model chat và một model vision trong Ollama
 - Ổ đĩa trống vài GB cho model cache
 
 ## 2) Cài công cụ
+
+Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y ffmpeg libsndfile1
+```
+
+macOS:
 
 ```bash
 brew install ffmpeg
@@ -37,9 +46,16 @@ cp .env.example .env
 pip install -r requirements.txt
 ```
 
-Lần đầu Qwen3-ASR 0.6B và Chatterbox Nano sẽ tải model về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
+On CPU-only Ubuntu, install the smaller PyTorch CPU wheels first:
 
-`STT_LANGUAGE=auto` tự nhận diện tiếng Việt, tiếng Anh và các ngôn ngữ Qwen3-ASR hỗ trợ. Đặt `STT_LANGUAGE=vi` nếu bạn chỉ nói tiếng Việt và muốn giảm nhầm ngôn ngữ; đổi lại, chế độ này kém linh hoạt hơn khi hội thoại chuyển qua lại nhiều ngôn ngữ.
+```bash
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+Lần đầu Whisper Turbo và Chatterbox Nano sẽ tải model về máy. Cần internet cho lần tải đầu tiên; sau đó inference chạy local.
+
+`STT_LANGUAGE=auto` tự nhận diện tiếng Việt, tiếng Anh và các ngôn ngữ Whisper hỗ trợ. Đặt `STT_LANGUAGE=vi` nếu bạn chỉ nói tiếng Việt và muốn giảm nhầm ngôn ngữ; đổi lại, chế độ này kém linh hoạt hơn khi hội thoại chuyển qua lại nhiều ngôn ngữ.
 
 ## 4) Dùng OpenAI-compatible / DeepSeek Flash
 
@@ -70,9 +86,17 @@ API model table, `deepseek-v4-pro` does not support image input.
 
 `STT_LANGUAGE` accepts only `auto`, `vi`, or `en`. Use `vi` or `en` to force
 one language per session, or `auto` for mixed Vietnamese/English speech. The
-default 8-bit Qwen model is the quality/latency balance; the 4-bit variant is
-smaller but did not provide a consistent inference speed advantage in local
-Apple Silicon measurements.
+portable default uses `faster-whisper` with `large-v3-turbo` on CPU or CUDA.
+Set `STT_DEVICE=cuda` and `STT_COMPUTE_TYPE=float16` on an NVIDIA Ubuntu host.
+Apple Silicon users may install `requirements-apple.txt` and select an MLX
+Qwen3-ASR model through `STT_MODEL`.
+
+Do not install `chatterbox-mlx` and `chatterbox-tts` in the same environment;
+both expose the `chatterbox` Python package. Use a clean virtual environment
+when moving an existing Apple installation to the portable runtime.
+
+`TTS_DEVICE=auto` selects CUDA, Apple MPS, or CPU for Chatterbox. Set it to
+`cpu`, `cuda`, or `mps` explicitly when deployments must be deterministic.
 
 Vision được cấu hình độc lập:
 
@@ -131,7 +155,7 @@ Mở http://127.0.0.1:8000
 - Ảnh có thể lấy từ camera, ảnh tải lên hoặc cache visual context ngắn hạn trong browser.
 - Nếu không có ảnh, companion trả lỗi rõ ràng và không bịa mô tả.
 - `text_done.model_used` và dòng `MODEL` trên giao diện cho biết lượt vừa trả lời dùng LLM hay vision model.
-- Qwen3-ASR 0.6B nhận dạng lời nói đa ngôn ngữ, bao gồm tiếng Việt; Ollama stream token về UI ngay khi sinh ra.
+- Whisper Turbo nhận dạng lời nói đa ngôn ngữ, bao gồm tiếng Việt; Ollama stream token về UI ngay khi sinh ra.
 - Model vision nhận câu hỏi gốc cùng một hoặc nhiều ảnh trong cùng request.
 - Chatterbox bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
@@ -168,7 +192,7 @@ ai_tutor/
 ├── tutor/
 │   ├── api/                # HTTP + WebSocket adapters
 │   ├── application/        # conversation, multimodal, memory orchestration
-│   ├── adapters/           # FFmpeg, Qwen3-ASR/Whisper, Ollama/OpenAI-compatible, SQLite, Chatterbox
+│   ├── adapters/           # FFmpeg, faster-whisper/MLX ASR, Ollama/OpenAI-compatible, SQLite, Chatterbox
 │   ├── ports/              # provider interfaces
 │   ├── domain/             # prompts, history, speech text
 │   ├── contracts/          # validated wire contracts
@@ -208,4 +232,4 @@ python -m pytest -q
 node --test tests/browser/*.test.js
 ```
 
-Test backend dùng provider giả, fake camera stream và temporary SQLite; không tải model MLX hoặc Ollama thật.
+Test backend dùng provider giả, fake camera stream và temporary SQLite; không tải model ASR/TTS hoặc Ollama thật.

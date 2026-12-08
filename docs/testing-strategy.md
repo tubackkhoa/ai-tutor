@@ -6,7 +6,7 @@ Status: companion multimodal/memory suite implemented, 2026-12-08
 
 Protect the observable voice-turn contract while the implementation is split
 into modules. The highest-value tests cover streaming order, cancellation,
-audio format, provider failures, and Apple Silicon integration. Most tests must
+audio format, provider failures, and portable/Apple hardware integration. Most tests must
 run without downloading models or starting Ollama.
 
 ## Current Coverage
@@ -20,17 +20,17 @@ deduplication/retrieval/privacy/CRUD, and memory UI API calls. All application
 tests use fake providers and temporary databases.
 
 Still missing: real hardware camera/model smoke tests, dependency locking, and
-measured Apple Silicon multimodal latency/resource baselines.
+measured Ubuntu and Apple Silicon multimodal latency/resource baselines.
 
 ## Test Pyramid
 
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | FFmpeg, Qwen3-ASR/Whisper configuration, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | FFmpeg, faster-whisper/MLX configuration, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real Qwen3-ASR, text/vision models, Chatterbox, camera, mic, speakers | Manual/Apple Silicon | Before releases |
+| Hardware smoke | Real faster-whisper/MLX ASR, text/vision models, Chatterbox, camera, mic, speakers | Manual/Ubuntu/Apple Silicon | Before releases |
 
 ## Critical Regression Cases
 
@@ -88,8 +88,8 @@ measured Apple Silicon multimodal latency/resource baselines.
 
 - A 16 kHz mono PCM16 WAV skips FFmpeg.
 - Non-16 kHz or non-WAV input uses the FFmpeg adapter.
-- Qwen3-ASR uses multilingual language detection by default and accepts a
-  forced language such as `vi`.
+- faster-whisper and optional MLX ASR use multilingual language detection by
+  default and accept a forced language such as `vi`.
 - Configuration rejects unsupported `STT_LANGUAGE` values.
 - Hardware smoke verifies Vietnamese detection, preserved diacritics, and
   review of short-utterance hallucinations using real microphone recordings.
@@ -125,7 +125,8 @@ measured Apple Silicon multimodal latency/resource baselines.
 - Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
 - Use Playwright or the Codex browser tooling only for browser integration; use
   unit tests for deterministic state-machine cases.
-- Keep a separate opt-in hardware marker/suite for real MLX providers.
+- Keep a separate opt-in hardware marker/suite for real portable and MLX
+  providers.
 
 ## Tooling
 

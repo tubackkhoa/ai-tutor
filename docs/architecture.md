@@ -1,6 +1,6 @@
 # AI Tutor Architecture
 
-Status: multimodal memory companion implemented, 2026-12-07
+Status: cross-platform multimodal memory companion implemented, 2026-12-08
 
 ## Summary
 
@@ -18,14 +18,14 @@ making the code independently testable and replaceable.
 |------|----------------|
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include FFmpeg, Qwen3-ASR/Whisper, Ollama/OpenAI-compatible text/vision, SQLite memory, and Chatterbox |
+| Providers | `tutor/ports/` defines capabilities; adapters include FFmpeg, faster-whisper/optional MLX ASR, Ollama/OpenAI-compatible text/vision, SQLite memory, and cross-platform Chatterbox |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
-| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load MLX models |
+| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load real ASR/TTS models |
 | Memory | Browser-session short-term history; local SQLite long-term memories only |
 | Privacy | Camera/mic require explicit actions; frames are client-session-only and never persisted by default |
-| Remaining risk | Dependency versions are not locked and the real Apple Silicon smoke baseline still needs recording |
+| Remaining risk | Dependency versions are not locked and Ubuntu/Apple hardware smoke baselines still need recording |
 
 ## Runtime Flow
 
@@ -33,7 +33,7 @@ making the code independently testable and replaceable.
 Browser text / microphone / uploaded image / Camera Ready / Live Vision
   -> short-term browser conversation history
   -> /ws/turn validated config (+ optional binary audio)
-  -> Qwen3-ASR 0.6B STT for multilingual voice turns
+  -> faster-whisper STT for portable voice turns; MLX ASR remains optional
   -> MultimodalInputOrchestrator classifies visual intent
        -> reuse fresh client visual context
        -> or vision_request -> local capture/upload -> vision_response
@@ -97,9 +97,10 @@ responsibility needs a home.
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
 │   │   ├── audio/ffmpeg.py
-│   │   ├── stt/qwen3_asr.py
-│   │   ├── stt/whisper_mlx.py     # legacy/local alternative
-│   │   ├── stt/parakeet.py        # legacy/local European-language option
+│   │   ├── stt/faster_whisper.py  # portable CPU/CUDA default
+│   │   ├── stt/qwen3_asr.py       # optional Apple Silicon MLX
+│   │   ├── stt/whisper_mlx.py     # optional Apple Silicon MLX
+│   │   ├── stt/parakeet.py        # optional Apple Silicon MLX
 │   │   ├── llm/ollama.py
 │   │   ├── vision/ollama.py
 │   │   ├── openai_compatible/chat.py
@@ -143,13 +144,13 @@ The top-level `tutor` package avoids a module and package both being named
 |--------|------|--------------|
 | `api/http.py` | HTTP routes and response mapping | Prompt policy or provider calls |
 | `api/ws_turn.py` | Text/audio/vision frame order, validation, event serialization | Model or memory implementation details |
-| `application/turn_service.py` | Turn lifecycle, visual resolution, concurrency, cancellation | FastAPI, SQLite, or MLX SDK types |
+| `application/turn_service.py` | Turn lifecycle, visual resolution, concurrency, cancellation | FastAPI, SQLite, MLX, or PyTorch SDK types |
 | `application/vision_orchestrator.py` | Visual-intent classification, frame policy, live observation | Camera permission UI or storage |
 | `application/memory_manager.py` | Memory extraction, retrieval, deduplication, expiry, privacy | HTTP or raw SQL |
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | Qwen3-ASR/Whisper/Parakeet STT, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Chatterbox, FFmpeg | API framing or browser behavior |
+| `adapters/` | faster-whisper and optional MLX STT, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, cross-platform Chatterbox, FFmpeg | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
@@ -175,7 +176,7 @@ contracts domain      adapters
 - The composition root is the only place that selects concrete adapters.
 - Browser modules use standard ES module imports with no build step initially.
 - Cross-layer data uses dataclasses, Pydantic models, or primitives, never
-  Qwen3-ASR, Whisper, Ollama, Chatterbox, NumPy model objects, or WebSocket
+  Whisper, MLX, PyTorch, Ollama, Chatterbox, NumPy model objects, or WebSocket
   objects.
 
 ## Provider Interfaces
@@ -210,8 +211,8 @@ class StreamingTextToSpeech(Protocol):
     def stream_pcm16(self, text: str) -> Iterator[bytes]: ...
 ```
 
-`TurnService` moves blocking provider calls to worker threads, serializes TTS
-where required by MLX, and emits a provider-neutral event stream. The
+`TurnService` moves blocking provider calls to worker threads, serializes
+model generation, and emits a provider-neutral event stream. The
 WebSocket API translates those events into the wire format.
 
 ## Shared Contracts And Configuration
@@ -237,15 +238,19 @@ WebSocket API translates those events into the wire format.
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
-- `STT_MODEL` selects the concrete local adapter by model identity: Parakeet
-  and Whisper models retain their compatibility adapters, Qwen3-ASR models use
-  the multilingual default adapter, and every other configured model continues
-  through the MLX Whisper adapter.
-- `STT_HOTWORDS` is passed only to Qwen3-ASR as a bounded bias for product
+- `STT_MODEL` selects the concrete local adapter by model identity. Portable
+  names such as `large-v3-turbo` use faster-whisper; `mlx-community` Qwen and
+  Whisper models use optional Apple Silicon adapters, and Parakeet retains its
+  compatibility adapter.
+- `STT_DEVICE` and `STT_COMPUTE_TYPE` configure the portable faster-whisper
+  runtime without changing application or API code.
+- `STT_HOTWORDS` is passed to local ASR adapters as a bounded bias for product
   names and recurring proper nouns; it must not carry sentences or personal
   memory.
 - `STT_LANGUAGE` is limited to `auto`, `vi`, or `en`; forced modes trade
   bilingual switching for more deterministic decoding.
+- `TTS_DEVICE=auto` selects CUDA, MPS, or CPU for the portable Chatterbox
+  runtime.
 
 ## Multimodal Turn Contract
 

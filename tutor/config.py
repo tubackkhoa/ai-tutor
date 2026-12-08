@@ -27,8 +27,11 @@ class Settings:
     vision_model: str
     vision_thinking_mode: str
     stt_model: str
+    stt_device: str
+    stt_compute_type: str
     stt_language: str
     stt_hotwords: tuple[str, ...]
+    tts_device: str
     voice_audio: Path
     data_dir: Path
     memory_db: Path
@@ -117,9 +120,12 @@ class Settings:
             vision_api_key=source.get("VISION_API_KEY", llm_api_key).strip(),
             vision_model=vision_model,
             vision_thinking_mode=vision_thinking_mode,
-            stt_model=source.get("STT_MODEL", "mlx-community/Qwen3-ASR-0.6B-8bit"),
+            stt_model=source.get("STT_MODEL", "large-v3-turbo"),
+            stt_device=source.get("STT_DEVICE", "cpu").strip().lower(),
+            stt_compute_type=source.get("STT_COMPUTE_TYPE", "int8").strip().lower(),
             stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
             stt_hotwords=_parse_csv(source.get("STT_HOTWORDS", "DORA")),
+            tts_device=source.get("TTS_DEVICE", "auto").strip().lower(),
             voice_audio=voice_audio,
             data_dir=data_dir,
             memory_db=memory_db,

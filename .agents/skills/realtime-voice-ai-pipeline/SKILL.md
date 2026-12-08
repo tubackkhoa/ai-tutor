@@ -1,6 +1,6 @@
 ---
 name: realtime-voice-ai-pipeline
-description: Change or debug browser audio capture, VAD, WAV conversion, Qwen3/Whisper STT, Ollama streaming, Chatterbox/MLX TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
+description: Change or debug browser audio capture, VAD, WAV conversion, faster-whisper/MLX STT, Ollama streaming, cross-platform Chatterbox TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
 ---
 
 # Real-Time Voice AI Pipeline
@@ -8,9 +8,9 @@ description: Change or debug browser audio capture, VAD, WAV conversion, Qwen3/W
 ## Preserve The Pipeline
 
 Browser microphone -> continuous VAD -> 16 kHz mono PCM16 WAV -> `/ws/turn`
--> optional FFmpeg preprocessing -> Qwen3-ASR STT -> streamed LLM deltas ->
-sentence splitter -> serialized Chatterbox TTS -> PCM16 chunks -> scheduled
-browser playback.
+-> optional FFmpeg preprocessing -> faster-whisper or optional MLX STT ->
+streamed LLM deltas -> sentence splitter -> serialized cross-platform
+Chatterbox TTS -> PCM16 chunks -> scheduled browser playback.
 
 ## Contract
 
@@ -24,9 +24,10 @@ browser playback.
 
 ## Provider Rules
 
-- Keep Qwen3-ASR, Whisper, Ollama, Chatterbox, and FFmpeg specifics in adapters.
+- Keep faster-whisper, MLX ASR, Ollama, Chatterbox, and FFmpeg specifics in
+  adapters.
 - Lazy-load expensive models and cache them at runtime scope.
-- Serialize one-shot MLX TTS generation and release queues on cancellation.
+- Serialize one-shot TTS generation and release queues on cancellation.
 - Never load real models in unit tests; use ports with deterministic fakes.
 - Keep browser VAD and playback provider-agnostic.
 

@@ -7,6 +7,7 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
+from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.parakeet import ParakeetSTT
 from tutor.adapters.stt.qwen3_asr import Qwen3ASR
 from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
@@ -49,10 +50,13 @@ def test_ollama_remains_the_default_provider() -> None:
     providers = build_local_providers(settings)
 
     assert settings.llm_provider == "ollama"
+    assert settings.stt_model == "large-v3-turbo"
+    assert settings.stt_device == "cpu"
+    assert settings.stt_compute_type == "int8"
     assert settings.stt_hotwords == ("DORA",)
     assert isinstance(providers.llm, OllamaChatModel)
     assert isinstance(providers.vision, OllamaVisionProvider)
-    assert isinstance(providers.stt, Qwen3ASR)
+    assert isinstance(providers.stt, FasterWhisperSTT)
 
 
 def test_legacy_parakeet_model_still_selects_its_adapter() -> None:
@@ -81,6 +85,20 @@ def test_legacy_whisper_model_still_selects_its_adapter() -> None:
     providers = build_local_providers(settings)
 
     assert isinstance(providers.stt, MLXWhisperSTT)
+
+
+def test_apple_qwen_model_selects_the_optional_mlx_adapter() -> None:
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={
+            "STT_MODEL": "mlx-community/Qwen3-ASR-0.6B-8bit",
+            "VOICE_AUDIO": "voice/reference.wav",
+        },
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.stt, Qwen3ASR)
 
 
 def test_openai_compatible_vision_provider_selection() -> None:

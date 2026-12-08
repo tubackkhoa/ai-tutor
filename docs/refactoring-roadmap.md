@@ -1,6 +1,6 @@
 # Incremental Refactoring Roadmap
 
-Status: multimodal memory companion complete, 2026-12-07
+Status: cross-platform multimodal memory companion complete, 2026-12-08
 
 The user approved the modularization and companion expansion. The voice tutor,
 camera/vision orchestration, long-term memory, text/image input, and privacy
@@ -61,7 +61,8 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap FFmpeg, Qwen3-ASR/Whisper, Ollama, and Chatterbox in adapters.
+- Wrap FFmpeg, faster-whisper/optional MLX ASR, Ollama, and Chatterbox in
+  adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.

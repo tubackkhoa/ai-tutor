@@ -7,17 +7,19 @@ from typing import Any
 
 
 class ChatterboxTTS:
-    """Lazy Chatterbox Nano MLX adapter producing little-endian PCM16."""
+    """Lazy cross-platform Chatterbox Nano adapter producing PCM16."""
 
-    def __init__(self, voice_audio: Path) -> None:
+    def __init__(self, voice_audio: Path, *, device: str = "auto") -> None:
         self._voice_audio = voice_audio
+        self._requested_device = device
+        self._device: str | None = None
         self._model: Any | None = None
         self._load_lock = threading.Lock()
         self._generation_lock = threading.Lock()
 
     @property
     def name(self) -> str:
-        return "Chatterbox Nano MLX"
+        return "Chatterbox Nano (PyTorch)"
 
     @property
     def sample_rate(self) -> int:
@@ -31,17 +33,20 @@ class ChatterboxTTS:
 
         with self._generation_lock:
             model = self._get_model()
-            for chunk in model.generate_stream(
-                text,
-                seed=0,
-                watermark=False,
-            ):
-                audio = np.asarray(chunk, dtype=np.float32).squeeze()
-                if audio.size == 0:
-                    continue
+            audio = model.generate(text)
+            samples = np.asarray(
+                audio.detach().cpu().float().numpy(),
+                dtype=np.float32,
+            ).squeeze()
+            if samples.size == 0:
+                return
 
-                audio = np.clip(audio, -1.0, 1.0)
-                yield (audio * 32767).astype(np.int16).tobytes()
+            samples = np.nan_to_num(samples, nan=0.0, posinf=1.0, neginf=-1.0)
+            samples = np.clip(samples, -1.0, 1.0)
+            pcm = (samples * 32767).astype(np.int16)
+            chunk_samples = max(1, self.sample_rate // 10)
+            for start in range(0, pcm.size, chunk_samples):
+                yield pcm[start : start + chunk_samples].tobytes()
 
     def _get_model(self) -> Any:
         if self._model is not None:
@@ -52,10 +57,36 @@ class ChatterboxTTS:
                 if not self._voice_audio.exists():
                     raise RuntimeError(f"Missing reference voice: {self._voice_audio}")
 
-                from chatterbox.tts_turbo_mlx import ChatterboxTurboMLX
+                try:
+                    from chatterbox.tts_turbo import ChatterboxTurboTTS
+                except ModuleNotFoundError as exc:
+                    raise RuntimeError(
+                        "Portable TTS requires 'chatterbox-tts'. "
+                        "Create a clean environment without 'chatterbox-mlx'."
+                    ) from exc
 
-                model = ChatterboxTurboMLX.from_pretrained(nano=True)
+                model = ChatterboxTurboTTS.from_pretrained(
+                    device=self._resolve_device(),
+                    nano=True,
+                )
                 model.prepare_conditionals(str(self._voice_audio))
                 self._model = model
 
         return self._model
+
+    def _resolve_device(self) -> str:
+        if self._device is not None:
+            return self._device
+        if self._requested_device != "auto":
+            self._device = self._requested_device
+            return self._device
+
+        import torch
+
+        if torch.cuda.is_available():
+            self._device = "cuda"
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            self._device = "mps"
+        else:
+            self._device = "cpu"
+        return self._device

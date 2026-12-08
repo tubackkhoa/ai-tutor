@@ -4,7 +4,6 @@ python-multipart
 httpx
 numpy
 soundfile
-chatterbox-mlx
-mlx-audio
-mlx-whisper
+faster-whisper
+chatterbox-tts
 python-dotenv
