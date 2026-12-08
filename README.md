@@ -101,6 +101,8 @@ when moving an existing Apple installation to the portable runtime.
 
 `TTS_DEVICE=auto` selects CUDA, Apple MPS, or CPU for Chatterbox. Set it to
 `cpu`, `cuda`, or `mps` explicitly when deployments must be deterministic.
+Older `chatterbox-tts` releases that do not accept `nano=True` are supported;
+the adapter automatically loads their standard Turbo checkpoint instead.
 
 Vision được cấu hình độc lập:
 

@@ -255,6 +255,9 @@ WebSocket API translates those events into the wire format.
   runtime.
 - TTS composition prefers the portable Chatterbox API when available and
   selects the legacy MLX adapter only when that API is absent.
+- Portable Chatterbox compatibility checks the installed
+  `from_pretrained` signature: Nano is requested when supported, otherwise the
+  standard Turbo checkpoint is used.
 
 ## Multimodal Turn Contract
 

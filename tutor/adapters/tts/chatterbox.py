@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -7,7 +8,7 @@ from typing import Any
 
 
 class ChatterboxTTS:
-    """Lazy cross-platform Chatterbox Nano adapter producing PCM16."""
+    """Lazy cross-platform Chatterbox adapter producing PCM16."""
 
     def __init__(self, voice_audio: Path, *, device: str = "auto") -> None:
         self._voice_audio = voice_audio
@@ -19,7 +20,7 @@ class ChatterboxTTS:
 
     @property
     def name(self) -> str:
-        return "Chatterbox Nano (PyTorch)"
+        return "Chatterbox (PyTorch)"
 
     @property
     def sample_rate(self) -> int:
@@ -34,10 +35,9 @@ class ChatterboxTTS:
         with self._generation_lock:
             model = self._get_model()
             audio = model.generate(text)
-            samples = np.asarray(
-                audio.detach().cpu().float().numpy(),
-                dtype=np.float32,
-            ).squeeze()
+            if hasattr(audio, "detach"):
+                audio = audio.detach().cpu().float().numpy()
+            samples = np.asarray(audio, dtype=np.float32).reshape(-1)
             if samples.size == 0:
                 return
 
@@ -65,10 +65,13 @@ class ChatterboxTTS:
                         "Create a clean environment without 'chatterbox-mlx'."
                     ) from exc
 
-                model = ChatterboxTurboTTS.from_pretrained(
-                    device=self._resolve_device(),
-                    nano=True,
-                )
+                options: dict[str, object] = {"device": self._resolve_device()}
+                parameters = inspect.signature(
+                    ChatterboxTurboTTS.from_pretrained
+                ).parameters
+                if "nano" in parameters:
+                    options["nano"] = True
+                model = ChatterboxTurboTTS.from_pretrained(**options)
                 model.prepare_conditionals(str(self._voice_audio))
                 self._model = model
 

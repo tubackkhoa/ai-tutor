@@ -61,3 +61,41 @@ def test_chatterbox_torch_adapter_streams_pcm16(tmp_path: Path, monkeypatch) -> 
         "text": "Hello.",
     }
     assert b"".join(chunks) == np.array([8191, -8191], dtype=np.int16).tobytes()
+
+
+def test_chatterbox_torch_adapter_supports_older_from_pretrained_api(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    captured: dict = {}
+
+    class FakeModel:
+        sr = 24_000
+
+        def prepare_conditionals(self, voice_path: str) -> None:
+            captured["voice_path"] = voice_path
+
+        def generate(self, text: str):
+            return np.array([[0.5]], dtype=np.float32)
+
+    class LegacyChatterbox:
+        @classmethod
+        def from_pretrained(cls, *, device: str):
+            captured["device"] = device
+            return FakeModel()
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "chatterbox", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "chatterbox.tts_turbo",
+        SimpleNamespace(ChatterboxTurboTTS=LegacyChatterbox),
+    )
+    voice = tmp_path / "voice.wav"
+    voice.write_bytes(b"voice")
+    adapter = ChatterboxTTS(voice, device="cpu")
+
+    chunks = list(adapter.stream_pcm16("Hello."))
+
+    assert captured == {"device": "cpu", "voice_path": str(voice)}
+    assert chunks == [np.array([16383], dtype=np.int16).tobytes()]
