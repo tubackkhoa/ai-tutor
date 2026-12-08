@@ -244,6 +244,8 @@ WebSocket API translates those events into the wire format.
   compatibility adapter.
 - `STT_DEVICE` and `STT_COMPUTE_TYPE` configure the portable faster-whisper
   runtime without changing application or API code.
+- If a configured optional MLX STT dependency is absent, composition falls
+  back to the portable model and logs the requested/fallback model.
 - `STT_HOTWORDS` is passed to local ASR adapters as a bounded bias for product
   names and recurring proper nouns; it must not carry sentences or personal
   memory.
@@ -251,6 +253,8 @@ WebSocket API translates those events into the wire format.
   bilingual switching for more deterministic decoding.
 - `TTS_DEVICE=auto` selects CUDA, MPS, or CPU for the portable Chatterbox
   runtime.
+- TTS composition prefers the portable Chatterbox API when available and
+  selects the legacy MLX adapter only when that API is absent.
 
 ## Multimodal Turn Contract
 

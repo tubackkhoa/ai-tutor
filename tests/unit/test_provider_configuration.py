@@ -11,8 +11,10 @@ from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.parakeet import ParakeetSTT
 from tutor.adapters.stt.qwen3_asr import Qwen3ASR
 from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
+from tutor.adapters.tts.chatterbox_mlx import ChatterboxMLXTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
+from tutor.runtime import providers as runtime
 from tutor.runtime.providers import build_local_providers
 
 
@@ -99,6 +101,41 @@ def test_apple_qwen_model_selects_the_optional_mlx_adapter() -> None:
     providers = build_local_providers(settings)
 
     assert isinstance(providers.stt, Qwen3ASR)
+
+
+def test_optional_mlx_stt_model_falls_back_to_portable_whisper(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(runtime, "_module_available", lambda name: False)
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={
+            "STT_MODEL": "mlx-community/Qwen3-ASR-0.6B-8bit",
+            "VOICE_AUDIO": "voice/reference.wav",
+        },
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.stt, FasterWhisperSTT)
+
+
+def test_mlx_tts_is_used_when_portable_chatterbox_is_unavailable(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        runtime,
+        "_module_available",
+        lambda name: name == "chatterbox.tts_turbo_mlx",
+    )
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={"VOICE_AUDIO": "voice/reference.wav"},
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.tts, ChatterboxMLXTTS)
 
 
 def test_openai_compatible_vision_provider_selection() -> None:

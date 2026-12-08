@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import logging
 from dataclasses import dataclass
 
 from tutor.adapters.audio.ffmpeg import FFmpegAudioProcessor
@@ -14,12 +16,16 @@ from tutor.adapters.stt.parakeet import ParakeetSTT
 from tutor.adapters.stt.qwen3_asr import Qwen3ASR
 from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
 from tutor.adapters.tts.chatterbox import ChatterboxTTS
+from tutor.adapters.tts.chatterbox_mlx import ChatterboxMLXTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
 from tutor.ports.tts import StreamingTextToSpeech
 from tutor.ports.vision import StreamingVisionProvider
+
+logger = logging.getLogger(__name__)
+PORTABLE_STT_MODEL = "large-v3-turbo"
 
 
 @dataclass(slots=True)
@@ -45,35 +51,69 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
         stt=_build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),
-        tts=ChatterboxTTS(
-            settings.voice_audio,
-            device=settings.tts_device,
-        ),
+        tts=_build_tts(settings),
     )
 
 
 def _build_stt(settings: Settings) -> SpeechToText:
     model_name = settings.stt_model.lower()
     if "parakeet" in model_name:
+        if not _module_available("mlx_audio"):
+            return _portable_stt(settings, requested=settings.stt_model)
         return ParakeetSTT(settings.stt_model)
     if "qwen3-asr" in model_name or "qwen3_asr" in model_name:
+        if not _module_available("mlx_audio"):
+            return _portable_stt(settings, requested=settings.stt_model)
         return Qwen3ASR(
             settings.stt_model,
             language=settings.stt_language,
             hotwords=settings.stt_hotwords,
         )
     if "mlx-community/whisper" in model_name:
+        if not _module_available("mlx_whisper"):
+            return _portable_stt(settings, requested=settings.stt_model)
         return MLXWhisperSTT(
             settings.stt_model,
             language=settings.stt_language,
         )
+    return _portable_stt(settings, requested=settings.stt_model)
+
+
+def _portable_stt(settings: Settings, *, requested: str) -> FasterWhisperSTT:
+    if requested != PORTABLE_STT_MODEL:
+        logger.warning(
+            "Optional STT runtime for %r is unavailable; falling back to %s.",
+            requested,
+            PORTABLE_STT_MODEL,
+        )
     return FasterWhisperSTT(
-        settings.stt_model,
+        PORTABLE_STT_MODEL,
         device=settings.stt_device,
         compute_type=settings.stt_compute_type,
         language=settings.stt_language,
         hotwords=settings.stt_hotwords,
     )
+
+
+def _build_tts(settings: Settings) -> StreamingTextToSpeech:
+    if _module_available("chatterbox.tts_turbo"):
+        return ChatterboxTTS(
+            settings.voice_audio,
+            device=settings.tts_device,
+        )
+    if _module_available("chatterbox.tts_turbo_mlx"):
+        return ChatterboxMLXTTS(settings.voice_audio)
+    return ChatterboxTTS(
+        settings.voice_audio,
+        device=settings.tts_device,
+    )
+
+
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
 
 
 def _build_llm(settings: Settings) -> StreamingChatModel:

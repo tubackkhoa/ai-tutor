@@ -91,6 +91,10 @@ Set `STT_DEVICE=cuda` and `STT_COMPUTE_TYPE=float16` on an NVIDIA Ubuntu host.
 Apple Silicon users may install `requirements-apple.txt` and select an MLX
 Qwen3-ASR model through `STT_MODEL`.
 
+If an existing `.env` still names an MLX STT model but `mlx-audio` or
+`mlx-whisper` is not installed, runtime logs a warning and falls back to
+portable `faster-whisper` instead of failing during startup.
+
 Do not install `chatterbox-mlx` and `chatterbox-tts` in the same environment;
 both expose the `chatterbox` Python package. Use a clean virtual environment
 when moving an existing Apple installation to the portable runtime.
