@@ -113,5 +113,5 @@ UI uses them only for a compact behavior-state indicator.
 - Visual questions select Perception and still request a frame when required.
 - Memory-control language disables retrieval and storage.
 - English-learning requests activate Extension synergy.
-- Vietnamese requests preserve Vietnamese response guidance.
+- Non-English requests preserve English-only response guidance.
 - WebSocket event order and binary PCM framing remain unchanged.

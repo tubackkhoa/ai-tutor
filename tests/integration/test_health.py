@@ -8,13 +8,16 @@ from tutor.main import create_app
 
 
 def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
-    voice = tmp_path / "reference.wav"
-    voice.write_bytes(b"fake")
+    english_voice = tmp_path / "en.onnx"
+    english_voice.write_bytes(b"fake")
+    stt_model = tmp_path / "faster-whisper"
+    stt_model.mkdir()
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
-            "STT_MODEL": "fake-stt",
-            "VOICE_AUDIO": str(voice),
+            "TTS_VOICE_EN": str(english_voice),
+            "STT_ENGINE": "faster_whisper",
+            "STT_MODEL": str(stt_model),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )
@@ -31,6 +34,8 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     assert payload["llm_provider"] == "ollama"
     assert payload["llm_model"] == "fake-llm"
     assert payload["tts_model"] == "fake-tts"
-    assert payload["stt_model"] == "fake-stt"
+    assert payload["stt_model"] == str(stt_model)
     assert payload["vision_model"] == "fake-vision"
     assert payload["vision_available"] is True
+    assert payload["voice_files_present"] is True
+    assert payload["stt_available"] is True

@@ -4,7 +4,7 @@ import math
 import re
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from tutor.ports.memory import (
     EmbeddingProvider,
@@ -66,7 +66,7 @@ class MemoryManager:
         self._max_items = max_items
 
     def list(self) -> list[MemoryRecord]:
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         return [
             memory
             for memory in self._repository.list_memories()
@@ -86,7 +86,7 @@ class MemoryManager:
         if not cleaned or self._sensitive(cleaned):
             return None
 
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         embedding = self._embedder.embed(cleaned)
         existing = self._find_duplicate(cleaned, embedding)
         if existing:
@@ -142,7 +142,7 @@ class MemoryManager:
 
     def search(self, query: str, *, limit: int = 5) -> list[MemoryRecord]:
         query_embedding = self._embedder.embed(query)
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         scored: list[tuple[float, MemoryRecord]] = []
 
         for memory in self._repository.list_memories():
@@ -188,7 +188,7 @@ class MemoryManager:
             embedding=self._embedder.embed(new_text),
             kind=kind or existing.kind,
             importance=existing.importance if importance is None else importance,
-            updated_at=datetime.now(UTC),
+            updated_at=datetime.now(timezone.utc),
             expires_at=expires_at if expires_at is not None else existing.expires_at,
         )
         self._repository.save_memory(updated)
@@ -260,4 +260,4 @@ class MemoryManager:
 
 
 def default_memory_expiry(days: int = 180) -> datetime:
-    return datetime.now(UTC) + timedelta(days=days)
+    return datetime.now(timezone.utc) + timedelta(days=days)

@@ -1,5 +1,9 @@
 from tutor.application.text_stream import SentenceTTSSplitter
-from tutor.domain.speech_text import clean_for_tts, extract_english_for_tts
+from tutor.domain.speech_text import (
+    clean_for_tts,
+    extract_speech_for_tts,
+    normalize_transcript,
+)
 
 
 def test_clean_for_tts_removes_markdown_unicode_and_urls() -> None:
@@ -8,10 +12,24 @@ def test_clean_for_tts_removes_markdown_unicode_and_urls() -> None:
     assert clean_for_tts(text) == "Hello world!"
 
 
-def test_extract_english_skips_explanation_lines() -> None:
+def test_extract_speech_skips_explanation_lines() -> None:
     text = "Hello!\nGiải thích: Đây là lời chào.\nHow are you?"
 
-    assert extract_english_for_tts(text) == "Hello! How are you?"
+    assert extract_speech_for_tts(text) == "Hello! How are you?"
+
+
+def test_clean_for_tts_blocks_non_english_speech() -> None:
+    assert clean_for_tts("Xin chào! Tôi thích trà xanh.") == ""
+
+
+def test_normalize_transcript_collapses_decoder_punctuation_loop() -> None:
+    assert normalize_transcript("Hi," + "!" * 120 + " How are you?") == (
+        "Hi! How are you?"
+    )
+
+
+def test_normalize_transcript_collapses_repeated_word_loop() -> None:
+    assert normalize_transcript("Hello hello hello hello there") == ("Hello there")
 
 
 def test_sentence_splitter_streams_complete_sentences() -> None:

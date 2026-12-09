@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 
 from tutor.adapters.audio.ffmpeg import FFmpegAudioProcessor
 from tutor.adapters.llm.ollama import OllamaChatModel
@@ -9,15 +10,17 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
-from tutor.adapters.stt.parakeet import ParakeetSTT
-from tutor.adapters.stt.qwen3_asr import Qwen3ASR
-from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
-from tutor.adapters.tts.chatterbox import ChatterboxTTS
+from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
+from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
+from tutor.ports.tts import StreamingTextToSpeech
 from tutor.ports.vision import StreamingVisionProvider
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -26,11 +29,17 @@ class LocalProviderSet:
     stt: SpeechToText
     llm: StreamingChatModel
     vision: StreamingVisionProvider
-    tts: ChatterboxTTS
+    tts: StreamingTextToSpeech
+    startup_errors: dict[str, str] = field(default_factory=dict)
 
     async def warmup(self) -> None:
-        await asyncio.to_thread(self.stt.warmup)
-        await asyncio.to_thread(self.tts.warmup)
+        for name, provider in (("stt", self.stt), ("tts", self.tts)):
+            try:
+                await asyncio.to_thread(provider.warmup)
+            except Exception as exc:
+                message = f"{type(exc).__name__}: {exc}"
+                self.startup_errors[name] = message
+                logger.exception("%s warmup failed", name.upper())
 
     async def close(self) -> None:
         await self.llm.close()
@@ -40,26 +49,29 @@ class LocalProviderSet:
 def build_local_providers(settings: Settings) -> LocalProviderSet:
     return LocalProviderSet(
         audio=FFmpegAudioProcessor(),
-        stt=_build_stt(settings),
+        stt=build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),
-        tts=ChatterboxTTS(settings.voice_audio),
+        tts=PiperTTS(english_voice=settings.tts_voice_en),
     )
 
 
-def _build_stt(settings: Settings) -> SpeechToText:
-    model_name = settings.stt_model.lower()
-    if "parakeet" in model_name:
-        return ParakeetSTT(settings.stt_model)
-    if "qwen3-asr" in model_name or "qwen3_asr" in model_name:
-        return Qwen3ASR(
-            settings.stt_model,
+def build_stt(settings: Settings) -> SpeechToText:
+    if settings.stt_engine == "faster_whisper":
+        return FasterWhisperSTT(
+            settings.project_root / settings.stt_model,
+            device="cpu",
+            compute_type=settings.stt_compute_type,
+            cpu_threads=settings.stt_cpu_threads,
             language=settings.stt_language,
-            hotwords=settings.stt_hotwords,
         )
-    return MLXWhisperSTT(
+    return OpenVINOWhisperSTT(
         settings.stt_model,
+        model_dir=settings.openvino_model_dir,
+        device=settings.openvino_device,
         language=settings.stt_language,
+        fallback_language=settings.stt_fallback_language,
+        max_new_tokens=settings.stt_max_new_tokens,
     )
 
 

@@ -1,5 +1,4 @@
-from tutor.adapters.stt.parakeet import ParakeetSTT
-from tutor.adapters.stt.qwen3_asr import Qwen3ASR
-from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
+from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
+from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
 
-__all__ = ["MLXWhisperSTT", "ParakeetSTT", "Qwen3ASR"]
+__all__ = ["FasterWhisperSTT", "OpenVINOWhisperSTT"]

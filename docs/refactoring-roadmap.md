@@ -1,6 +1,6 @@
 # Incremental Refactoring Roadmap
 
-Status: multimodal memory companion complete, 2026-12-07
+Status: Ubuntu ARM64 edge runtime complete, 2026-12-09
 
 The user approved the modularization and companion expansion. The voice tutor,
 camera/vision orchestration, long-term memory, text/image input, and privacy
@@ -16,8 +16,8 @@ Goal: make current behavior observable before moving code.
 - Add generated 16 kHz WAV fixtures and test the no-FFmpeg fast path.
 - Add browser-level tests for WAV encoding, VAD state transitions, cancellation,
   and scheduled PCM playback.
-- Pin the known-working dependency set in a lock file after verifying Apple
-  Silicon compatibility.
+- Pin the known-working dependency set in a lock file after verifying Ubuntu
+  ARM64 compatibility.
 - Define first-token, first-audio, barge-in-stop, and memory baselines on the
   reference Mac.
 
@@ -30,14 +30,14 @@ Completed:
 
 Remaining:
 
-- Pin dependencies after validating the selected Apple Silicon environment.
+- Pin dependencies after validating the selected Ubuntu ARM64 environment.
 - Record the real hardware latency and memory baseline.
 
 Exit criteria:
 
-- Tests load no MLX model and need no running Ollama instance.
+- Tests load no OpenVINO model and need no running Ollama instance.
 - Existing APIs and event ordering are asserted.
-- A real Apple Silicon smoke test passes before any behavior-sensitive move.
+- A real Ubuntu ARM64 smoke test passes before any behavior-sensitive move.
 
 ## Priority 1: Low-Risk Pure Logic Extraction — Complete
 
@@ -61,7 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap FFmpeg, Qwen3-ASR/Whisper, Ollama, and Chatterbox in adapters.
+- Wrap FFmpeg, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.
@@ -124,7 +124,7 @@ testable.
 Exit criteria:
 
 - No visible UI or interaction change.
-- Desktop Chrome and iOS Safari audio unlock behavior remains intact.
+- Chromium desktop and kiosk audio unlock behavior remains intact.
 - Browser tests exercise barge-in, pause/resume, visibility changes, and
   existing-context reuse.
 
@@ -159,7 +159,7 @@ Goal: improve robustness after boundaries are stable.
 
 ## Priority 9: Hardware And Release Hardening — Next
 
-- Verify real camera permission and Live Vision on macOS Chrome/Safari and iOS Safari.
+- Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
 - Verify configured local/OpenAI-compatible text and vision models with real requests.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
 - Pin dependencies and add CI for Python/Node suites.
@@ -175,6 +175,6 @@ Goal: improve robustness after boundaries are stable.
 
 ## Next Gate
 
-Run the real Apple Silicon audio + camera + vision smoke test, record latency
+Run the real Ubuntu ARM64 audio + camera + vision smoke test, record latency
 and memory use, then lock dependencies. Apply duration/event limits separately
 so capability changes and hardening remain independently reversible.

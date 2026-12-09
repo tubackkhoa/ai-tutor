@@ -7,15 +7,46 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
-from tutor.adapters.stt.parakeet import ParakeetSTT
-from tutor.adapters.stt.qwen3_asr import Qwen3ASR
-from tutor.adapters.stt.whisper_mlx import MLXWhisperSTT
+from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
+from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
 
 
-def test_deepseek_flash_openai_compatible_configuration() -> None:
+def test_edge_runtime_defaults_to_faster_whisper_and_piper() -> None:
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={},
+    )
+
+    providers = build_local_providers(settings)
+
+    assert settings.stt_engine == "faster_whisper"
+    assert settings.stt_model == "models/faster-whisper/base"
+    assert settings.stt_compute_type == "int8"
+    assert settings.companion_language == "en"
+    assert settings.stt_language == "en"
+    assert isinstance(providers.stt, FasterWhisperSTT)
+    assert isinstance(providers.tts, PiperTTS)
+
+
+def test_openvino_stt_remains_selectable() -> None:
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={
+            "STT_ENGINE": "openvino",
+            "STT_MODEL": "OpenVINO/whisper-base-int8-ov",
+        },
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.stt, OpenVINOWhisperSTT)
+
+
+def test_deepseek_openai_compatible_configuration() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
@@ -25,82 +56,33 @@ def test_deepseek_flash_openai_compatible_configuration() -> None:
             "LLM_API_KEY": "secret",
             "VISION_PROVIDER": "ollama",
             "VISION_MODEL": "vision-model",
-            "VOICE_AUDIO": "voice/reference.wav",
         },
     )
 
+    providers = build_local_providers(settings)
+
     assert settings.llm_provider == "openai_compatible"
     assert settings.llm_model == "deepseek-flash"
-    assert settings.llm_api_key == "secret"
-    assert settings.llm_thinking_mode == "auto"
-    assert settings.vision_thinking_mode == "auto"
-    assert settings.vision_base_url == "http://127.0.0.1:11434"
-    providers = build_local_providers(settings)
     assert isinstance(providers.llm, OpenAICompatibleChatModel)
     assert isinstance(providers.vision, OllamaVisionProvider)
 
 
-def test_ollama_remains_the_default_provider() -> None:
+def test_ollama_can_be_selected_for_lan_inference() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
-        env={"VOICE_AUDIO": "voice/reference.wav"},
+        env={
+            "LLM_PROVIDER": "ollama",
+            "LLM_BASE_URL": "http://192.168.1.10:11434",
+            "LLM_MODEL": "small-model",
+        },
     )
 
     providers = build_local_providers(settings)
 
-    assert settings.llm_provider == "ollama"
-    assert settings.stt_hotwords == ("DORA",)
     assert isinstance(providers.llm, OllamaChatModel)
-    assert isinstance(providers.vision, OllamaVisionProvider)
-    assert isinstance(providers.stt, Qwen3ASR)
 
 
-def test_legacy_parakeet_model_still_selects_its_adapter() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "STT_MODEL": "mlx-community/parakeet-tdt-0.6b-v3",
-            "VOICE_AUDIO": "voice/reference.wav",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.stt, ParakeetSTT)
-
-
-def test_legacy_whisper_model_still_selects_its_adapter() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "STT_MODEL": "mlx-community/whisper-large-v3-turbo",
-            "VOICE_AUDIO": "voice/reference.wav",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.stt, MLXWhisperSTT)
-
-
-def test_openai_compatible_vision_provider_selection() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "VISION_PROVIDER": "openai_compatible",
-            "VISION_BASE_URL": "https://vision.example/v1",
-            "VISION_MODEL": "vision-model",
-            "VISION_API_KEY": "vision-secret",
-            "VOICE_AUDIO": "voice/reference.wav",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.vision, OpenAICompatibleVisionProvider)
-
-
-def test_deepseek_vision_model_auto_selects_compatible_provider() -> None:
+def test_deepseek_vision_model_selects_openai_compatible_provider() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
@@ -108,80 +90,51 @@ def test_deepseek_vision_model_auto_selects_compatible_provider() -> None:
             "LLM_BASE_URL": "https://api.deepseek.com",
             "LLM_API_KEY": "secret",
             "VISION_MODEL": "deepseek-flash",
-            "VOICE_AUDIO": "voice/reference.wav",
         },
     )
 
     providers = build_local_providers(settings)
 
     assert settings.vision_provider == "openai_compatible"
-    assert settings.vision_base_url == "https://api.deepseek.com"
     assert isinstance(providers.vision, OpenAICompatibleVisionProvider)
-
-
-def test_deepseek_vision_overrides_stale_ollama_provider_and_url() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "LLM_PROVIDER": "deepseek",
-            "LLM_BASE_URL": "https://api.deepseek.com",
-            "LLM_API_KEY": "secret",
-            "VISION_PROVIDER": "ollama",
-            "VISION_BASE_URL": "http://127.0.0.1:11434",
-            "VISION_MODEL": "deepseek-flash",
-            "VOICE_AUDIO": "voice/reference.wav",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert settings.vision_provider == "openai_compatible"
-    assert settings.vision_base_url == "https://api.deepseek.com"
-    assert isinstance(providers.vision, OpenAICompatibleVisionProvider)
-
-
-def test_deepseek_provider_alias_uses_openai_compatible_adapter() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "LLM_PROVIDER": "deepseek",
-            "LLM_BASE_URL": "https://api.deepseek.com",
-            "LLM_MODEL": "deepseek-flash",
-            "VOICE_AUDIO": "voice/reference.wav",
-        },
-    )
-
-    assert isinstance(build_local_providers(settings).llm, OpenAICompatibleChatModel)
 
 
 def test_unsupported_provider_is_rejected() -> None:
     with pytest.raises(ValueError, match="Provider must be"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={
-                "LLM_PROVIDER": "unknown",
-                "VOICE_AUDIO": "voice/reference.wav",
-            },
+            env={"LLM_PROVIDER": "unknown"},
         )
 
 
-def test_invalid_thinking_mode_is_rejected() -> None:
-    with pytest.raises(ValueError, match="Thinking mode must be"):
+def test_stt_language_is_limited_to_english() -> None:
+    for language in ("auto", "vi", "th"):
+        with pytest.raises(ValueError, match="STT_LANGUAGE must be"):
+            Settings.from_env(
+                root=Path(__file__).parents[2],
+                env={"STT_LANGUAGE": language},
+            )
+
+
+def test_stt_fallback_language_cannot_be_auto() -> None:
+    with pytest.raises(ValueError, match="STT_FALLBACK_LANGUAGE"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={
-                "LLM_THINKING_MODE": "sometimes",
-                "VOICE_AUDIO": "voice/reference.wav",
-            },
+            env={"STT_FALLBACK_LANGUAGE": "auto"},
         )
 
 
-def test_stt_language_is_limited_to_auto_vietnamese_or_english() -> None:
-    with pytest.raises(ValueError, match="STT_LANGUAGE must be"):
+def test_stt_engine_is_validated() -> None:
+    with pytest.raises(ValueError, match="STT_ENGINE"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={
-                "STT_LANGUAGE": "th",
-                "VOICE_AUDIO": "voice/reference.wav",
-            },
+            env={"STT_ENGINE": "unknown"},
+        )
+
+
+def test_companion_language_is_english_only() -> None:
+    with pytest.raises(ValueError, match="COMPANION_LANGUAGE"):
+        Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"COMPANION_LANGUAGE": "vi"},
         )

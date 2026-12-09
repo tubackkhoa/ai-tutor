@@ -1,12 +1,12 @@
 # Testing Strategy
 
-Status: companion multimodal/memory suite implemented, 2026-12-08
+Status: Ubuntu ARM64 companion suite implemented, 2026-12-09
 
 ## Objective
 
 Protect the observable voice-turn contract while the implementation is split
 into modules. The highest-value tests cover streaming order, cancellation,
-audio format, provider failures, and Apple Silicon integration. Most tests must
+audio format, provider failures, and Ubuntu ARM64 integration. Most tests must
 run without downloading models or starting Ollama.
 
 ## Current Coverage
@@ -20,17 +20,17 @@ deduplication/retrieval/privacy/CRUD, and memory UI API calls. All application
 tests use fake providers and temporary databases.
 
 Still missing: real hardware camera/model smoke tests, dependency locking, and
-measured Apple Silicon multimodal latency/resource baselines.
+measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 ## Test Pyramid
 
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | FFmpeg, Qwen3-ASR/Whisper configuration, text/vision Ollama, SQLite, Chatterbox against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | FFmpeg, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real Qwen3-ASR, text/vision models, Chatterbox, camera, mic, speakers | Manual/Apple Silicon | Before releases |
+| Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
 
 ## Critical Regression Cases
 
@@ -61,7 +61,7 @@ measured Apple Silicon multimodal latency/resource baselines.
 - Explicit “do not remember” requests disable both retrieval and storage.
 - Visual intent selects Perception and retains the existing frame-request flow.
 - Learning intent activates Extension synergy with encouraging expression.
-- Vietnamese guidance preserves Vietnamese response language.
+- Vietnamese input still produces English response guidance.
 - `text_done` orchestration metadata contains no private content.
 
 ### Vision And Camera
@@ -101,15 +101,16 @@ measured Apple Silicon multimodal latency/resource baselines.
 
 - A 16 kHz mono PCM16 WAV skips FFmpeg.
 - Non-16 kHz or non-WAV input uses the FFmpeg adapter.
-- Qwen3-ASR uses multilingual language detection by default and accepts a
+- faster-whisper uses multilingual language detection by default and accepts a
   forced language such as `vi`.
 - Configuration rejects unsupported `STT_LANGUAGE` values.
-- Hardware smoke verifies Vietnamese detection, preserved diacritics, and
-  review of short-utterance hallucinations using real microphone recordings.
+- Hardware smoke verifies English short-utterance recognition using real
+  microphone recordings.
 - Markdown, URLs, emojis, repeated punctuation, and non-TTS prefixes are
   normalized as currently intended.
 - Sentence splitting flushes on punctuation and final input boundaries.
-- Vietnamese explanation lines stay visible but are excluded from English TTS.
+- Predominantly Vietnamese/Chinese text is suppressed from the English Piper
+  stream while screen-only explanation prefixes remain excluded.
 
 ### Cancellation And Barge-In
 
@@ -121,7 +122,7 @@ measured Apple Silicon multimodal latency/resource baselines.
 
 ### Browser Compatibility
 
-- AudioContext is unlocked from the microphone user gesture on Safari.
+- AudioContext is unlocked from the microphone user gesture in Chromium.
 - The same unlocked context is reused across streamed replies.
 - Visibility loss discards partial VAD audio and does not submit it.
 - AudioWorklet fallback to ScriptProcessor still captures frames.
@@ -138,13 +139,13 @@ measured Apple Silicon multimodal latency/resource baselines.
 - Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
 - Use Playwright or the Codex browser tooling only for browser integration; use
   unit tests for deterministic state-machine cases.
-- Keep a separate opt-in hardware marker/suite for real MLX providers.
+- Keep a separate opt-in hardware marker/suite for real OpenVINO providers.
 
 ## Tooling
 
 - Python: `pytest`, FastAPI test client, and `httpx.MockTransport`.
 - Browser: Node's built-in test runner for pure modules; Playwright remains the
-  next step for Safari-like audio lifecycle coverage.
+  next step for Chromium audio lifecycle coverage.
 - Coverage: prioritize domain/application boundaries, not a project-wide
   percentage that encourages model-loading tests.
 
@@ -169,7 +170,7 @@ The hardware smoke suite must be documented separately and remain opt-in.
 
 ## Performance And Compatibility Baseline
 
-Record on the reference Apple Silicon machine:
+Record on the reference Ubuntu ARM64 machine:
 
 - model load/warmup duration;
 - transcript event delay after audio frame;
@@ -177,7 +178,7 @@ Record on the reference Apple Silicon machine:
 - first PCM chunk delay;
 - barge-in to audio stop delay;
 - idle and active memory;
-- successful session on Chrome and iOS Safari with the selected voice file.
+- successful session in Chromium and Chromium kiosk with both voice files.
 
 After each streaming refactor, compare against that baseline. A structural
 refactor should not intentionally change latency, VAD thresholds, sentence

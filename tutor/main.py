@@ -41,7 +41,10 @@ def create_app(
     modal_orchestrator = MultimodalInputOrchestrator(
         visual_context_ttl_seconds=app_settings.visual_context_ttl_seconds,
     )
-    behavior_orchestrator = BehaviorOrchestrator(modal_orchestrator)
+    behavior_orchestrator = BehaviorOrchestrator(
+        modal_orchestrator,
+        response_language=app_settings.companion_language,
+    )
     vision_manager = VisionManager(
         app_providers.vision,
         modal_orchestrator,
@@ -59,6 +62,7 @@ def create_app(
         conversation=conversation,
         behavior_orchestrator=behavior_orchestrator,
         visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
+        max_attachment_bytes=app_settings.max_attachment_bytes,
     )
 
     @asynccontextmanager

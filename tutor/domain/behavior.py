@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 
 
-class BehaviorCapability(StrEnum):
+class BehaviorCapability(str, Enum):
     SAFETY = "safety"
     SESSION = "session"
     PERCEPTION = "perception"
@@ -14,7 +14,7 @@ class BehaviorCapability(StrEnum):
     EXTENSION = "extension"
 
 
-class BehaviorMode(StrEnum):
+class BehaviorMode(str, Enum):
     CONVERSATION = "conversation"
     SAFETY = "safety"
     PERCEPTION = "perception"
@@ -22,7 +22,7 @@ class BehaviorMode(StrEnum):
     MEMORY_CONTROL = "memory_control"
 
 
-class ScreenExpression(StrEnum):
+class ScreenExpression(str, Enum):
     NEUTRAL = "neutral"
     WARM = "warm"
     PLAYFUL = "playful"

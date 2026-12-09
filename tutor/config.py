@@ -16,6 +16,7 @@ class Settings:
     project_root: Path
     outputs_dir: Path
     static_dir: Path
+    models_dir: Path
     llm_provider: str
     llm_base_url: str
     llm_model: str
@@ -26,10 +27,17 @@ class Settings:
     vision_api_key: str
     vision_model: str
     vision_thinking_mode: str
+    companion_language: str
+    stt_engine: str
     stt_model: str
+    openvino_model_dir: Path
+    openvino_device: str
+    stt_compute_type: str
+    stt_cpu_threads: int
     stt_language: str
-    stt_hotwords: tuple[str, ...]
-    voice_audio: Path
+    stt_fallback_language: str
+    stt_max_new_tokens: int
+    tts_voice_en: Path
     data_dir: Path
     memory_db: Path
     history_limit: int = 6
@@ -58,12 +66,22 @@ class Settings:
         else:
             source = env
 
-        voice_value = source.get("VOICE_AUDIO", "voice/reference.wav")
-        voice_audio = Path(voice_value).expanduser()
-        if not voice_audio.is_absolute():
-            voice_audio = root / voice_audio
-
         data_dir = root / source.get("DATA_DIR", "data")
+        models_dir = _resolve_path(root, source.get("MODELS_DIR", "models"))
+        openvino_model_dir = _resolve_path(
+            root,
+            source.get(
+                "OPENVINO_MODEL_DIR",
+                "models/openvino/whisper-base-int8-ov",
+            ),
+        )
+        tts_voice_en = _resolve_path(
+            root,
+            source.get(
+                "TTS_VOICE_EN",
+                "models/piper/en_US-lessac-medium.onnx",
+            ),
+        )
         memory_value = Path(source.get("MEMORY_DB", "companion_memory.db"))
         memory_db = (
             memory_value if memory_value.is_absolute() else data_dir / memory_value
@@ -104,6 +122,7 @@ class Settings:
             project_root=root,
             outputs_dir=root / "outputs",
             static_dir=root / "static",
+            models_dir=models_dir,
             llm_provider=llm_provider,
             llm_base_url=llm_base_url,
             llm_model=source.get(
@@ -117,12 +136,32 @@ class Settings:
             vision_api_key=source.get("VISION_API_KEY", llm_api_key).strip(),
             vision_model=vision_model,
             vision_thinking_mode=vision_thinking_mode,
-            stt_model=source.get("STT_MODEL", "mlx-community/Qwen3-ASR-0.6B-8bit"),
-            stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
-            stt_hotwords=_parse_csv(source.get("STT_HOTWORDS", "DORA")),
-            voice_audio=voice_audio,
+            companion_language=_normalize_companion_language(
+                source.get("COMPANION_LANGUAGE", "en")
+            ),
+            stt_engine=_normalize_stt_engine(
+                source.get("STT_ENGINE", "faster_whisper")
+            ),
+            stt_model=source.get(
+                "STT_MODEL",
+                "models/faster-whisper/base",
+            ),
+            openvino_model_dir=openvino_model_dir,
+            openvino_device=source.get("OPENVINO_DEVICE", "CPU").strip().upper(),
+            stt_compute_type=source.get("STT_COMPUTE_TYPE", "int8").strip().lower(),
+            stt_cpu_threads=int(source.get("STT_CPU_THREADS", "3")),
+            stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "en")),
+            stt_fallback_language=_normalize_fallback_language(
+                source.get("STT_FALLBACK_LANGUAGE", "en")
+            ),
+            stt_max_new_tokens=int(source.get("STT_MAX_NEW_TOKENS", "96")),
+            tts_voice_en=tts_voice_en,
             data_dir=data_dir,
             memory_db=memory_db,
+            history_limit=int(source.get("HISTORY_LIMIT", "4")),
+            llm_temperature=float(source.get("LLM_TEMPERATURE", "0.5")),
+            llm_max_tokens=int(source.get("LLM_MAX_TOKENS", "120")),
+            llm_timeout_seconds=float(source.get("LLM_TIMEOUT_SECONDS", "60")),
             memory_max_items=int(source.get("MEMORY_MAX_ITEMS", "500")),
             visual_context_ttl_seconds=int(
                 source.get("VISUAL_CONTEXT_TTL_SECONDS", "90")
@@ -139,6 +178,9 @@ class Settings:
     def ensure_runtime_dirs(self) -> None:
         self.outputs_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.openvino_model_dir.parent.mkdir(parents=True, exist_ok=True)
+        self.tts_voice_en.parent.mkdir(parents=True, exist_ok=True)
         with suppress(OSError):
             os.chmod(self.data_dir, 0o700)
 
@@ -168,9 +210,37 @@ def _normalize_thinking_mode(value: str) -> str:
 
 def _normalize_stt_language(value: str) -> str:
     normalized = value.strip().lower()
-    if normalized not in {"auto", "vi", "en"}:
+    if normalized != "en":
         raise ValueError(
-            "STT_LANGUAGE must be 'auto', 'vi', or 'en' " f"(received {value!r})"
+            "STT_LANGUAGE must be 'en' in English-only mode " f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_stt_engine(value: str) -> str:
+    normalized = value.strip().lower().replace("-", "_")
+    if normalized not in {"faster_whisper", "openvino"}:
+        raise ValueError(
+            "STT_ENGINE must be 'faster_whisper' or 'openvino' " f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_companion_language(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized != "en":
+        raise ValueError(
+            "COMPANION_LANGUAGE currently supports only 'en' " f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_fallback_language(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized != "en":
+        raise ValueError(
+            "STT_FALLBACK_LANGUAGE must be 'en' in English-only mode "
+            f"(received {value!r})"
         )
     return normalized
 
@@ -181,5 +251,6 @@ def _infer_vision_provider(model: str) -> str:
     return "ollama"
 
 
-def _parse_csv(value: str) -> tuple[str, ...]:
-    return tuple(item.strip() for item in value.split(",") if item.strip())
+def _resolve_path(root: Path, value: str) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else root / path

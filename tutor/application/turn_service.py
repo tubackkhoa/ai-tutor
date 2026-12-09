@@ -31,7 +31,11 @@ from tutor.application.vision_orchestrator import (
     resolve_visual_images,
 )
 from tutor.contracts.ws_turn import TurnConfig
-from tutor.domain.speech_text import clean_for_tts, extract_english_for_tts
+from tutor.domain.speech_text import (
+    clean_for_tts,
+    extract_speech_for_tts,
+    normalize_transcript,
+)
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.stt import SpeechToText
@@ -56,6 +60,7 @@ class TurnService:
         conversation: ConversationOrchestrator,
         behavior_orchestrator: BehaviorOrchestrator,
         visual_request_timeout_seconds: float = 30.0,
+        max_attachment_bytes: int = 4_000_000,
     ) -> None:
         self._audio = audio
         self._stt = stt
@@ -63,6 +68,7 @@ class TurnService:
         self._conversation = conversation
         self._behavior_orchestrator = behavior_orchestrator
         self._visual_request_timeout_seconds = visual_request_timeout_seconds
+        self._max_attachment_bytes = max_attachment_bytes
 
     async def stream(
         self,
@@ -100,6 +106,7 @@ class TurnService:
                 camera_mode=config.camera_mode,
                 has_live_context=bool(config.live_visual_context),
             )
+            self._validate_attachment_size(config)
             visual_plan = turn_behavior.visual_plan
             images = tuple(config.attachments[: visual_plan.max_images])
             if visual_plan.needs_input:
@@ -184,6 +191,13 @@ class TurnService:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
+    def _validate_attachment_size(self, config: TurnConfig) -> None:
+        total = sum(_base64_size(image.data) for image in config.attachments)
+        if total > self._max_attachment_bytes:
+            raise ValueError(
+                f"Attachments exceed the {self._max_attachment_bytes} byte limit."
+            )
+
     async def _read_user_text(
         self,
         config: TurnConfig,
@@ -210,6 +224,7 @@ class TurnService:
                 self._stt.transcribe,
                 wav_path,
             )
+            transcript = normalize_transcript(transcript)
 
         supplemental_text = (config.text or "").strip()
         return (
@@ -281,7 +296,7 @@ class TurnService:
             await event_queue.put(
                 TextDone(
                     reply=reply,
-                    speech_text=extract_english_for_tts(reply),
+                    speech_text=extract_speech_for_tts(reply),
                     model_used=prepared.model_name,
                     behavior_mode=turn_behavior.decision.mode.value,
                     screen_expression=turn_behavior.decision.screen_expression.value,
@@ -328,3 +343,8 @@ class TurnService:
                 await event_queue.put(TtsDone())
         finally:
             await event_queue.put(_QUEUE_DONE)
+
+
+def _base64_size(value: str) -> int:
+    padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
+    return max(0, (len(value) * 3) // 4 - padding)

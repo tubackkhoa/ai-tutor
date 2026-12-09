@@ -49,7 +49,7 @@ export class MicrophoneCapture {
     await this.context.resume();
     if (this.context.state !== 'running') {
       throw new Error(
-        'Safari chưa thể khởi động xử lý âm thanh. Hãy chạm nút micro để thử lại.'
+        'Chromium chưa thể khởi động xử lý âm thanh. Hãy chạm nút micro để thử lại.'
       );
     }
 
@@ -134,7 +134,7 @@ export class MicrophoneCapture {
 export function microphoneErrorMessage(error) {
   const name = error?.name || '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Bạn đã chặn quyền microphone. Hãy mở cài đặt trang web trong Safari, cho phép Microphone rồi tải lại trang.';
+    return 'Bạn đã chặn quyền microphone. Hãy mở cài đặt trang trong Chromium, cho phép Microphone rồi tải lại trang.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return 'Không tìm thấy microphone trên thiết bị.';
@@ -150,6 +150,6 @@ export function microphoneErrorMessage(error) {
   }
   return (
     error?.message ||
-    'Không thể truy cập microphone. Hãy kiểm tra quyền Microphone của Safari.'
+    'Không thể truy cập microphone. Hãy kiểm tra quyền Microphone của Chromium.'
   );
 }

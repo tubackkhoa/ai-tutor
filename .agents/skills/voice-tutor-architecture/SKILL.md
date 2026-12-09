@@ -24,7 +24,7 @@ description: Plan, review, or implement module-boundary and refactoring changes 
 ## Required Review Questions
 
 - Does this remove a real coupling or only move code?
-- Can the component be tested without loading MLX models?
+- Can the component be tested without loading OpenVINO or Piper models?
 - Does the change preserve `/ws/turn` event order and binary PCM framing?
 - Are cancellation, queue shutdown, and model locks still deterministic?
 - Does first text or audio latency regress?

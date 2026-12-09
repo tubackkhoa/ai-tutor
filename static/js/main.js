@@ -122,7 +122,7 @@ const turnSocket = new TurnSocketClient({
       isProcessingTurn = false;
       isAISpeaking = false;
       view.setStatus(
-        error?.message || 'Không thể khởi động phát âm thanh trên Safari.',
+        error?.message || 'Không thể khởi động phát âm thanh trên Chromium.',
         'error'
       );
       view.setTtsState('Hãy chạm nút micro để bật lại âm thanh');
@@ -237,7 +237,19 @@ async function checkBackend() {
         'error'
       );
     } else if (!data.voice_files_present) {
-      view.setStatus('Ollama OK, nhưng thiếu voice/reference.wav.', 'error');
+      view.setStatus(
+        data.tts_error
+          ? `TTS lỗi: ${data.tts_error}`
+          : 'Thiếu model giọng Piper English/Vietnamese.',
+        'error'
+      );
+    } else if (!data.stt_available) {
+      view.setStatus(
+        data.stt_error
+          ? `STT lỗi: ${data.stt_error}`
+          : 'Thiếu hoặc chưa tải model STT OpenVINO.',
+        'error'
+      );
     } else {
       view.setStatus('Backend sẵn sàng. Nhấn micro để bắt đầu phiên.');
     }
@@ -808,7 +820,7 @@ document.addEventListener('visibilitychange', async () => {
   if (!sessionActive) return;
   if (!capture.isTrackLive()) {
     view.setStatus(
-      'Microphone đã bị ngắt khi Safari ở nền. Hãy dừng và bắt đầu lại phiên.',
+      'Microphone đã bị ngắt khi Chromium ở nền. Hãy dừng và bắt đầu lại phiên.',
       'error'
     );
     view.recordHint.textContent =

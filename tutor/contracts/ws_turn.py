@@ -152,7 +152,10 @@ class HealthResponse(BaseModel):
     llm_model: str
     voice_files_present: bool
     stt_model: str
+    stt_available: bool
+    stt_error: str | None = None
     tts_model: str
+    tts_error: str | None = None
     vision_model: str
     vision_available: bool
     tts_streaming: bool = True

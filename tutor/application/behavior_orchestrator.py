@@ -77,8 +77,6 @@ ENCOURAGING_PATTERNS = (
     re.compile(r"\b(?:con làm được|con thắng|khó quá|cố gắng)\b", re.IGNORECASE),
 )
 
-VIETNAMESE_PATTERN = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệ]", re.IGNORECASE)
-
 
 @dataclass(frozen=True, slots=True)
 class TurnBehavior:
@@ -89,8 +87,14 @@ class TurnBehavior:
 class BehaviorOrchestrator:
     """Arbitrate DORA capabilities into one provider-neutral turn plan."""
 
-    def __init__(self, multimodal: MultimodalInputOrchestrator) -> None:
+    def __init__(
+        self,
+        multimodal: MultimodalInputOrchestrator,
+        *,
+        response_language: str = "en",
+    ) -> None:
         self._multimodal = multimodal
+        self._response_language = response_language
 
     def plan(
         self,
@@ -153,12 +157,11 @@ class BehaviorOrchestrator:
         elif _matches(text, EMPATHETIC_PATTERNS):
             expression = ScreenExpression.EMPATHETIC
 
-        response_language = "vi" if VIETNAMESE_PATTERN.search(text) else "en"
         decision = BehaviorDecision(
             mode=mode,
             primary_capability=primary,
             active_capabilities=tuple(capabilities),
-            response_language=response_language,
+            response_language=self._response_language,
             screen_expression=expression,
             memory_retrieval_allowed=not memory_disabled and not safety,
             memory_storage_allowed=not memory_disabled and not safety,
@@ -179,7 +182,6 @@ class BehaviorOrchestrator:
                 sensitive=sensitive,
                 memory_disabled=memory_disabled,
                 learning=learning,
-                language=response_language,
             ),
             reason=reason,
         )
@@ -205,12 +207,11 @@ def _build_guidance(
     sensitive: bool,
     memory_disabled: bool,
     learning: bool,
-    language: str,
 ) -> str:
     instructions = [
         "General Behavior Orchestration plan:",
         f"- Primary behavior: {mode.value}.",
-        f"- Respond in {'Vietnamese' if language == 'vi' else 'English'}.",
+        "- Respond in English.",
         "- Preserve the child's conversational continuity and established identity.",
         "- Use one coherent response; do not expose internal routing or module names.",
     ]

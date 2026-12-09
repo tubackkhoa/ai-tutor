@@ -118,6 +118,20 @@ def test_empty_audio_returns_empty_transcript(tmp_path: Path) -> None:
     assert payload == {"type": "empty_transcript"}
 
 
+def test_looping_stt_transcript_is_normalized_before_conversation(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders(transcript="Hi," + "!" * 120)
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text('{"type":"config","filename":"speech.wav"}')
+        websocket.send_bytes(b"fake-wav")
+        messages = _receive_until_done(websocket)
+
+    assert messages[0] == {"type": "transcript", "text": "Hi!"}
+
+
 def test_memory_control_turn_does_not_store_shared_profile(tmp_path: Path) -> None:
     providers = FakeProviders()
     app = create_app(settings=_settings(tmp_path), providers=providers)

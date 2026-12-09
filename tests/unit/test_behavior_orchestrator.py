@@ -71,7 +71,7 @@ def test_learning_turn_activates_extension_synergy() -> None:
     assert plan.decision.synergy_enabled is True
 
 
-def test_vietnamese_language_is_preserved_in_behavior_guidance() -> None:
+def test_english_only_mode_overrides_vietnamese_input_language() -> None:
     plan = _orchestrator().plan(
         "Con muốn học cách phát âm từ này.",
         attachments=[],
@@ -79,5 +79,5 @@ def test_vietnamese_language_is_preserved_in_behavior_guidance() -> None:
         has_live_context=False,
     )
 
-    assert plan.decision.response_language == "vi"
-    assert "Vietnamese" in plan.decision.guidance
+    assert plan.decision.response_language == "en"
+    assert "Respond in English" in plan.decision.guidance

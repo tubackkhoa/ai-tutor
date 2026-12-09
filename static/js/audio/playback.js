@@ -35,7 +35,7 @@ export class PcmPlayback {
     }
     if (context.state !== 'running') {
       throw new Error(
-        'Safari đang chặn phát âm thanh. Hãy chạm nút micro rồi thử lại.'
+        'Chromium đang chặn phát âm thanh. Hãy chạm nút micro rồi thử lại.'
       );
     }
 

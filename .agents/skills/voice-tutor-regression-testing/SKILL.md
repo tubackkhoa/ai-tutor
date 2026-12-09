@@ -11,7 +11,8 @@ description: Add or run focused regression tests for the AI tutor after changes 
 2. Contract-test each port adapter against a deterministic fake or mock transport.
 3. Integration-test `/ws/turn` with fake STT, LLM, TTS, and audio providers.
 4. Browser-test VAD/WAV/playback/cancellation behavior with synthetic frames.
-5. Run real MLX smoke tests only on Apple Silicon hardware.
+5. Run real OpenVINO and Piper smoke tests only on the target Ubuntu ARM64
+   hardware.
 
 ## Critical Cases
 
@@ -23,7 +24,7 @@ description: Add or run focused regression tests for the AI tutor after changes 
 - A 16 kHz mono PCM16 WAV bypasses FFmpeg.
 - History is bounded and rejects invalid roles or non-message payloads.
 - Provider failures produce protocol errors without hanging queues.
-- Safari audio unlock and existing-context reuse remain covered by browser tests.
+- Chromium kiosk audio unlock and existing-context reuse remain covered by browser tests.
 
 ## Rules
 
