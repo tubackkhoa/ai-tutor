@@ -246,6 +246,8 @@ WebSocket API translates those events into the wire format.
   benchmarking.
 - `STT_MODEL` is a local faster-whisper CTranslate2 directory or a local
   OpenVINO IR repository/directory, depending on `STT_ENGINE`.
+- faster-whisper receives normalized 16 kHz mono PCM16 audio as a NumPy
+  waveform, bypassing its internal PyAV file decoder.
 - `OPENVINO_MODEL_DIR` selects the local model directory, and
   `OPENVINO_DEVICE=CPU` is the target Cortex-A53 execution device.
 - `COMPANION_LANGUAGE`, `STT_LANGUAGE`, and `STT_FALLBACK_LANGUAGE` are fixed

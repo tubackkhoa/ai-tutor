@@ -1,4 +1,5 @@
 import sys
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ def test_faster_whisper_uses_bounded_multilingual_decoding(
     captured: dict = {}
 
     class FakeModel:
-        def transcribe(self, audio: str, **options):
+        def transcribe(self, audio, **options):
             captured.update(audio=audio, options=options)
             return (
                 iter(
@@ -36,6 +37,11 @@ def test_faster_whisper_uses_bounded_multilingual_decoding(
     model_path = tmp_path / "base"
     model_path.mkdir()
     wav_path = tmp_path / "input.wav"
+    with wave.open(str(wav_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16_000)
+        wav_file.writeframes(b"\x00\x00" * 160)
     adapter = FasterWhisperSTT(
         model_path,
         language="en",
@@ -54,3 +60,4 @@ def test_faster_whisper_uses_bounded_multilingual_decoding(
     assert captured["options"]["beam_size"] == 5
     assert captured["options"]["condition_on_previous_text"] is False
     assert captured["options"]["without_timestamps"] is True
+    assert captured["audio"].shape == (160,)

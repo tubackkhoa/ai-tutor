@@ -177,6 +177,9 @@ ffmpeg -i sample.wav -t 5 -ac 1 -ar 16000 -c:a pcm_s16le /tmp/stt.wav
 python scripts/check_stt.py /tmp/stt.wav
 ```
 
+The 16 kHz WAV is passed directly to faster-whisper as a waveform, avoiding
+its internal `av.open(..., metadata_errors=...)` path.
+
 3. Confirm first Piper PCM chunk and sample rate.
 4. Open Chromium at 1024 x 600 and verify no clipped primary controls.
 5. Verify camera/microphone permission and immediate off controls.

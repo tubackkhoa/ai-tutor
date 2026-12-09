@@ -73,6 +73,10 @@ runs. For fallback formats, the server uses in-process PyAV/libav instead of
 starting the FFmpeg executable. FFmpeg CLI remains required only for reference
 voice preparation and diagnostics.
 
+faster-whisper receives the normalized WAV as a NumPy waveform rather than a
+file path. This bypasses its internal PyAV decoder and avoids compatibility
+errors with older `av` releases such as `metadata_errors`.
+
 Vision được cấu hình độc lập:
 
 ```dotenv
