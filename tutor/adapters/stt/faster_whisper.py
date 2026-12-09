@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import threading
-import wave
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+from tutor.adapters.stt.wav import read_16khz_mono
 
 
 class FasterWhisperSTT:
@@ -36,7 +35,7 @@ class FasterWhisperSTT:
             self._get_model()
 
     def transcribe(self, wav_path: Path) -> str:
-        audio = _read_16khz_mono(wav_path)
+        audio = read_16khz_mono(wav_path)
         with self._inference_lock:
             segments, _ = self._get_model().transcribe(
                 audio,
@@ -73,18 +72,3 @@ class FasterWhisperSTT:
                     cpu_threads=self._cpu_threads,
                 )
         return self._model
-
-
-def _read_16khz_mono(path: Path) -> np.ndarray:
-    with wave.open(str(path), "rb") as wav_file:
-        if (
-            wav_file.getnchannels() != 1
-            or wav_file.getsampwidth() != 2
-            or wav_file.getframerate() != 16_000
-        ):
-            raise ValueError("faster-whisper requires 16 kHz mono PCM16 WAV.")
-        samples = np.frombuffer(
-            wav_file.readframes(wav_file.getnframes()),
-            dtype="<i2",
-        )
-    return samples.astype(np.float32) / 32768.0

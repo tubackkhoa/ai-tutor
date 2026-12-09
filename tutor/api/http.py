@@ -19,16 +19,14 @@ async def health(request: Request) -> HealthResponse:
     providers = request.app.state.providers
     llm_available = await providers.llm.is_available()
     startup_errors = getattr(providers, "startup_errors", {})
-    if settings.stt_engine == "faster_whisper":
+    if settings.stt_engine in {"sherpa_onnx", "faster_whisper"}:
         stt_files_present = (settings.project_root / settings.stt_model).exists()
     else:
         stt_files_present = settings.openvino_model_dir.exists() and any(
             settings.openvino_model_dir.glob("*.xml")
         )
-    if settings.tts_engine == "chatterbox_nano":
-        tts_files_present = settings.voice_audio.exists()
-    else:
-        tts_files_present = settings.tts_voice_en.exists()
+    tts_model_path = getattr(providers.tts, "model_path", settings.tts_voice_en)
+    tts_files_present = tts_model_path.exists()
 
     return HealthResponse(
         ollama=llm_available,

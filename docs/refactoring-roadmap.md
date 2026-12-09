@@ -61,7 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap PyAV, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
+- Wrap PyAV, selected STT engines, Ollama, and Piper in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.
@@ -162,6 +162,8 @@ Goal: improve robustness after boundaries are stable.
 - Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
 - Verify configured local/OpenAI-compatible text and vision models with real requests.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
+- Benchmark Sherpa-ONNX Moonshine on the real Cortex-A53 and retain
+  faster-whisper only as an explicit fallback if measured ARM behavior differs.
 - Pin dependencies and add CI for Python/Node suites.
 
 ## Explicitly Deferred

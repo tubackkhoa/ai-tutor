@@ -27,10 +27,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | PyAV/libav, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | PyAV/libav, Sherpa-ONNX/faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
+| Hardware smoke | Real Sherpa-ONNX/faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
 
 ## Critical Regression Cases
 
@@ -70,6 +70,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Camera remains off until an explicit user action.
 - Permission denial leaves camera mode off and reports an upload fallback.
 - Camera Ready captures only for visual turns.
+- A pending camera request remains interruptible by new speech and cannot leave
+  the microphone permanently blocked.
+- Enabling Camera Ready after a pending visual request captures and fulfills
+  that request.
 - Large uploads preserve aspect ratio, cap the longest edge at 1280 px, and
   remain below the 4 MB attachment limit.
 - Camera Ready and Live Vision use bounded JPEG dimensions before caching or
@@ -103,8 +107,11 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 - A 16 kHz mono PCM16 WAV skips decoding and resampling.
 - Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
-- faster-whisper uses multilingual language detection by default and accepts a
-  forced language such as `vi`.
+- The STT adapter factory selects the configured engine without importing any
+  model runtime into application modules.
+- Sherpa-ONNX validates its Moonshine files and returns the recognizer text
+  through the same `SpeechToText` contract.
+- faster-whisper remains selectable for compatibility.
 - Configuration rejects unsupported `STT_LANGUAGE` values.
 - Hardware smoke verifies English short-utterance recognition using real
   microphone recordings.
@@ -113,8 +120,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Sentence splitting flushes on punctuation and final input boundaries.
 - Predominantly Vietnamese/Chinese text is suppressed from the English Piper
   stream while screen-only explanation prefixes remain excluded.
-- Optional cloned TTS prepares the reference conditionals once and rejects
-  references longer than 30 seconds.
+- Sherpa Pocket cloned TTS reads the reference once, limits its conditioning
+  duration, retries runaway generation with bounded seeds, and emits the same
+  PCM16 contract as Piper.
+- Legacy Chatterbox remains unit-tested but is not selected automatically.
 
 ### Cancellation And Barge-In
 
@@ -143,7 +152,7 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
 - Use Playwright or the Codex browser tooling only for browser integration; use
   unit tests for deterministic state-machine cases.
-- Keep a separate opt-in hardware marker/suite for real OpenVINO providers.
+- Keep a separate opt-in hardware marker/suite for real STT and OpenVINO providers.
 
 ## Tooling
 

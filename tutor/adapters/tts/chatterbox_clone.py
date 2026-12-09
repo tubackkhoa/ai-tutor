@@ -27,6 +27,7 @@ class ChatterboxClonedTTS:
         device: str = "cpu",
     ) -> None:
         self._voice_audio = voice_audio
+        self.model_path = voice_audio
         self._requested_device = device
         self._device: str | None = None
         self._model: Any | None = None

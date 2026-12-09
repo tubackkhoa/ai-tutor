@@ -1,6 +1,6 @@
 # Local AI Companion for Ubuntu ARM64 Edge Devices
 
-Companion hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, bộ nhớ dài hạn SQLite, STT faster-whisper INT8 và TTS Piper streaming trên Ubuntu ARM64.
+Companion hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, bộ nhớ dài hạn SQLite, STT Sherpa-ONNX Moonshine INT8 và TTS Piper streaming trên Ubuntu ARM64.
 
 ## 1) Yêu cầu
 
@@ -36,7 +36,7 @@ Chạy script tải model edge:
 python scripts/setup_edge_models.py
 ```
 
-Lần đầu script tải faster-whisper Base INT8, model OpenVINO dự phòng để benchmark, và giọng Piper English. Sau đó STT/TTS inference chạy local.
+Lần đầu script tải Sherpa-ONNX Moonshine Tiny INT8 và giọng Piper English. Sau đó STT/TTS inference chạy local. Dùng `--with-faster-whisper` hoặc `--with-openvino` nếu cần tải engine so sánh.
 
 `COMPANION_LANGUAGE=en`, `STT_LANGUAGE=en` và `STT_FALLBACK_LANGUAGE=en` khóa companion ở chế độ English-only. Whisper không còn auto-detect sang tiếng Trung/Việt, behavior guidance luôn trả lời tiếng Anh và Piper chỉ dùng giọng English.
 Transcript được giới hạn token và có repetition penalty; các vòng lặp như `Hi,!!!!!!!!` hoặc một từ lặp nhiều lần được chuẩn hóa trước khi gửi tới LLM.
@@ -72,9 +72,25 @@ Browser turns normally send 16 kHz mono PCM16 WAV, so no decode/resample step
 runs. For fallback formats and reference preparation, the server uses
 in-process PyAV/libav. No external media executable is required.
 
-faster-whisper receives the normalized WAV as a NumPy waveform rather than a
-file path. This bypasses its internal PyAV decoder and avoids compatibility
-errors with older `av` releases such as `metadata_errors`.
+The default STT engine is Sherpa-ONNX with the English Moonshine Tiny INT8
+model. It receives the normalized 16 kHz waveform directly, has no PyTorch or
+MLX runtime dependency, and stays behind the existing `SpeechToText` port:
+
+```dotenv
+STT_ENGINE=sherpa_onnx
+STT_MODEL=models/sherpa-onnx/moonshine-tiny-en-int8
+STT_CPU_THREADS=3
+```
+
+`faster_whisper` remains an explicit fallback:
+
+```dotenv
+STT_ENGINE=faster_whisper
+STT_MODEL=models/faster-whisper/base
+```
+
+Both adapters read the WAV as a NumPy waveform rather than delegating file
+decoding to the model runtime.
 
 Vision được cấu hình độc lập:
 
@@ -103,37 +119,46 @@ TTS_VOICE_EN=models/piper/en_US-lessac-medium.onnx
 
 ### Optional cloned voice
 
-Piper is the default because it is reliable on Cortex-A53. Optional
-Chatterbox zero-shot cloning can use `voice/reference.wav`, but is experimental
-on the 2 GB target:
+Piper remains the safe low-memory default. Sherpa-ONNX Pocket TTS provides
+English zero-shot cloning and is included by `setup_edge_models.py`:
 
 ```bash
-sudo apt install -y git
-pip install -r requirements-cloning.txt
 python scripts/prepare_voice_reference.py
 ```
 
 Then configure:
 
 ```dotenv
-TTS_ENGINE=auto
-TTS_DEVICE=cpu
+TTS_ENGINE=sherpa_pocket
+TTS_CPU_THREADS=2
+TTS_NUM_STEPS=5
+TTS_MAX_REFERENCE_SECONDS=10
+TTS_SHERPA_MODEL=models/sherpa-onnx/pocket-tts-int8-2026-01-26
 VOICE_AUDIO=voice/reference-clone.wav
 ```
 
-`auto` selects cloned TTS when upstream `chatterbox-tts` is installed and
-`VOICE_AUDIO` exists; otherwise it falls back to Piper. Use
-`TTS_ENGINE=chatterbox_nano` to require cloning or `TTS_ENGINE=piper` to force
-Piper.
-
-The cloning dependency must come from upstream Git because the current PyPI
-release does not expose the Nano model. The adapter requests `nano=True`,
-normalizes reference audio to float32, and uses a local dummy watermarker only
-when `resemble-perth` cannot load its implicit implementation.
+`TTS_ENGINE=auto` and `TTS_ENGINE=piper` both use the text-faithful Piper
+voice. Pocket cloning requires the explicit `TTS_ENGINE=sherpa_pocket` setting.
 
 The original `voice/reference.wav` is 10 minutes long. The preparation script
-creates a clean 15-second, mono, 24 kHz reference. Cloning is TTS only; it does
+creates a silence-trimmed, peak-normalized, mono, 24 kHz reference, which
+Pocket TTS limits to the configured 10 seconds. Cloning is TTS only; it does
 not change STT behavior.
+
+Pocket TTS uses about 630-750 MB peak RSS on the development Mac and must still
+be measured on the Cortex-A53. Its generation uses deterministic seed retries
+and a duration sanity check to reject occasional runaway audio. Piper remains
+the recommended fallback when total device memory is tight.
+
+Round-trip speech recognition testing found that Pocket can drop or substitute
+words when the reference has too little leading context. The adapter now keeps
+250 ms before the first voiced frame. After regeneration, all eight test
+sentences recovered with full semantic word overlap. Pocket remains explicit
+because of its 630-750 MB memory footprint.
+
+The old `TTS_ENGINE=chatterbox_nano` path remains explicit for compatibility,
+but is not selected automatically. Its current librosa/Numba stack failed the
+real cloned-voice smoke test.
 
 ## 6) Chạy
 
@@ -156,6 +181,7 @@ Mở http://127.0.0.1:8000
 - Người dùng có thể nhập text, nói hoặc đính kèm ảnh trong cùng một hội thoại.
 - Camera mặc định tắt. Chỉ mở khi người dùng bấm Camera Ready hoặc Live Vision.
 - Camera Ready giữ stream cục bộ nhưng không upload/analyze frame cho đến khi lượt hội thoại cần ảnh.
+- Nếu lượt ảnh đang chờ camera, nói câu mới sẽ hủy lượt cũ; bật Camera Ready sau đó sẽ chụp và trả lời yêu cầu ảnh mới bình thường.
 - Live Vision chọn frame theo interval và chỉ gửi frame có thay đổi đáng kể.
 - Visual intent như “What do you see?”, “What is this?”, “Can you read this?” tự yêu cầu frame; câu hỏi follow-up dùng lại frame còn hạn.
 - Các câu tiếng Việt như “chụp ảnh”, “bạn thấy gì”, “cái này là gì”, “đọc chữ này” và follow-up “màu gì”, “bên phải” cũng kích hoạt đúng visual intent.
@@ -163,7 +189,7 @@ Mở http://127.0.0.1:8000
 - Ảnh có thể lấy từ camera, ảnh tải lên hoặc cache visual context ngắn hạn trong browser.
 - Nếu không có ảnh, companion trả lỗi rõ ràng và không bịa mô tả.
 - `text_done.model_used` và dòng `MODEL` trên giao diện cho biết lượt vừa trả lời dùng LLM hay vision model.
-- faster-whisper Base INT8 nhận dạng tiếng Anh trên CPU ARM; Vietnamese speech is intentionally not auto-detected in English-only mode.
+- Sherpa-ONNX Moonshine Tiny INT8 nhận dạng tiếng Anh trên CPU ARM; Vietnamese speech is intentionally not auto-detected in English-only mode.
 - Model vision nhận câu hỏi gốc cùng một hoặc nhiều ảnh trong cùng request.
 - Piper bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
@@ -186,7 +212,7 @@ Mở http://127.0.0.1:8000
 
 - Microphone bị chặn: cấp quyền Microphone cho Chromium hoặc kiểm tra `/dev/snd`.
 - Camera bị chặn: cấp quyền Camera cho browser hoặc dùng ảnh tải lên.
-- faster-whisper thiếu model: chạy `python scripts/setup_edge_models.py`.
+- STT thiếu model: chạy `python scripts/setup_edge_models.py`. Thêm `--with-faster-whisper` hoặc `--with-openvino` nếu `.env` chọn engine tương ứng.
 - Muốn benchmark OpenVINO: đặt `STT_ENGINE=openvino` và kiểm tra wheel ARM64 bằng `python -c "import openvino_genai"`.
 - Piper voice thiếu: chạy `python scripts/setup_edge_models.py`.
 - OpenAI-compatible connection/auth lỗi: kiểm tra `/api/health`, `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` và API key.
@@ -239,6 +265,8 @@ ai_tutor/
 - [DORA companion design system](docs/dora-design-system.md)
 - [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
 - [Chiến lược kiểm thử](docs/testing-strategy.md)
+- [Đánh giá Sherpa-ONNX STT và benchmark](docs/stt-sherpa-onnx-evaluation.md)
+- [Đánh giá Sherpa-ONNX Pocket TTS cloned voice](docs/tts-sherpa-pocket-evaluation.md)
 
 ## Kiểm thử
 
@@ -247,4 +275,4 @@ python -m pytest -q
 node --test tests/browser/*.test.js
 ```
 
-Test backend dùng provider giả, fake camera stream và temporary SQLite; không tải model OpenVINO/Piper hoặc gọi endpoint thật.
+Test backend dùng provider giả, fake camera stream và temporary SQLite; không tải model STT/Piper hoặc gọi endpoint thật.

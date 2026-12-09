@@ -39,8 +39,12 @@ class Settings:
     stt_max_new_tokens: int
     tts_engine: str
     tts_voice_en: Path
+    tts_sherpa_model: Path
     voice_audio: Path
     tts_device: str
+    tts_cpu_threads: int
+    tts_num_steps: int
+    tts_max_reference_seconds: float
     data_dir: Path
     memory_db: Path
     history_limit: int = 6
@@ -88,6 +92,13 @@ class Settings:
         voice_audio = _resolve_path(
             root,
             source.get("VOICE_AUDIO", "voice/reference.wav"),
+        )
+        tts_sherpa_model = _resolve_path(
+            root,
+            source.get(
+                "TTS_SHERPA_MODEL",
+                "models/sherpa-onnx/pocket-tts-int8-2026-01-26",
+            ),
         )
         memory_value = Path(source.get("MEMORY_DB", "companion_memory.db"))
         memory_db = (
@@ -146,12 +157,10 @@ class Settings:
             companion_language=_normalize_companion_language(
                 source.get("COMPANION_LANGUAGE", "en")
             ),
-            stt_engine=_normalize_stt_engine(
-                source.get("STT_ENGINE", "faster_whisper")
-            ),
+            stt_engine=_normalize_stt_engine(source.get("STT_ENGINE", "sherpa_onnx")),
             stt_model=source.get(
                 "STT_MODEL",
-                "models/faster-whisper/base",
+                "models/sherpa-onnx/moonshine-tiny-en-int8",
             ),
             openvino_model_dir=openvino_model_dir,
             openvino_device=source.get("OPENVINO_DEVICE", "CPU").strip().upper(),
@@ -164,8 +173,14 @@ class Settings:
             stt_max_new_tokens=int(source.get("STT_MAX_NEW_TOKENS", "96")),
             tts_engine=_normalize_tts_engine(source.get("TTS_ENGINE", "auto")),
             tts_voice_en=tts_voice_en,
+            tts_sherpa_model=tts_sherpa_model,
             voice_audio=voice_audio,
             tts_device=source.get("TTS_DEVICE", "cpu").strip().lower(),
+            tts_cpu_threads=int(source.get("TTS_CPU_THREADS", "2")),
+            tts_num_steps=int(source.get("TTS_NUM_STEPS", "5")),
+            tts_max_reference_seconds=float(
+                source.get("TTS_MAX_REFERENCE_SECONDS", "10")
+            ),
             data_dir=data_dir,
             memory_db=memory_db,
             history_limit=int(source.get("HISTORY_LIMIT", "4")),
@@ -230,9 +245,10 @@ def _normalize_stt_language(value: str) -> str:
 
 def _normalize_stt_engine(value: str) -> str:
     normalized = value.strip().lower().replace("-", "_")
-    if normalized not in {"faster_whisper", "openvino"}:
+    if normalized not in {"sherpa_onnx", "faster_whisper", "openvino"}:
         raise ValueError(
-            "STT_ENGINE must be 'faster_whisper' or 'openvino' " f"(received {value!r})"
+            "STT_ENGINE must be 'sherpa_onnx', 'faster_whisper', or 'openvino' "
+            f"(received {value!r})"
         )
     return normalized
 
@@ -248,9 +264,10 @@ def _normalize_companion_language(value: str) -> str:
 
 def _normalize_tts_engine(value: str) -> str:
     normalized = value.strip().lower().replace("-", "_")
-    if normalized not in {"auto", "piper", "chatterbox_nano"}:
+    if normalized not in {"auto", "piper", "sherpa_pocket", "chatterbox_nano"}:
         raise ValueError(
-            "TTS_ENGINE must be 'auto', 'piper', or 'chatterbox_nano' "
+            "TTS_ENGINE must be 'auto', 'piper', 'sherpa_pocket', or "
+            "'chatterbox_nano' "
             f"(received {value!r})"
         )
     return normalized

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import resource
 import sys
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ from tutor.runtime.providers import build_stt
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run an OpenVINO STT smoke test.")
+    parser = argparse.ArgumentParser(description="Run the configured STT smoke test.")
     parser.add_argument("wav", type=Path, help="16 kHz mono PCM16 WAV file")
     args = parser.parse_args()
 
@@ -31,8 +32,15 @@ def main() -> int:
     print(f"language={settings.stt_language}")
     print(f"load_seconds={load_seconds:.3f}")
     print(f"inference_seconds={inference_seconds:.3f}")
+    print(f"max_rss_mb={_peak_rss_mb():.1f}")
     print(f"transcript={transcript}")
     return 0 if transcript else 1
+
+
+def _peak_rss_mb() -> float:
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    divisor = 1024 * 1024 if sys.platform == "darwin" else 1024
+    return value / divisor
 
 
 if __name__ == "__main__":

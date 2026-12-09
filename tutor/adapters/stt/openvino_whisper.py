@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import logging
 import threading
-import wave
 from pathlib import Path
 from typing import Any, ClassVar
 
-import numpy as np
-
+from tutor.adapters.stt.wav import read_16khz_mono
 from tutor.ports.errors import ProviderUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -46,7 +44,7 @@ class OpenVINOWhisperSTT:
             self._get_pipeline()
 
     def transcribe(self, wav_path: Path) -> str:
-        raw_speech = _read_16khz_mono(wav_path)
+        raw_speech = read_16khz_mono(wav_path).tolist()
         options: dict[str, object] = {
             "max_new_tokens": self._max_new_tokens,
             "task": "transcribe",
@@ -108,21 +106,6 @@ class OpenVINOWhisperSTT:
                 local_dir=self._model_dir,
             )
         )
-
-
-def _read_16khz_mono(path: Path) -> list[float]:
-    with wave.open(str(path), "rb") as wav_file:
-        if (
-            wav_file.getnchannels() != 1
-            or wav_file.getsampwidth() != 2
-            or wav_file.getframerate() != 16_000
-        ):
-            raise ValueError("OpenVINO Whisper requires 16 kHz mono PCM16 WAV.")
-        samples = np.frombuffer(
-            wav_file.readframes(wav_file.getnframes()),
-            dtype="<i2",
-        )
-    return (samples.astype(np.float32) / 32768.0).tolist()
 
 
 def _result_text(result: object) -> str:

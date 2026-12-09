@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.metadata
-import importlib.util
 import logging
 from dataclasses import dataclass, field
 
@@ -14,8 +12,10 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.stt.sherpa_onnx_moonshine import SherpaOnnxMoonshineSTT
 from tutor.adapters.tts.chatterbox_clone import ChatterboxClonedTTS
 from tutor.adapters.tts.piper import PiperTTS
+from tutor.adapters.tts.sherpa_pocket import SherpaPocketTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
@@ -60,6 +60,11 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
 
 
 def build_stt(settings: Settings) -> SpeechToText:
+    if settings.stt_engine == "sherpa_onnx":
+        return SherpaOnnxMoonshineSTT(
+            settings.project_root / settings.stt_model,
+            num_threads=settings.stt_cpu_threads,
+        )
     if settings.stt_engine == "faster_whisper":
         return FasterWhisperSTT(
             settings.project_root / settings.stt_model,
@@ -79,27 +84,20 @@ def build_stt(settings: Settings) -> SpeechToText:
 
 
 def _build_tts(settings: Settings) -> StreamingTextToSpeech:
-    if settings.tts_engine == "chatterbox_nano" or (
-        settings.tts_engine == "auto"
-        and settings.voice_audio.exists()
-        and _chatterbox_tts_available()
-    ):
+    if settings.tts_engine == "sherpa_pocket":
+        return SherpaPocketTTS(
+            model_dir=settings.tts_sherpa_model,
+            voice_audio=settings.voice_audio,
+            num_threads=settings.tts_cpu_threads,
+            num_steps=settings.tts_num_steps,
+            max_reference_seconds=settings.tts_max_reference_seconds,
+        )
+    if settings.tts_engine == "chatterbox_nano":
         return ChatterboxClonedTTS(
             voice_audio=settings.voice_audio,
             device=settings.tts_device,
         )
     return PiperTTS(english_voice=settings.tts_voice_en)
-
-
-def _chatterbox_tts_available() -> bool:
-    try:
-        importlib.metadata.version("chatterbox-tts")
-    except importlib.metadata.PackageNotFoundError:
-        return False
-    return (
-        importlib.util.find_spec("chatterbox.tts_turbo") is not None
-        or importlib.util.find_spec("chatterbox.tts") is not None
-    )
 
 
 def _build_llm(settings: Settings) -> StreamingChatModel:

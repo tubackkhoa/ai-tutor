@@ -19,11 +19,11 @@ making the code independently testable and replaceable.
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Behavior | `tutor/application/behavior_orchestrator.py` arbitrates DORA safety, perception, language, memory, expression, session, and extension capabilities |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, faster-whisper/OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
+| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, Sherpa-ONNX Moonshine (default), faster-whisper, OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, Piper, and Sherpa Pocket cloned TTS |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
-| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load OpenVINO models |
+| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load STT or TTS models |
 | Memory | Browser-session short-term history; local SQLite long-term memories only |
 | Privacy | Camera/mic require explicit actions; frames are client-session-only and never persisted by default |
 | Remaining risk | Dependency versions are not locked and the real Ubuntu ARM64 smoke baseline still needs recording |
@@ -34,7 +34,7 @@ making the code independently testable and replaceable.
 Browser text / microphone / uploaded image / Camera Ready / Live Vision
   -> short-term browser conversation history
   -> /ws/turn validated config (+ optional binary audio)
-  -> faster-whisper STT for local edge voice turns
+  -> Sherpa-ONNX Moonshine Tiny INT8 STT for local edge voice turns
   -> General Behavior Orchestrator arbitrates safety and capabilities
   -> MultimodalInputOrchestrator classifies required perception
        -> reuse fresh client visual context
@@ -44,7 +44,7 @@ Browser text / microphone / uploaded image / Camera Ready / Live Vision
      vision provider with original question + image(s)
   -> text_delta events immediately
        -> sentence splitter
-       -> serialized Piper sentence generation
+       -> serialized Piper or Sherpa Pocket sentence generation
        -> PCM16 binary frames
   -> browser Web Audio scheduling
   -> text_done + tts_done
@@ -101,7 +101,8 @@ responsibility needs a home.
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
 │   │   ├── audio/pyav.py          # in-process decoding and resampling
-│   │   ├── stt/faster_whisper.py
+│   │   ├── stt/sherpa_onnx_moonshine.py # default low-RAM STT
+│   │   ├── stt/faster_whisper.py  # explicit compatibility fallback
 │   │   ├── stt/openvino_whisper.py # optional benchmark runtime
 │   │   ├── llm/ollama.py
 │   │   ├── vision/ollama.py
@@ -110,7 +111,8 @@ responsibility needs a home.
 │   │   ├── memory/sqlite.py
 │   │   ├── memory/hashing.py
 │   │   ├── tts/piper.py           # default low-memory TTS
-│   │   └── tts/chatterbox_clone.py # optional cloned TTS
+│   │   ├── tts/sherpa_pocket.py   # cloned TTS with bounded retries
+│   │   └── tts/chatterbox_clone.py # legacy explicit cloned TTS
 │   └── runtime/
 │       └── providers.py           # model caches, locks, adapter construction
 ├── data/                          # SQLite long-term memory (gitignored)
@@ -154,7 +156,7 @@ The top-level `tutor` package avoids a module and package both being named
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | faster-whisper and optional OpenVINO Whisper, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav | API framing or browser behavior |
+| `adapters/` | Sherpa-ONNX Moonshine, faster-whisper/OpenVINO alternatives, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper/Pocket TTS, PyAV/libav | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
@@ -180,7 +182,8 @@ contracts domain      adapters
 - The composition root is the only place that selects concrete adapters.
 - Browser modules use standard ES module imports with no build step initially.
 - Cross-layer data uses dataclasses, Pydantic models, or primitives, never
-  OpenVINO, Piper, Ollama, NumPy model objects, or WebSocket objects.
+  sherpa-onnx, OpenVINO, Piper, Ollama, NumPy model objects, or WebSocket
+  objects.
 
 ## Provider Interfaces
 
@@ -241,22 +244,27 @@ WebSocket API translates those events into the wire format.
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
-- `STT_ENGINE` selects `faster_whisper` by default or `openvino` for
-  benchmarking.
-- `STT_MODEL` is a local faster-whisper CTranslate2 directory or a local
-  OpenVINO IR repository/directory, depending on `STT_ENGINE`.
-- faster-whisper receives normalized 16 kHz mono PCM16 audio as a NumPy
-  waveform, bypassing its internal PyAV file decoder.
+- `STT_ENGINE=sherpa_onnx` is the default; `faster_whisper` is a compatibility
+  fallback and `openvino` remains an optional benchmark runtime.
+- `STT_MODEL` points to the local engine-specific model directory.
+- Sherpa-ONNX uses Moonshine Tiny INT8 through its lazy-loaded Python API.
+  The adapter owns recognizer construction, file validation, and the inference
+  lock.
+- Every STT adapter receives normalized 16 kHz mono PCM16 audio as a NumPy
+  waveform through the shared WAV reader.
 - `OPENVINO_MODEL_DIR` selects the local model directory, and
   `OPENVINO_DEVICE=CPU` is the target Cortex-A53 execution device.
 - `COMPANION_LANGUAGE`, `STT_LANGUAGE`, and `STT_FALLBACK_LANGUAGE` are fixed
   to `en` in English-only mode.
 - `TTS_VOICE_EN` selects the single Piper English voice.
-- `TTS_ENGINE=auto` selects optional zero-shot cloning from `VOICE_AUDIO` when
-  `chatterbox-tts` is installed, otherwise it falls back to low-memory Piper.
-- Cloned TTS requests the Chatterbox Nano checkpoint, normalizes reference
-  audio to float32 for newer librosa packages, and uses a guarded dummy
-  watermarker when the optional Perth implementation is unavailable.
+- `TTS_ENGINE=auto` and `TTS_ENGINE=piper` use text-faithful Piper by default.
+- `TTS_ENGINE=sherpa_pocket` makes experimental cloned speech explicit. The
+  adapter limits reference conditioning, runs bounded seed retries, rejects
+  runaway duration, and emits the same PCM16 chunks through the existing TTS
+  port.
+- `TTS_ENGINE=chatterbox_nano` remains an explicit legacy path but is not used
+  by `auto`; the current Chatterbox librosa/Numba stack failed real clone
+  warmup.
 
 ## General Behavior Orchestration
 
@@ -305,6 +313,11 @@ WebSocket API translates those events into the wire format.
 The browser retains at most three frames in memory with a server-configured
 TTL. Camera Off clears this cache and the live observation. Images never pass
 through the memory repository.
+
+A pending `vision_request` with Camera Off does not monopolize microphone
+input. New speech aborts that turn while preserving the VAD pre-roll; enabling
+Camera Ready or Live Vision while the request is still pending immediately
+captures and fulfills it.
 
 Before an attachment enters the WebSocket or visual cache, the browser:
 
@@ -377,9 +390,17 @@ a generic plugin platform preemptively.
 | Use local hashing embeddings initially | Provides zero-download semantic retrieval behind a replaceable interface |
 | Keep provider selection in runtime configuration | Allows Ollama, DeepSeek, or another compatible endpoint without application/browser changes |
 | Normalize image inputs at the vision port | Prevents provider-specific base64/data-URL assumptions from leaking into orchestration |
+| Use Sherpa-ONNX Moonshine Tiny as default STT | Rejected auto-loading MLX/PyTorch; kept the same port while reducing measured peak RSS and decode time, with faster-whisper retained as an explicit fallback |
+| Keep Sherpa-ONNX Pocket TTS explicit | Chatterbox failed on the installed librosa/Numba stack; Pocket text fidelity passed after preserving 250 ms of leading reference context, while Piper remains the lower-memory default |
 
 These decisions are now represented in code and covered by the baseline test
 suite.
+
+See `docs/stt-sherpa-onnx-evaluation.md` for the measured accuracy, speed, and
+memory comparison that led to the Sherpa-ONNX default.
+
+See `docs/tts-sherpa-pocket-evaluation.md` for the cloned-voice smoke results
+and the remaining Cortex-A53 memory/performance gate.
 
 ## Non-Goals
 

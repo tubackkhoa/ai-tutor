@@ -9,6 +9,10 @@ import {
 } from './camera/upload.js';
 import { MemoryClient } from './memory/client.js';
 import { ConversationStore, PromptStore } from './state/store.js';
+import {
+  microphoneGate,
+  shouldAbortForSpeechStart
+} from './state/turn_control.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
 import { observeLiveFrame } from './transport/vision_api.js';
 import { TutorView } from './ui/view.js';
@@ -275,6 +279,7 @@ function handleCameraModeChange(mode) {
 async function enableCameraReady() {
   try {
     await camera.enableReady();
+    await finishPendingVisionFromCamera();
     view.setStatus('Camera Ready. Camera chỉ chụp khi bạn hỏi về hình ảnh.');
   } catch (error) {
     view.setStatus(cameraErrorMessage(error), 'error');
@@ -285,6 +290,7 @@ async function enableLiveVision() {
   try {
     const interval = Number(view.liveVisionInterval.value);
     await camera.enableLive(interval);
+    await finishPendingVisionFromCamera();
     view.setStatus(
       `Live Vision đang bật. Phân tích khung hình thay đổi mỗi ${interval} giây.`,
       'busy'
@@ -352,7 +358,7 @@ async function handleVisionRequest(request) {
     return;
   }
 
-  if (camera.isReady()) {
+  if (camera.mode !== 'off') {
     try {
       const images = await captureForVisionRequest(request);
       turnSocket.respondToVision(request.request_id, { images });
@@ -374,6 +380,18 @@ async function handleVisionRequest(request) {
     }, Math.max(5000, (request.timeout_seconds || 30) * 1000 - 3000));
     pendingVision = { request, resolve, timeout };
   });
+}
+
+async function finishPendingVisionFromCamera() {
+  if (!pendingVision || !camera.isReady()) return false;
+  try {
+    const images = await captureForVisionRequest(pendingVision.request);
+    finishPendingVision(images);
+    return true;
+  } catch (error) {
+    view.setStatus(cameraErrorMessage(error), 'error');
+    return false;
+  }
 }
 
 function finishPendingVision(images, unavailableReason = null) {
@@ -531,23 +549,32 @@ function processMicFrame(rawFrame, sampleRate) {
   }
 
   const now = Date.now();
-  const blocked =
-    isProcessingTurn ||
-    now < echoGuardUntil ||
-    (isAISpeaking && !view.bargeInToggle.checked);
+  const gate = microphoneGate({
+    isProcessingTurn,
+    hasPendingVision: Boolean(pendingVision),
+    isAISpeaking,
+    bargeInEnabled: view.bargeInToggle.checked,
+    echoBlocked: now < echoGuardUntil
+  });
 
   const result = vad.processFrame(rawFrame, sampleRate, {
     sensitivity: view.sensitivitySlider.value,
     silenceMs: Number(view.silenceSlider.value),
     isAISpeaking,
     allowBargeIn: view.bargeInToggle.checked,
-    blocked
+    blocked: gate.blocked
   });
 
   view.setMeter(result.level, vad.state === 'speaking');
   if (result.ignored) return;
 
-  if (result.bargeIn) {
+  if (
+    result.bargeIn ||
+    shouldAbortForSpeechStart({
+      visualWaitCanBeInterrupted: gate.visualWaitCanBeInterrupted,
+      speechStarted: result.speechStarted
+    })
+  ) {
     abortActiveTurn();
     playback.stop(false);
   }
@@ -596,7 +623,7 @@ function sendTextTurn() {
   const text = view.messageInput.value.trim();
   const attachments = consumePendingAttachment();
   if (!text && !attachments.length) return;
-  if (isProcessingTurn) return;
+  if (isProcessingTurn && !pendingVision) return;
 
   playback.unlockFromGesture();
   view.messageInput.value = '';

@@ -19,10 +19,11 @@ The device runs these components locally:
 
 - FastAPI and one Uvicorn worker;
 - Chromium with the browser VAD and WebSocket client;
-- faster-whisper Base INT8 through CTranslate2 for speech recognition;
+- Sherpa-ONNX Moonshine Tiny INT8 for speech recognition;
+- faster-whisper Base INT8 as an explicit fallback;
 - OpenVINO Whisper as an optional benchmark/runtime alternative;
 - Piper ONNX for English speech synthesis;
-- optional Chatterbox Nano cloned TTS for stronger devices or experimentation;
+- optional Sherpa-ONNX Pocket TTS for English cloned speech;
 - SQLite for long-term memory;
 - PyAV/libav for in-process browser-audio fallback normalization;
 - PyAV for voice-reference preparation.
@@ -40,8 +41,9 @@ Approximate steady-state targets:
 | Ubuntu and services | 350-500 MB |
 | Chromium kiosk | 300-500 MB |
 | Python API | 100-180 MB |
-| faster-whisper Base INT8 | 180-350 MB |
+| Sherpa-ONNX Moonshine Tiny INT8 | 220-300 MB |
 | Piper voice | 50-120 MB |
+| Sherpa Pocket cloned TTS (replaces Piper) | 630-750 MB |
 | SQLite and buffers | 20-80 MB |
 
 Run only one Uvicorn worker. Live Vision defaults to a 15-second interval to
@@ -52,7 +54,22 @@ avoid sustained CPU and network load.
 Default speech recognition:
 
 ```text
-Systran/faster-whisper-base
+sherpa-onnx-moonshine-tiny-en-int8
+```
+
+Configuration:
+
+```dotenv
+STT_ENGINE=sherpa_onnx
+STT_MODEL=models/sherpa-onnx/moonshine-tiny-en-int8
+STT_CPU_THREADS=3
+```
+
+Faster-whisper remains available as a compatibility fallback:
+
+```dotenv
+STT_ENGINE=faster_whisper
+STT_MODEL=models/faster-whisper/base
 ```
 
 Optional OpenVINO benchmark model:
@@ -61,9 +78,15 @@ Optional OpenVINO benchmark model:
 OpenVINO/whisper-base-int8-ov
 ```
 
-The faster-whisper Base model is the default because it preserves the full
-short utterance more reliably than the tested OpenVINO INT8 IR while still
-fitting the 2 GB device.
+Sherpa-ONNX Moonshine is the default because the same short phrase remained
+exact through a 5 dB SNR noise sweep, its development-host peak RSS was about
+260-300 MB versus about 450-470 MB for faster-whisper Base, and decode time was
+about 0.02-0.03 seconds versus 0.28-0.32 seconds on the same short fixture.
+It also produced the complete transcript on a 16.7-second fixture where the
+tested faster-whisper path truncated the final clause. The target Cortex-A53
+still needs its own final smoke benchmark; if ARM64 timing differs, switching
+back requires only the two `STT_*` environment variables above.
+
 For OpenVINO benchmarking:
 
 ```dotenv
@@ -98,29 +121,32 @@ vi_VN-vais1000-medium
 Piper loads only the active language model and releases the previous model
 when switching languages.
 
-Cloned TTS is not part of the base memory budget. `chatterbox-tts`, PyTorch,
-and the 110M+ model can exceed comfortable 2 GB operation when Chromium,
-faster-whisper, and the OS are active. Use a prepared 5-30 second reference:
+Cloned TTS is not part of the base memory budget. Pocket TTS measured
+630-750 MB peak RSS on the development host, so it can approach the 2 GB limit
+when Chromium, Moonshine, and the OS are active. Use a prepared reference:
 
 ```bash
-sudo apt install -y git
-pip install -r requirements-cloning.txt
 python scripts/prepare_voice_reference.py
 ```
 
 ```dotenv
-TTS_ENGINE=auto
-TTS_DEVICE=cpu
+TTS_ENGINE=sherpa_pocket
+TTS_CPU_THREADS=2
+TTS_NUM_STEPS=5
+TTS_MAX_REFERENCE_SECONDS=10
+TTS_SHERPA_MODEL=models/sherpa-onnx/pocket-tts-int8-2026-01-26
 VOICE_AUDIO=voice/reference-clone.wav
 ```
 
-`auto` uses Chatterbox only when the optional package is installed and the
-prepared reference exists. Otherwise the device uses low-memory Piper.
+`auto` and `piper` use the text-faithful Piper voice. Pocket cloning requires
+`TTS_ENGINE=sherpa_pocket`. Reference preparation keeps 250 ms before the first
+voiced frame; removing that guard can make Pocket drop or substitute words.
+Pocket generation also applies deterministic seed retries and rejects runaway
+audio before emitting PCM.
 
-Use the Git-hosted Chatterbox package, not the old PyPI release, so the Nano
-checkpoint is available. Local smoke testing generated 24 kHz PCM through the
-cloned reference successfully. If the implicit Perth watermarker is missing,
-the adapter logs a warning and uses the library's in-memory dummy watermarker.
+The legacy Chatterbox adapter remains explicit-only. The installed
+Chatterbox/librosa/Numba stack failed real clone warmup with
+`no locator available`; it is not selected by `auto`.
 
 ## Install
 
@@ -176,15 +202,19 @@ I2C, UART, or MCU adapter and should not be simulated.
 
 ## Validation On Target Hardware
 
-1. Confirm `openvino_genai` imports and reports `CPU`.
+1. Confirm `python -c "import sherpa_onnx"` succeeds for the default engine.
+   When benchmarking OpenVINO instead, confirm `openvino_genai` imports.
 2. Run a five-second 16 kHz English WAV through the selected STT engine:
 
 ```bash
 python scripts/check_stt.py /tmp/stt.wav
 ```
 
-The 16 kHz WAV is passed directly to faster-whisper as a waveform, avoiding
-its internal `av.open(..., metadata_errors=...)` path.
+The 16 kHz WAV is passed directly to the selected STT adapter as a waveform.
+The script reports model load time, inference time, and process peak RSS so the
+result can be compared with the benchmark record.
+For faster-whisper this avoids its internal
+`av.open(..., metadata_errors=...)` path.
 
 3. Confirm first Piper PCM chunk and sample rate.
 4. Open Chromium at 1024 x 600 and verify no clipped primary controls.

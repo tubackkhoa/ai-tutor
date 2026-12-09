@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import wave
 from pathlib import Path
 
 import av
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tutor.adapters.tts.reference import prepare_reference_audio
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_RATE = 24_000
@@ -40,7 +45,12 @@ def main() -> int:
         start=args.start,
         seconds=args.seconds,
     )
-    _write_wav(args.output, _normalize_peak(samples))
+    audio = prepare_reference_audio(
+        samples.astype(np.float32) / 32768.0,
+        SAMPLE_RATE,
+        max_seconds=args.seconds,
+    )
+    _write_wav(args.output, (audio * 32767).astype(np.int16))
     print(args.output)
     return 0
 
@@ -80,14 +90,6 @@ def _decode_mono(source: Path, *, start: float, seconds: float) -> np.ndarray:
     if not chunks:
         raise SystemExit("No decoded samples available")
     return np.concatenate(chunks)[:target_samples]
-
-
-def _normalize_peak(samples: np.ndarray) -> np.ndarray:
-    audio = samples.astype(np.float32) / 32768.0
-    peak = float(np.max(np.abs(audio)))
-    if peak > 0:
-        audio *= 0.794 / peak
-    return np.clip(audio * 32767, -32768, 32767).astype(np.int16)
 
 
 def _write_wav(path: Path, samples: np.ndarray) -> None:
