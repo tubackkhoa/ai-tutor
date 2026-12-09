@@ -61,7 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap PyAV/FFmpeg, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
+- Wrap PyAV, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.

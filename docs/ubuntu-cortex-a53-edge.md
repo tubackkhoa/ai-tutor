@@ -25,7 +25,7 @@ The device runs these components locally:
 - optional Chatterbox Nano cloned TTS for stronger devices or experimentation;
 - SQLite for long-term memory;
 - PyAV/libav for in-process browser-audio fallback normalization;
-- FFmpeg CLI for voice-reference preparation.
+- PyAV for voice-reference preparation.
 
 Reasoning and vision run through a remote or LAN OpenAI-compatible service.
 A local 3B vision model and a local multi-billion-parameter chat model are not
@@ -170,10 +170,9 @@ I2C, UART, or MCU adapter and should not be simulated.
 ## Validation On Target Hardware
 
 1. Confirm `openvino_genai` imports and reports `CPU`.
-2. Run a five-second English WAV through the selected STT engine:
+2. Run a five-second 16 kHz English WAV through the selected STT engine:
 
 ```bash
-ffmpeg -i sample.wav -t 5 -ac 1 -ar 16000 -c:a pcm_s16le /tmp/stt.wav
 python scripts/check_stt.py /tmp/stt.wav
 ```
 

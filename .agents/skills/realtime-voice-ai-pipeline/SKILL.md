@@ -24,7 +24,7 @@ browser playback.
 
 ## Provider Rules
 
-- Keep OpenVINO Whisper, Piper, Ollama/OpenAI-compatible, and PyAV/FFmpeg specifics
+- Keep OpenVINO Whisper, Piper, Ollama/OpenAI-compatible, and PyAV specifics
   in adapters.
 - Lazy-load expensive models and cache them at runtime scope.
 - Serialize one-shot Piper synthesis and release queues on cancellation.

@@ -11,7 +11,7 @@ run without downloading models or starting Ollama.
 
 ## Current Coverage
 
-The suite covers domain text rules, bounded history, PyAV/FFmpeg, text/vision Ollama
+The suite covers domain text rules, bounded history, PyAV/libav, text/vision Ollama
 NDJSON adapters, OpenAI-compatible Chat Completions SSE, bearer auth, vision
 data URLs, provider configuration, anonymous WebSocket turns, visual-intent requests, image
 responses, missing-image rejection, health/static responses, WAV/VAD/barge-in,
@@ -27,7 +27,7 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | PyAV/FFmpeg, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | PyAV/libav, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
 | Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |

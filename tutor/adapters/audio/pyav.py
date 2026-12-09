@@ -3,8 +3,6 @@ from __future__ import annotations
 import wave
 from pathlib import Path
 
-from tutor.adapters.audio.ffmpeg import FFmpegAudioProcessor
-
 
 class PyAVAudioProcessor:
     """Decode and resample audio in-process using libav through PyAV."""
@@ -19,7 +17,7 @@ class PyAVAudioProcessor:
         destination = workdir / "converted.wav"
         source.write_bytes(audio_bytes)
 
-        if suffix.lower() == ".wav" and FFmpegAudioProcessor._is_wav_16k_mono(source):
+        if suffix.lower() == ".wav" and self._is_wav_16k_mono(source):
             return source
 
         try:
@@ -27,6 +25,18 @@ class PyAVAudioProcessor:
         except Exception as exc:
             raise ValueError(f"Could not decode audio input: {exc}") from exc
         return destination
+
+    @staticmethod
+    def _is_wav_16k_mono(path: Path) -> bool:
+        try:
+            with wave.open(str(path), "rb") as wav_file:
+                return (
+                    wav_file.getnchannels() == 1
+                    and wav_file.getsampwidth() == 2
+                    and wav_file.getframerate() == 16_000
+                )
+        except (OSError, EOFError, wave.Error):
+            return False
 
     @staticmethod
     def _convert(source: Path, destination: Path) -> None:

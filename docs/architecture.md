@@ -19,7 +19,7 @@ making the code independently testable and replaceable.
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Behavior | `tutor/application/behavior_orchestrator.py` arbitrates DORA safety, perception, language, memory, expression, session, and extension capabilities |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include PyAV/FFmpeg, faster-whisper/OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
+| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, faster-whisper/OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
@@ -100,8 +100,7 @@ responsibility needs a home.
 │   │   ├── memory.py              # repository + embedding interfaces
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
-│   │   ├── audio/pyav.py          # in-process fallback decoding
-│   │   ├── audio/ffmpeg.py        # compatibility CLI fallback
+│   │   ├── audio/pyav.py          # in-process decoding and resampling
 │   │   ├── stt/faster_whisper.py
 │   │   ├── stt/openvino_whisper.py # optional benchmark runtime
 │   │   ├── llm/ollama.py
@@ -155,7 +154,7 @@ The top-level `tutor` package avoids a module and package both being named
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | faster-whisper and optional OpenVINO Whisper, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav, FFmpeg | API framing or browser behavior |
+| `adapters/` | faster-whisper and optional OpenVINO Whisper, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |

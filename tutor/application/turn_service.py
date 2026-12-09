@@ -7,7 +7,6 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from subprocess import CalledProcessError
 
 from tutor.application.behavior_orchestrator import (
     BehaviorOrchestrator,
@@ -216,9 +215,9 @@ class TurnService:
                     config.suffix,
                     Path(temp_dir),
                 )
-            except CalledProcessError as exc:
+            except (OSError, ValueError) as exc:
                 raise ValueError(
-                    "Không đọc được audio. Hãy kiểm tra ffmpeg và microphone."
+                    "Không đọc được audio. Hãy kiểm tra microphone và định dạng audio."
                 ) from exc
             transcript = await asyncio.to_thread(
                 self._stt.transcribe,

@@ -5,7 +5,6 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 sudo apt-get update
 sudo apt-get install -y \
-  ffmpeg \
   libsndfile1 \
   libopenblas0 \
   python3 \

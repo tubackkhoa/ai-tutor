@@ -7,14 +7,14 @@ Companion hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live
 - Ubuntu 22.04+ ARM64; hồ sơ đích Cortex-A53, RAM 2 GB
 - Python 3.10, 3.11 hoặc 3.12
 - Remote hoặc LAN OpenAI-compatible endpoint cho LLM/vision
-- Chromium và FFmpeg
+- Chromium
 - Khoảng 1-2 GB dung lượng model
 
 ## 2) Cài công cụ
 
 ```bash
 sudo apt update
-sudo apt install -y ffmpeg libsndfile1 chromium
+sudo apt install -y libsndfile1 chromium
 ```
 
 Thiết bị 2 GB RAM không chạy local LLM/vision lớn. Cấu hình endpoint qua `LLM_BASE_URL`, `LLM_MODEL`, `VISION_BASE_URL`, `VISION_MODEL` và API key trong `.env`.
@@ -69,9 +69,8 @@ API model table, `deepseek-v4-pro` does not support image input.
 `STT_LANGUAGE` accepts only `en` in the current English-only companion mode.
 
 Browser turns normally send 16 kHz mono PCM16 WAV, so no decode/resample step
-runs. For fallback formats, the server uses in-process PyAV/libav instead of
-starting the FFmpeg executable. FFmpeg CLI remains required only for reference
-voice preparation and diagnostics.
+runs. For fallback formats and reference preparation, the server uses
+in-process PyAV/libav. No external media executable is required.
 
 faster-whisper receives the normalized WAV as a NumPy waveform rather than a
 file path. This bypasses its internal PyAV decoder and avoids compatibility
@@ -181,7 +180,6 @@ Mở http://127.0.0.1:8000
 
 - Microphone bị chặn: cấp quyền Microphone cho Chromium hoặc kiểm tra `/dev/snd`.
 - Camera bị chặn: cấp quyền Camera cho browser hoặc dùng ảnh tải lên.
-- `ffmpeg not found`: chạy `sudo apt install ffmpeg`.
 - faster-whisper thiếu model: chạy `python scripts/setup_edge_models.py`.
 - Muốn benchmark OpenVINO: đặt `STT_ENGINE=openvino` và kiểm tra wheel ARM64 bằng `python -c "import openvino_genai"`.
 - Piper voice thiếu: chạy `python scripts/setup_edge_models.py`.
@@ -200,7 +198,7 @@ ai_tutor/
 ├── tutor/
 │   ├── api/                # HTTP + WebSocket adapters
 │   ├── application/        # conversation, multimodal, memory orchestration
-│   ├── adapters/           # PyAV/FFmpeg, STT, LLM/vision, SQLite, TTS
+│   ├── adapters/           # PyAV, STT, LLM/vision, SQLite, TTS
 │   ├── ports/              # provider interfaces
 │   ├── domain/             # prompts, history, speech text
 │   ├── contracts/          # validated wire contracts
