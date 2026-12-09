@@ -12,7 +12,6 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
-from tutor.adapters.stt.sherpa_onnx_moonshine import SherpaOnnxMoonshineSTT
 from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
@@ -58,11 +57,6 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
 
 
 def build_stt(settings: Settings) -> SpeechToText:
-    if settings.stt_engine == "sherpa_onnx":
-        return SherpaOnnxMoonshineSTT(
-            settings.project_root / settings.stt_model,
-            num_threads=settings.stt_cpu_threads,
-        )
     if settings.stt_engine == "faster_whisper":
         return FasterWhisperSTT(
             settings.project_root / settings.stt_model,

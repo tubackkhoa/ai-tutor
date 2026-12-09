@@ -9,14 +9,13 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
-from tutor.adapters.stt.sherpa_onnx_moonshine import SherpaOnnxMoonshineSTT
 from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
 
 
-def test_edge_runtime_defaults_to_moonshine_and_piper() -> None:
+def test_edge_runtime_defaults_to_whisper_base_en_and_piper() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={},
@@ -24,12 +23,12 @@ def test_edge_runtime_defaults_to_moonshine_and_piper() -> None:
 
     providers = build_local_providers(settings)
 
-    assert settings.stt_engine == "sherpa_onnx"
-    assert settings.stt_model == "models/sherpa-onnx/moonshine-tiny-en-int8"
+    assert settings.stt_engine == "faster_whisper"
+    assert settings.stt_model == "models/faster-whisper/base.en"
     assert settings.stt_compute_type == "int8"
     assert settings.companion_language == "en"
     assert settings.stt_language == "en"
-    assert isinstance(providers.stt, SherpaOnnxMoonshineSTT)
+    assert isinstance(providers.stt, FasterWhisperSTT)
     assert isinstance(providers.tts, PiperTTS)
 
 
@@ -45,20 +44,6 @@ def test_openvino_stt_remains_selectable() -> None:
     providers = build_local_providers(settings)
 
     assert isinstance(providers.stt, OpenVINOWhisperSTT)
-
-
-def test_faster_whisper_stt_remains_selectable() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "STT_ENGINE": "faster_whisper",
-            "STT_MODEL": "models/faster-whisper/base",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.stt, FasterWhisperSTT)
 
 
 def test_deepseek_openai_compatible_configuration() -> None:

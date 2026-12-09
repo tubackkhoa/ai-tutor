@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 
 
-def test_faster_whisper_uses_bounded_multilingual_decoding(
+def test_faster_whisper_uses_bounded_english_decoding(
     tmp_path: Path,
     monkeypatch,
 ) -> None:

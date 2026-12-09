@@ -10,18 +10,12 @@ from huggingface_hub import snapshot_download
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = PROJECT_ROOT / "models"
 OPENVINO_MODEL_DIR = MODELS_DIR / "openvino" / "whisper-base-int8-ov"
-FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "base"
-SHERPA_MOONSHINE_DIR = MODELS_DIR / "sherpa-onnx" / "moonshine-tiny-en-int8"
+FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "base.en"
 PIPER_DIR = MODELS_DIR / "piper"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download local edge models.")
-    parser.add_argument(
-        "--with-faster-whisper",
-        action="store_true",
-        help="also download the faster-whisper Base compatibility model",
-    )
     parser.add_argument(
         "--with-openvino",
         action="store_true",
@@ -38,23 +32,9 @@ def main() -> int:
             repo_id="OpenVINO/whisper-base-int8-ov",
             local_dir=OPENVINO_MODEL_DIR,
         )
-    if args.with_faster_whisper:
-        snapshot_download(
-            repo_id="Systran/faster-whisper-base",
-            local_dir=FASTER_WHISPER_DIR,
-        )
     snapshot_download(
-        repo_id="csukuangfj/sherpa-onnx-moonshine-tiny-en-int8",
-        local_dir=SHERPA_MOONSHINE_DIR,
-        allow_patterns=[
-            "LICENSE",
-            "README.md",
-            "preprocess.onnx",
-            "encode.int8.onnx",
-            "uncached_decode.int8.onnx",
-            "cached_decode.int8.onnx",
-            "tokens.txt",
-        ],
+        repo_id="Systran/faster-whisper-base.en",
+        local_dir=FASTER_WHISPER_DIR,
     )
     subprocess.run(
         [
@@ -68,11 +48,9 @@ def main() -> int:
         check=True,
     )
     required = (
-        SHERPA_MOONSHINE_DIR / "preprocess.onnx",
-        SHERPA_MOONSHINE_DIR / "encode.int8.onnx",
-        SHERPA_MOONSHINE_DIR / "uncached_decode.int8.onnx",
-        SHERPA_MOONSHINE_DIR / "cached_decode.int8.onnx",
-        SHERPA_MOONSHINE_DIR / "tokens.txt",
+        FASTER_WHISPER_DIR / "model.bin",
+        FASTER_WHISPER_DIR / "config.json",
+        FASTER_WHISPER_DIR / "tokenizer.json",
         PIPER_DIR / "en_US-lessac-medium.onnx",
     )
     missing = [str(path) for path in required if not path.exists()]
@@ -82,9 +60,7 @@ def main() -> int:
 
     if args.with_openvino:
         print(f"OpenVINO model: {OPENVINO_MODEL_DIR}")
-    if args.with_faster_whisper:
-        print(f"faster-whisper model: {FASTER_WHISPER_DIR}")
-    print(f"sherpa-onnx Moonshine model: {SHERPA_MOONSHINE_DIR}")
+    print(f"faster-whisper model: {FASTER_WHISPER_DIR}")
     print(f"Piper voices: {PIPER_DIR}")
     return 0
 

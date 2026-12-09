@@ -1,6 +1,6 @@
 # Local AI Companion for Ubuntu ARM64 Edge Devices
 
-Companion hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, bộ nhớ dài hạn SQLite, STT Sherpa-ONNX Moonshine INT8 và TTS Piper streaming trên Ubuntu ARM64.
+Companion hội thoại bằng giọng nói hoặc văn bản, Camera Ready/Live Vision theo quyền kiểm soát của người dùng, bộ nhớ dài hạn SQLite, STT faster-whisper Base English INT8 và TTS Piper streaming trên Ubuntu ARM64.
 
 ## 1) Yêu cầu
 
@@ -36,7 +36,7 @@ Chạy script tải model edge:
 python scripts/setup_edge_models.py
 ```
 
-Lần đầu script tải Sherpa-ONNX Moonshine Tiny INT8 và giọng Piper English. Sau đó STT/TTS inference chạy local. Dùng `--with-faster-whisper` hoặc `--with-openvino` nếu cần tải engine so sánh.
+Lần đầu script tải faster-whisper Base English INT8 và giọng Piper English. Sau đó STT/TTS inference chạy local. Dùng `--with-openvino` nếu cần tải engine so sánh.
 
 `COMPANION_LANGUAGE=en`, `STT_LANGUAGE=en` và `STT_FALLBACK_LANGUAGE=en` khóa companion ở chế độ English-only. Whisper không còn auto-detect sang tiếng Trung/Việt, behavior guidance luôn trả lời tiếng Anh và Piper chỉ dùng giọng English.
 Transcript được giới hạn token và có repetition penalty; các vòng lặp như `Hi,!!!!!!!!` hoặc một từ lặp nhiều lần được chuẩn hóa trước khi gửi tới LLM.
@@ -72,25 +72,15 @@ Browser turns normally send 16 kHz mono PCM16 WAV, so no decode/resample step
 runs. For fallback formats and reference preparation, the server uses
 in-process PyAV/libav. No external media executable is required.
 
-The default STT engine is Sherpa-ONNX with the English Moonshine Tiny INT8
-model. It receives the normalized 16 kHz waveform directly, has no PyTorch or
-MLX runtime dependency, and stays behind the existing `SpeechToText` port:
-
-```dotenv
-STT_ENGINE=sherpa_onnx
-STT_MODEL=models/sherpa-onnx/moonshine-tiny-en-int8
-STT_CPU_THREADS=3
-```
-
-`faster_whisper` remains an explicit fallback:
+The default STT engine is faster-whisper with the English Base INT8 model. It
+receives the normalized 16 kHz waveform directly and stays behind the existing
+`SpeechToText` port:
 
 ```dotenv
 STT_ENGINE=faster_whisper
-STT_MODEL=models/faster-whisper/base
+STT_MODEL=models/faster-whisper/base.en
+STT_CPU_THREADS=3
 ```
-
-Both adapters read the WAV as a NumPy waveform rather than delegating file
-decoding to the model runtime.
 
 Vision được cấu hình độc lập:
 
@@ -148,7 +138,7 @@ Mở http://127.0.0.1:8000
 - Ảnh có thể lấy từ camera, ảnh tải lên hoặc cache visual context ngắn hạn trong browser.
 - Nếu không có ảnh, companion trả lỗi rõ ràng và không bịa mô tả.
 - `text_done.model_used` và dòng `MODEL` trên giao diện cho biết lượt vừa trả lời dùng LLM hay vision model.
-- Sherpa-ONNX Moonshine Tiny INT8 nhận dạng tiếng Anh trên CPU ARM; Vietnamese speech is intentionally not auto-detected in English-only mode.
+- faster-whisper Base English INT8 nhận dạng tiếng Anh trên CPU ARM; Vietnamese speech is intentionally not auto-detected in English-only mode.
 - Model vision nhận câu hỏi gốc cùng một hoặc nhiều ảnh trong cùng request.
 - Piper bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
@@ -171,7 +161,7 @@ Mở http://127.0.0.1:8000
 
 - Microphone bị chặn: cấp quyền Microphone cho Chromium hoặc kiểm tra `/dev/snd`.
 - Camera bị chặn: cấp quyền Camera cho browser hoặc dùng ảnh tải lên.
-- STT thiếu model: chạy `python scripts/setup_edge_models.py`. Thêm `--with-faster-whisper` hoặc `--with-openvino` nếu `.env` chọn engine tương ứng.
+- STT thiếu model: chạy `python scripts/setup_edge_models.py`. Thêm `--with-openvino` nếu `.env` chọn engine tương ứng.
 - Muốn benchmark OpenVINO: đặt `STT_ENGINE=openvino` và kiểm tra wheel ARM64 bằng `python -c "import openvino_genai"`.
 - Piper voice thiếu: chạy `python scripts/setup_edge_models.py`.
 - OpenAI-compatible connection/auth lỗi: kiểm tra `/api/health`, `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` và API key.
@@ -208,6 +198,7 @@ ai_tutor/
 ├── .env.example
 ├── README.md
 ├── models/
+│   ├── faster-whisper/
 │   ├── openvino/
 │   └── piper/
 └── static/
@@ -224,7 +215,6 @@ ai_tutor/
 - [DORA companion design system](docs/dora-design-system.md)
 - [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
 - [Chiến lược kiểm thử](docs/testing-strategy.md)
-- [Đánh giá Sherpa-ONNX STT và benchmark](docs/stt-sherpa-onnx-evaluation.md)
 
 ## Kiểm thử
 

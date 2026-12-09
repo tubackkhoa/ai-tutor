@@ -19,8 +19,7 @@ The device runs these components locally:
 
 - FastAPI and one Uvicorn worker;
 - Chromium with the browser VAD and WebSocket client;
-- Sherpa-ONNX Moonshine Tiny INT8 for speech recognition;
-- faster-whisper Base INT8 as an explicit fallback;
+- faster-whisper Base English INT8 for speech recognition;
 - OpenVINO Whisper as an optional benchmark/runtime alternative;
 - Piper ONNX for English speech synthesis;
 - SQLite for long-term memory;
@@ -39,7 +38,7 @@ Approximate steady-state targets:
 | Ubuntu and services | 350-500 MB |
 | Chromium kiosk | 300-500 MB |
 | Python API | 100-180 MB |
-| Sherpa-ONNX Moonshine Tiny INT8 | 220-300 MB |
+| faster-whisper Base English INT8 | 300-450 MB |
 | Piper voice | 50-120 MB |
 | SQLite and buffers | 20-80 MB |
 
@@ -51,22 +50,15 @@ avoid sustained CPU and network load.
 Default speech recognition:
 
 ```text
-sherpa-onnx-moonshine-tiny-en-int8
+faster-whisper-base.en
 ```
 
 Configuration:
 
 ```dotenv
-STT_ENGINE=sherpa_onnx
-STT_MODEL=models/sherpa-onnx/moonshine-tiny-en-int8
-STT_CPU_THREADS=3
-```
-
-Faster-whisper remains available as a compatibility fallback:
-
-```dotenv
 STT_ENGINE=faster_whisper
-STT_MODEL=models/faster-whisper/base
+STT_MODEL=models/faster-whisper/base.en
+STT_CPU_THREADS=3
 ```
 
 Optional OpenVINO benchmark model:
@@ -75,14 +67,11 @@ Optional OpenVINO benchmark model:
 OpenVINO/whisper-base-int8-ov
 ```
 
-Sherpa-ONNX Moonshine is the default because the same short phrase remained
-exact through a 5 dB SNR noise sweep, its development-host peak RSS was about
-260-300 MB versus about 450-470 MB for faster-whisper Base, and decode time was
-about 0.02-0.03 seconds versus 0.28-0.32 seconds on the same short fixture.
-It also produced the complete transcript on a 16.7-second fixture where the
-tested faster-whisper path truncated the final clause. The target Cortex-A53
-still needs its own final smoke benchmark; if ARM64 timing differs, switching
-back requires only the two `STT_*` environment variables above.
+faster-whisper Base English is the default because it preserved short, noisy,
+and longer English turns better than Moonshine Tiny/Base. Parakeet 0.6B was
+more accurate on some samples but consumed 1.15-1.27 GB process RSS, which is
+unsafe beside Chromium on a 2 GB device. The target Cortex-A53 still needs its
+own smoke benchmark.
 
 For OpenVINO benchmarking:
 
@@ -172,7 +161,7 @@ I2C, UART, or MCU adapter and should not be simulated.
 
 ## Validation On Target Hardware
 
-1. Confirm `python -c "import sherpa_onnx"` succeeds for the default engine.
+1. Confirm `python -c "import faster_whisper"` succeeds for the default engine.
    When benchmarking OpenVINO instead, confirm `openvino_genai` imports.
 2. Run a five-second 16 kHz English WAV through the selected STT engine:
 

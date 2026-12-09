@@ -27,10 +27,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | PyAV/libav, Sherpa-ONNX/faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | PyAV/libav, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real Sherpa-ONNX/faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
+| Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
 
 ## Critical Regression Cases
 
@@ -109,9 +109,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
 - The STT adapter factory selects the configured engine without importing any
   model runtime into application modules.
-- Sherpa-ONNX validates its Moonshine files and returns the recognizer text
-  through the same `SpeechToText` contract.
-- faster-whisper remains selectable for compatibility.
+- faster-whisper Base English is the default and returns text through the
+  `SpeechToText` contract.
 - Configuration rejects unsupported `STT_LANGUAGE` values.
 - Hardware smoke verifies English short-utterance recognition using real
   microphone recordings.

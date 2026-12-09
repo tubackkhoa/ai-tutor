@@ -139,10 +139,12 @@ class Settings:
             companion_language=_normalize_companion_language(
                 source.get("COMPANION_LANGUAGE", "en")
             ),
-            stt_engine=_normalize_stt_engine(source.get("STT_ENGINE", "sherpa_onnx")),
+            stt_engine=_normalize_stt_engine(
+                source.get("STT_ENGINE", "faster_whisper")
+            ),
             stt_model=source.get(
                 "STT_MODEL",
-                "models/sherpa-onnx/moonshine-tiny-en-int8",
+                "models/faster-whisper/base.en",
             ),
             openvino_model_dir=openvino_model_dir,
             openvino_device=source.get("OPENVINO_DEVICE", "CPU").strip().upper(),
@@ -217,10 +219,9 @@ def _normalize_stt_language(value: str) -> str:
 
 def _normalize_stt_engine(value: str) -> str:
     normalized = value.strip().lower().replace("-", "_")
-    if normalized not in {"sherpa_onnx", "faster_whisper", "openvino"}:
+    if normalized not in {"faster_whisper", "openvino"}:
         raise ValueError(
-            "STT_ENGINE must be 'sherpa_onnx', 'faster_whisper', or 'openvino' "
-            f"(received {value!r})"
+            "STT_ENGINE must be 'faster_whisper' or 'openvino' " f"(received {value!r})"
         )
     return normalized
 

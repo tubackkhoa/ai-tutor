@@ -19,7 +19,7 @@ making the code independently testable and replaceable.
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Behavior | `tutor/application/behavior_orchestrator.py` arbitrates DORA safety, perception, language, memory, expression, session, and extension capabilities |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, Sherpa-ONNX Moonshine (default), faster-whisper, OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
+| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, faster-whisper Base English (default), OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
@@ -34,7 +34,7 @@ making the code independently testable and replaceable.
 Browser text / microphone / uploaded image / Camera Ready / Live Vision
   -> short-term browser conversation history
   -> /ws/turn validated config (+ optional binary audio)
-  -> Sherpa-ONNX Moonshine Tiny INT8 STT for local edge voice turns
+  -> faster-whisper Base English INT8 STT for local edge voice turns
   -> General Behavior Orchestrator arbitrates safety and capabilities
   -> MultimodalInputOrchestrator classifies required perception
        -> reuse fresh client visual context
@@ -101,8 +101,7 @@ responsibility needs a home.
 │   │   └── tts.py                 # StreamingTextToSpeech
 │   ├── adapters/
 │   │   ├── audio/pyav.py          # in-process decoding and resampling
-│   │   ├── stt/sherpa_onnx_moonshine.py # default low-RAM STT
-│   │   ├── stt/faster_whisper.py  # explicit compatibility fallback
+│   │   ├── stt/faster_whisper.py  # default English STT
 │   │   ├── stt/openvino_whisper.py # optional benchmark runtime
 │   │   ├── llm/ollama.py
 │   │   ├── vision/ollama.py
@@ -154,7 +153,7 @@ The top-level `tutor` package avoids a module and package both being named
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | Sherpa-ONNX Moonshine, faster-whisper/OpenVINO alternatives, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav | API framing or browser behavior |
+| `adapters/` | faster-whisper/OpenVINO STT, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
@@ -180,8 +179,7 @@ contracts domain      adapters
 - The composition root is the only place that selects concrete adapters.
 - Browser modules use standard ES module imports with no build step initially.
 - Cross-layer data uses dataclasses, Pydantic models, or primitives, never
-  sherpa-onnx, OpenVINO, Piper, Ollama, NumPy model objects, or WebSocket
-  objects.
+  Whisper, OpenVINO, Piper, Ollama, NumPy model objects, or WebSocket objects.
 
 ## Provider Interfaces
 
@@ -242,12 +240,11 @@ WebSocket API translates those events into the wire format.
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
-- `STT_ENGINE=sherpa_onnx` is the default; `faster_whisper` is a compatibility
-  fallback and `openvino` remains an optional benchmark runtime.
+- `STT_ENGINE=faster_whisper` is the default; `openvino` remains an optional
+  benchmark runtime.
 - `STT_MODEL` points to the local engine-specific model directory.
-- Sherpa-ONNX uses Moonshine Tiny INT8 through its lazy-loaded Python API.
-  The adapter owns recognizer construction, file validation, and the inference
-  lock.
+- faster-whisper uses the English Base INT8 CTranslate2 model. The adapter owns
+  model construction and the inference lock.
 - Every STT adapter receives normalized 16 kHz mono PCM16 audio as a NumPy
   waveform through the shared WAV reader.
 - `OPENVINO_MODEL_DIR` selects the local model directory, and
@@ -381,13 +378,11 @@ a generic plugin platform preemptively.
 | Use local hashing embeddings initially | Provides zero-download semantic retrieval behind a replaceable interface |
 | Keep provider selection in runtime configuration | Allows Ollama, DeepSeek, or another compatible endpoint without application/browser changes |
 | Normalize image inputs at the vision port | Prevents provider-specific base64/data-URL assumptions from leaking into orchestration |
-| Use Sherpa-ONNX Moonshine Tiny as default STT | Rejected auto-loading MLX/PyTorch; kept the same port while reducing measured peak RSS and decode time, with faster-whisper retained as an explicit fallback |
+| Use faster-whisper Base English as default STT | It preserved short, noisy, and longer English turns better than Moonshine Tiny/Base, while Parakeet 0.6B exceeded the edge memory budget |
 
 These decisions are now represented in code and covered by the baseline test
 suite.
 
-See `docs/stt-sherpa-onnx-evaluation.md` for the measured accuracy, speed, and
-memory comparison that led to the Sherpa-ONNX default.
 
 
 ## Non-Goals

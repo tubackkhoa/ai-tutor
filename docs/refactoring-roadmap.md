@@ -162,8 +162,8 @@ Goal: improve robustness after boundaries are stable.
 - Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
 - Verify configured local/OpenAI-compatible text and vision models with real requests.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
-- Benchmark Sherpa-ONNX Moonshine on the real Cortex-A53 and retain
-  faster-whisper only as an explicit fallback if measured ARM behavior differs.
+- Benchmark faster-whisper Base English on the real Cortex-A53 and confirm
+  short-utterance latency and peak memory.
 - Pin dependencies and add CI for Python/Node suites.
 
 ## Explicitly Deferred

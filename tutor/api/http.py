@@ -19,7 +19,7 @@ async def health(request: Request) -> HealthResponse:
     providers = request.app.state.providers
     llm_available = await providers.llm.is_available()
     startup_errors = getattr(providers, "startup_errors", {})
-    if settings.stt_engine in {"sherpa_onnx", "faster_whisper"}:
+    if settings.stt_engine == "faster_whisper":
         stt_files_present = (settings.project_root / settings.stt_model).exists()
     else:
         stt_files_present = settings.openvino_model_dir.exists() and any(
