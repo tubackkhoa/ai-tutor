@@ -136,12 +136,14 @@ Mở http://127.0.0.1:8000
 - Chatterbox bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
 - Bộ nhớ dài hạn lưu preference/fact/profile trong SQLite cục bộ, có semantic retrieval bằng local hashing embeddings, deduplication, expiry và CRUD trong UI.
+- General Behavior Orchestrator áp dụng thứ tự an toàn, nhận thức, kiểm soát ký ức, học tập/mở rộng, rồi hội thoại; trạng thái hành vi hiện trên giao diện.
 - Mỗi lượt vẫn dùng một WebSocket mới; đây chưa phải full-duplex audio streaming ở cấp transport.
 
 ## 8) Quyền riêng tư
 
 - Microphone và camera không bao giờ tự bật; mọi lần bật đều bắt đầu từ thao tác của người dùng.
 - Trạng thái CAMERA OFF / CAMERA READY / LIVE VISION và nút tắt camera luôn hiển thị.
+- Ảnh upload được resize trước khi gửi model: cạnh dài tối đa 1280 px, JPEG 0.86 và giới hạn đầu ra 4 MB; camera turn dùng tối đa 960 px, Live Vision dùng 768 px.
 - Ảnh camera không được lưu vào SQLite, không được ghi log và không được upload ngoài Ollama local.
 - Frame trong browser hết hạn sau `VISUAL_CONTEXT_TTL_SECONDS`; tắt camera xóa cache frame và live observation.
 - Short-term conversation nằm trong browser session. SQLite chỉ lưu long-term memory đã được trích xuất hoặc người dùng thêm/sửa.
@@ -197,6 +199,7 @@ ai_tutor/
 ## Tài liệu kiến trúc
 
 - [Kiến trúc và module responsibilities](docs/architecture.md)
+- [DORA General Behavior Orchestration](docs/dora-general-behavior-orchestration.md)
 - [DORA companion design system](docs/dora-design-system.md)
 - [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
 - [Chiến lược kiểm thử](docs/testing-strategy.md)

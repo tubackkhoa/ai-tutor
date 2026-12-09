@@ -131,6 +131,9 @@ def _wire_payload(
             reply=event.reply,
             speech_text=event.speech_text,
             model_used=event.model_used,
+            behavior_mode=event.behavior_mode,
+            screen_expression=event.screen_expression,
+            active_capabilities=list(event.active_capabilities),
         ).model_dump()
     if isinstance(event, TtsDone):
         return TtsDoneEvent().model_dump()

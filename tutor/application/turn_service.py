@@ -9,6 +9,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from subprocess import CalledProcessError
 
+from tutor.application.behavior_orchestrator import (
+    BehaviorOrchestrator,
+    TurnBehavior,
+)
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.events import (
     AudioChunk,
@@ -23,7 +27,6 @@ from tutor.application.events import (
 )
 from tutor.application.text_stream import SentenceTTSSplitter
 from tutor.application.vision_orchestrator import (
-    MultimodalInputOrchestrator,
     VisualInputResolution,
     resolve_visual_images,
 )
@@ -51,14 +54,14 @@ class TurnService:
         stt: SpeechToText,
         tts: StreamingTextToSpeech,
         conversation: ConversationOrchestrator,
-        modal_orchestrator: MultimodalInputOrchestrator,
+        behavior_orchestrator: BehaviorOrchestrator,
         visual_request_timeout_seconds: float = 30.0,
     ) -> None:
         self._audio = audio
         self._stt = stt
         self._tts = tts
         self._conversation = conversation
-        self._modal_orchestrator = modal_orchestrator
+        self._behavior_orchestrator = behavior_orchestrator
         self._visual_request_timeout_seconds = visual_request_timeout_seconds
 
     async def stream(
@@ -91,12 +94,13 @@ class TurnService:
 
             yield Transcript(user_text)
 
-            visual_plan = self._modal_orchestrator.plan(
+            turn_behavior = self._behavior_orchestrator.plan(
                 user_text,
                 attachments=config.attachments,
                 camera_mode=config.camera_mode,
                 has_live_context=bool(config.live_visual_context),
             )
+            visual_plan = turn_behavior.visual_plan
             images = tuple(config.attachments[: visual_plan.max_images])
             if visual_plan.needs_input:
                 request = VisualInputRequested(
@@ -122,6 +126,8 @@ class TurnService:
                 config,
                 images,
                 include_live_context=visual_plan.intent.value != "none",
+                behavior_guidance=turn_behavior.decision.guidance,
+                allow_memory=turn_behavior.decision.memory_retrieval_allowed,
             )
 
             try:
@@ -142,6 +148,7 @@ class TurnService:
                     self._produce_llm_events(
                         user_text,
                         prepared,
+                        turn_behavior,
                         sentence_queue,
                         event_queue,
                         cancel_event,
@@ -242,6 +249,7 @@ class TurnService:
         self,
         user_text: str,
         prepared,
+        turn_behavior: TurnBehavior,
         sentence_queue: queue.Queue[str | None],
         event_queue: asyncio.Queue[object],
         cancel_event: threading.Event,
@@ -266,12 +274,21 @@ class TurnService:
             reply = "".join(reply_parts).strip()
             if not reply and prepared.images:
                 raise ProviderUnavailableError("The vision model returned no response.")
-            await self._conversation.record_turn(user_text)
+            await self._conversation.record_turn(
+                user_text,
+                allow_memory=turn_behavior.decision.memory_storage_allowed,
+            )
             await event_queue.put(
                 TextDone(
                     reply=reply,
                     speech_text=extract_english_for_tts(reply),
                     model_used=prepared.model_name,
+                    behavior_mode=turn_behavior.decision.mode.value,
+                    screen_expression=turn_behavior.decision.screen_expression.value,
+                    active_capabilities=tuple(
+                        capability.value
+                        for capability in turn_behavior.decision.active_capabilities
+                    ),
                 )
             )
         except ProviderUnavailableError as exc:

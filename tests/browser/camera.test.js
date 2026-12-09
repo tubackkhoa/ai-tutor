@@ -6,6 +6,10 @@ import {
   cameraErrorMessage
 } from '../../static/js/camera/manager.js';
 import { VisualContextCache } from '../../static/js/camera/context.js';
+import {
+  fitImageDimensions,
+  imageFileToAttachment
+} from '../../static/js/camera/upload.js';
 
 test('camera permission failure is reported and leaves mode off', async () => {
   const originalNavigator = globalThis.navigator;
@@ -101,7 +105,7 @@ test('camera capture produces a bounded JPEG attachment without uploading', () =
     getVideoTracks: () => [{ readyState: 'live' }]
   };
 
-  const frame = manager.capture({ maxWidth: 640, quality: 0.7 });
+  const frame = manager.capture({ maxDimension: 640, quality: 0.7 });
 
   assert.equal(frame.mime_type, 'image/jpeg');
   assert.equal(frame.width, 640);
@@ -114,5 +118,93 @@ test('camera capture produces a bounded JPEG attachment without uploading', () =
     configurable: true,
     value: originalDocument
   });
+});
+
+test('image dimensions preserve aspect ratio and cap the longest edge', () => {
+  assert.deepEqual(fitImageDimensions(4000, 3000), {
+    width: 1280,
+    height: 960
+  });
+  assert.deepEqual(fitImageDimensions(1080, 1920), {
+    width: 720,
+    height: 1280
+  });
+  assert.deepEqual(fitImageDimensions(640, 480), {
+    width: 640,
+    height: 480
+  });
+});
+
+test('large uploaded images are resized and re-encoded before attachment', async () => {
+  const originalDocument = globalThis.document;
+  const originalImage = globalThis.Image;
+  const originalFileReader = globalThis.FileReader;
+  const encodedCalls = [];
+
+  class FakeImage {
+    naturalWidth = 4000;
+    naturalHeight = 3000;
+
+    set src(_value) {
+      queueMicrotask(() => this.onload());
+    }
+  }
+
+  class FakeFileReader {
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,large-source';
+      queueMicrotask(() => this.onload());
+    }
+  }
+
+  Object.defineProperty(globalThis, 'Image', {
+    configurable: true,
+    value: FakeImage
+  });
+  Object.defineProperty(globalThis, 'FileReader', {
+    configurable: true,
+    value: FakeFileReader
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ fillRect() {}, drawImage() {} }),
+        toDataURL: function (_type, quality) {
+          encodedCalls.push({ width: this.width, height: this.height, quality });
+          return `data:image/jpeg;base64,${'A'.repeat(100)}`;
+        }
+      })
+    }
+  });
+
+  try {
+    const attachment = await imageFileToAttachment({
+      type: 'image/png',
+      size: 8_000_000
+    });
+
+    assert.equal(attachment.mime_type, 'image/jpeg');
+    assert.equal(attachment.width, 1280);
+    assert.equal(attachment.height, 960);
+    assert.equal(attachment.source, 'upload');
+    assert.equal(encodedCalls.length, 1);
+    assert.equal(encodedCalls[0].quality, 0.86);
+  } finally {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: originalDocument
+    });
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      value: originalImage
+    });
+    Object.defineProperty(globalThis, 'FileReader', {
+      configurable: true,
+      value: originalFileReader
+    });
+  }
 });
 

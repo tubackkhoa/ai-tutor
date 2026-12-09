@@ -26,6 +26,9 @@ class TextDone:
     reply: str
     speech_text: str
     model_used: str
+    behavior_mode: str = "conversation"
+    screen_expression: str = "warm"
+    active_capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

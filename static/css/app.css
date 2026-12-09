@@ -246,6 +246,7 @@ a {
 
 .mic-badge,
 .vad-badge,
+.behavior-badge,
 .camera-badge {
   display: inline-flex;
   align-items: center;
@@ -262,7 +263,8 @@ a {
 }
 
 .mic-badge.off,
-.vad-badge {
+.vad-badge,
+.behavior-badge {
   background: #f4f3f0;
   color: #5f5d59;
 }
@@ -286,6 +288,26 @@ a {
 .vad-badge.busy {
   background: var(--magenta-wash);
   color: var(--magenta);
+}
+
+.behavior-badge.perception {
+  background: var(--blue-wash);
+  color: var(--blue);
+}
+
+.behavior-badge.learning {
+  background: var(--amber-wash);
+  color: var(--amber);
+}
+
+.behavior-badge.memory_control {
+  background: var(--magenta-wash);
+  color: var(--magenta);
+}
+
+.behavior-badge.safety {
+  background: var(--red-wash);
+  color: var(--red);
 }
 
 .camera-badge.off {

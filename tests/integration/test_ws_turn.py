@@ -92,6 +92,13 @@ def test_websocket_preserves_streaming_turn_contract(tmp_path: Path) -> None:
     )
     assert text_done["reply"] == "Hello my friend. How are you today?"
     assert text_done["model_used"] == "fake-llm"
+    assert text_done["behavior_mode"] == "conversation"
+    assert text_done["screen_expression"] == "warm"
+    assert "language" in text_done["active_capabilities"]
+    assert any(
+        "General Behavior Orchestration plan" in str(message.get("content"))
+        for message in providers.llm.messages
+    )
     assert providers.stt.warmed_up
     assert providers.tts.warmed_up
     assert providers.llm.closed
@@ -109,6 +116,31 @@ def test_empty_audio_returns_empty_transcript(tmp_path: Path) -> None:
         payload = websocket.receive_json()
 
     assert payload == {"type": "empty_transcript"}
+
+
+def test_memory_control_turn_does_not_store_shared_profile(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "My name is An. Do not remember this.",
+                }
+            )
+        )
+        messages = _receive_until_done(websocket)
+
+    text_done = next(
+        message
+        for message in messages
+        if isinstance(message, dict) and message["type"] == "text_done"
+    )
+    assert text_done["behavior_mode"] == "memory_control"
+    assert app.state.memory_manager.list() == []
 
 
 def test_invalid_history_role_is_rejected(tmp_path: Path) -> None:
@@ -231,7 +263,11 @@ def test_visual_intent_requests_frame_then_uses_vision_model(
     assert providers.vision.requests[0][1][0].data == _test_image_data()
     vision_messages = providers.vision.requests[0][0]
     assert any(
-        'Begin naturally with "I can see' in str(message.get("content"))
+        "Describe only what is visibly supported" in str(message.get("content"))
+        for message in vision_messages
+    )
+    assert any(
+        "General Behavior Orchestration plan" in str(message.get("content"))
         for message in vision_messages
     )
     text_done = next(
@@ -241,6 +277,8 @@ def test_visual_intent_requests_frame_then_uses_vision_model(
     )
     assert text_done["reply"] == expected_reply
     assert text_done["model_used"] == "fake-vision"
+    assert text_done["behavior_mode"] == "perception"
+    assert "perception" in text_done["active_capabilities"]
 
 
 def test_visual_intent_without_frame_does_not_fabricate_answer(

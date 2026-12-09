@@ -1,3 +1,5 @@
+import { fitImageDimensions } from './upload.js';
+
 function newFrameId() {
   return globalThis.crypto?.randomUUID?.() ||
     `frame-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -58,11 +60,11 @@ export class CameraManager {
     );
   }
 
-  capture({ source = 'camera', maxWidth = 960, quality = 0.72 } = {}) {
+  capture({ source = 'camera', maxDimension = 960, quality = 0.78 } = {}) {
     if (!this.isReady() || this.video.readyState < 2) {
       throw new Error('Camera chưa sẵn sàng để chụp ảnh.');
     }
-    return this._frameAttachment(source, maxWidth, quality);
+    return this._frameAttachment(source, maxDimension, quality);
   }
 
   async _ensureStream() {
@@ -90,16 +92,16 @@ export class CameraManager {
     }
   }
 
-  _frameAttachment(source, maxWidth, quality) {
+  _frameAttachment(source, maxDimension, quality) {
     const width = this.video.videoWidth;
     const height = this.video.videoHeight;
     if (!width || !height) {
       throw new Error('Chưa nhận được khung hình từ camera.');
     }
-    const scale = Math.min(1, maxWidth / width);
+    const dimensions = fitImageDimensions(width, height, maxDimension);
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.width = dimensions.width;
+    canvas.height = dimensions.height;
     const context = canvas.getContext('2d', { alpha: false });
     context.drawImage(this.video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', quality);
@@ -133,7 +135,11 @@ export class CameraManager {
     this.lastLiveSignature = signature;
     this.liveBusy = true;
     try {
-      const frame = this.capture({ source: 'live', maxWidth: 768, quality: 0.65 });
+      const frame = this.capture({
+        source: 'live',
+        maxDimension: 768,
+        quality: 0.68
+      });
       Promise.resolve(this.onLiveFrame(frame)).finally(() => {
         this.liveBusy = false;
       });

@@ -39,6 +39,8 @@ class ConversationOrchestrator:
         images: tuple[ImageAttachment, ...],
         *,
         include_live_context: bool,
+        behavior_guidance: str | None = None,
+        allow_memory: bool = True,
     ) -> PreparedConversation:
         history = [
             message.model_dump() for message in config.history[-self._history_limit :]
@@ -50,11 +52,17 @@ class ConversationOrchestrator:
             history_limit=self._history_limit,
         )
 
-        memory_context = await asyncio.to_thread(
-            self._memory.context_for_prompt,
-            user_text,
+        memory_context = (
+            await asyncio.to_thread(
+                self._memory.context_for_prompt,
+                user_text,
+            )
+            if allow_memory
+            else ""
         )
         context_messages: list[dict[str, object]] = []
+        if behavior_guidance:
+            context_messages.append({"role": "system", "content": behavior_guidance})
         if images:
             context_messages.append(
                 {"role": "system", "content": VISION_RESPONSE_GUIDANCE}
@@ -93,7 +101,9 @@ class ConversationOrchestrator:
         async for delta in stream:
             yield delta
 
-    async def record_turn(self, user_text: str) -> None:
+    async def record_turn(self, user_text: str, *, allow_memory: bool = True) -> None:
+        if not allow_memory:
+            return
         await asyncio.to_thread(
             self._memory.extract_and_store,
             user_text,

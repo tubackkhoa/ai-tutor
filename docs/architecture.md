@@ -17,6 +17,7 @@ making the code independently testable and replaceable.
 | Area | Implementation |
 |------|----------------|
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
+| Behavior | `tutor/application/behavior_orchestrator.py` arbitrates DORA safety, perception, language, memory, expression, session, and extension capabilities |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
 | Providers | `tutor/ports/` defines capabilities; adapters include FFmpeg, Qwen3-ASR/Whisper, Ollama/OpenAI-compatible text/vision, SQLite memory, and Chatterbox |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
@@ -33,8 +34,9 @@ making the code independently testable and replaceable.
 Browser text / microphone / uploaded image / Camera Ready / Live Vision
   -> short-term browser conversation history
   -> /ws/turn validated config (+ optional binary audio)
-  -> Qwen3-ASR 0.6B STT for multilingual voice turns
-  -> MultimodalInputOrchestrator classifies visual intent
+  -> faster-whisper STT for portable voice turns; MLX ASR remains optional
+  -> General Behavior Orchestrator arbitrates safety and capabilities
+  -> MultimodalInputOrchestrator classifies required perception
        -> reuse fresh client visual context
        -> or vision_request -> local capture/upload -> vision_response
   -> ConversationOrchestrator retrieves relevant long-term memories
@@ -74,6 +76,7 @@ responsibility needs a home.
 │   │   ├── vision.py              # selected-frame live observation endpoint
 │   │   └── memory.py              # long-term memory CRUD
 │   ├── application/
+│   │   ├── behavior_orchestrator.py # General Behavior Orchestration
 │   │   ├── turn_service.py        # input -> vision/memory -> LLM -> TTS
 │   │   ├── conversation_orchestrator.py
 │   │   ├── vision_orchestrator.py # intent planning + VisionManager
@@ -85,6 +88,7 @@ responsibility needs a home.
 │   │   ├── vision.py              # live observation contracts
 │   │   └── memory.py              # memory CRUD contracts
 │   ├── domain/
+│   │   ├── behavior.py            # capability, mode, expression contracts
 │   │   ├── messages.py            # roles, bounded conversation history
 │   │   ├── prompts.py             # configurable companion personality
 │   │   └── speech_text.py         # TTS-safe text normalization
@@ -143,6 +147,7 @@ The top-level `tutor` package avoids a module and package both being named
 |--------|------|--------------|
 | `api/http.py` | HTTP routes and response mapping | Prompt policy or provider calls |
 | `api/ws_turn.py` | Text/audio/vision frame order, validation, event serialization | Model or memory implementation details |
+| `application/behavior_orchestrator.py` | Safety arbitration, capability composition, memory gating, response and expression guidance | Provider SDKs, WebSocket framing, camera permission |
 | `application/turn_service.py` | Turn lifecycle, visual resolution, concurrency, cancellation | FastAPI, SQLite, or MLX SDK types |
 | `application/vision_orchestrator.py` | Visual-intent classification, frame policy, live observation | Camera permission UI or storage |
 | `application/memory_manager.py` | Memory extraction, retrieval, deduplication, expiry, privacy | HTTP or raw SQL |
@@ -237,15 +242,30 @@ WebSocket API translates those events into the wire format.
 - Resolve filesystem paths from the project root, not import-time globals.
 - Keep the tutor system prompt in `domain/prompts.py`; clients may override it
   only through the existing validated field.
-- `STT_MODEL` selects the concrete local adapter by model identity: Parakeet
-  and Whisper models retain their compatibility adapters, Qwen3-ASR models use
-  the multilingual default adapter, and every other configured model continues
-  through the MLX Whisper adapter.
-- `STT_HOTWORDS` is passed only to Qwen3-ASR as a bounded bias for product
+- `STT_MODEL` selects the concrete local adapter by model identity. Portable
+  names such as `large-v3-turbo` use faster-whisper; optional
+  `mlx-community` models retain their Apple Silicon adapters.
+- `STT_HOTWORDS` is passed to local ASR adapters as a bounded bias for product
   names and recurring proper nouns; it must not carry sentences or personal
   memory.
 - `STT_LANGUAGE` is limited to `auto`, `vi`, or `en`; forced modes trade
   bilingual switching for more deterministic decoding.
+
+## General Behavior Orchestration
+
+- `BehaviorOrchestrator` is the single application-level authority for deciding
+  the primary behavior of a turn.
+- Deterministic arbitration order is Safety, Perception, Memory control,
+  Extension/learning, then general Language.
+- Safety remains an active background capability even when it is not primary.
+- The plan gates memory retrieval and storage, selects response language and
+  screen-expression metadata, and composes capability guidance for the model.
+- `text_done` carries additive `behavior_mode`, `screen_expression`, and
+  `active_capabilities` fields. They must never contain private image, memory,
+  or credential content.
+- Robot expression and external learning-platform execution remain future
+  adapters. The behavior layer must not claim those actions without confirmed
+  provider output.
 
 ## Multimodal Turn Contract
 
@@ -278,6 +298,17 @@ WebSocket API translates those events into the wire format.
 The browser retains at most three frames in memory with a server-configured
 TTL. Camera Off clears this cache and the live observation. Images never pass
 through the memory repository.
+
+Before an attachment enters the WebSocket or visual cache, the browser:
+
+- accepts source uploads up to 20 MB;
+- scales the longest edge to at most 1280 px for uploads;
+- uses at most 960 px for Camera Ready turns and 768 px for Live Vision;
+- converts the result to JPEG with decreasing quality until it is at most 4 MB.
+
+This reduces upload bandwidth, browser draft memory, and remote vision token
+cost while retaining enough detail for scene, object, and ordinary screen-text
+questions.
 
 ## Memory Model
 

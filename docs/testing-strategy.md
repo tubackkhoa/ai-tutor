@@ -55,12 +55,25 @@ measured Apple Silicon multimodal latency/resource baselines.
 - OpenAI-compatible vision sends base64 images as data-URL content parts.
 - Missing API keys remain valid for local compatible servers; configured keys use bearer auth.
 
+### General Behavior Orchestration
+
+- Safety overrides ordinary conversation and disables memory retrieval/storage.
+- Explicit “do not remember” requests disable both retrieval and storage.
+- Visual intent selects Perception and retains the existing frame-request flow.
+- Learning intent activates Extension synergy with encouraging expression.
+- Vietnamese guidance preserves Vietnamese response language.
+- `text_done` orchestration metadata contains no private content.
+
 ### Vision And Camera
 
 - English and Vietnamese photo-capture/scene/object/follow-up prompts classify as visual intent.
 - Camera remains off until an explicit user action.
 - Permission denial leaves camera mode off and reports an upload fallback.
 - Camera Ready captures only for visual turns.
+- Large uploads preserve aspect ratio, cap the longest edge at 1280 px, and
+  remain below the 4 MB attachment limit.
+- Camera Ready and Live Vision use bounded JPEG dimensions before caching or
+  sending.
 - Follow-up visual intent reuses a fresh cached image without another capture.
 - Cached images expire according to TTL.
 - Live Vision analyzes selected changed frames at configured intervals.

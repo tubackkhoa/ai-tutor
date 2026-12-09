@@ -3,6 +3,7 @@
 ## Read First
 
 - Read `docs/architecture.md` before changing module boundaries or provider interfaces.
+- Read `docs/dora-general-behavior-orchestration.md` before changing behavior priority, safety arbitration, memory gating, or capability composition.
 - Read `docs/refactoring-roadmap.md` before implementing a refactor.
 - Read `docs/testing-strategy.md` before adding or changing critical-path tests.
 
@@ -13,6 +14,7 @@
 - Define provider-neutral interfaces in `tutor/ports/` and wire implementations in one composition root.
 - Put shared environment settings in `tutor/config.py`; put WebSocket and HTTP schemas in `tutor/contracts/`.
 - Keep prompt policy and TTS text normalization independent of provider SDKs.
+- Keep General Behavior Orchestration in `application/behavior_orchestrator.py`; it may compose domain plans but must not call provider SDKs or browser APIs.
 - Import MLX, Chatterbox, and other heavy runtime dependencies only inside adapters or model factories.
 - Keep browser transport, VAD/capture, TTS playback, and DOM rendering in separate ES modules.
 - Preserve the DORA Living Constitution visual system in `docs/dora-design-system.md` when changing UI.

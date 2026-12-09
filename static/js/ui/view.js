@@ -9,6 +9,7 @@ export class TutorView {
     this.statusEl = query('#status');
     this.statusDot = query('#statusDot');
     this.vadBadge = query('#vadBadge');
+    this.behaviorBadge = query('#behaviorBadge');
     this.micBadge = query('#micBadge');
     this.activeModel = query('#activeModel');
     this.pauseMicBtn = query('#pauseMicBtn');
@@ -81,6 +82,17 @@ export class TutorView {
 
   setTtsState(text) {
     this.ttsState.textContent = text;
+  }
+
+  setBehaviorState(mode, expression, capabilities = []) {
+    const normalizedMode = String(mode || 'conversation').toUpperCase();
+    const normalizedExpression = String(expression || 'warm').toUpperCase();
+    this.behaviorBadge.textContent =
+      `${normalizedMode} / ${normalizedExpression}`;
+    this.behaviorBadge.className = `behavior-badge ${String(mode || 'conversation')}`;
+    this.behaviorBadge.title = capabilities.length
+      ? `Active: ${capabilities.join(', ')}`
+      : 'General Behavior Orchestration';
   }
 
   setTtsProgress(percent) {

@@ -93,6 +93,11 @@ const turnSocket = new TurnSocketClient({
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
     view.setActiveModel(message.model_used);
+    view.setBehaviorState(
+      message.behavior_mode,
+      message.screen_expression,
+      message.active_capabilities
+    );
     if (currentAiBubble) {
       currentAiBubble.textContent = finalReply;
       view.scrollConversationToBottom();
@@ -318,7 +323,7 @@ async function captureForVisionRequest(request) {
   if (!camera.isReady()) {
     await camera.enableReady();
   }
-  const frame = camera.capture({ source: 'camera', maxWidth: 960 });
+  const frame = camera.capture({ source: 'camera', maxDimension: 960 });
   const images = [frame].slice(0, request.max_images || 1);
   visualContext.add(images);
   return images;

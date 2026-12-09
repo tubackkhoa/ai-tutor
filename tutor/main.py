@@ -12,6 +12,7 @@ from tutor.api.http import router as http_router
 from tutor.api.memory import router as memory_router
 from tutor.api.vision import router as vision_router
 from tutor.api.ws_turn import router as ws_router
+from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.turn_service import TurnService
@@ -40,6 +41,7 @@ def create_app(
     modal_orchestrator = MultimodalInputOrchestrator(
         visual_context_ttl_seconds=app_settings.visual_context_ttl_seconds,
     )
+    behavior_orchestrator = BehaviorOrchestrator(modal_orchestrator)
     vision_manager = VisionManager(
         app_providers.vision,
         modal_orchestrator,
@@ -55,7 +57,7 @@ def create_app(
         stt=app_providers.stt,
         tts=app_providers.tts,
         conversation=conversation,
-        modal_orchestrator=modal_orchestrator,
+        behavior_orchestrator=behavior_orchestrator,
         visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
     )
 
@@ -71,6 +73,7 @@ def create_app(
     app.state.settings = app_settings
     app.state.providers = app_providers
     app.state.memory_manager = memory_manager
+    app.state.behavior_orchestrator = behavior_orchestrator
     app.state.vision_manager = vision_manager
     app.state.conversation_orchestrator = conversation
     app.state.turn_service = turn_service
