@@ -1,0 +1,2 @@
+-r requirements.txt
+chatterbox-tts>=1.3

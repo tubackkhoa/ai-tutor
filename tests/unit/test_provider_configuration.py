@@ -9,9 +9,11 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.tts.chatterbox_clone import ChatterboxClonedTTS
 from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
+from tutor.runtime import providers as runtime
 from tutor.runtime.providers import build_local_providers
 
 
@@ -28,6 +30,7 @@ def test_edge_runtime_defaults_to_faster_whisper_and_piper() -> None:
     assert settings.stt_compute_type == "int8"
     assert settings.companion_language == "en"
     assert settings.stt_language == "en"
+    assert settings.tts_engine == "auto"
     assert isinstance(providers.stt, FasterWhisperSTT)
     assert isinstance(providers.tts, PiperTTS)
 
@@ -44,6 +47,42 @@ def test_openvino_stt_remains_selectable() -> None:
     providers = build_local_providers(settings)
 
     assert isinstance(providers.stt, OpenVINOWhisperSTT)
+
+
+def test_chatterbox_cloned_tts_remains_selectable(tmp_path: Path) -> None:
+    reference = tmp_path / "reference.wav"
+    reference.write_bytes(b"voice")
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={
+            "TTS_ENGINE": "chatterbox_nano",
+            "VOICE_AUDIO": str(reference),
+        },
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.tts, ChatterboxClonedTTS)
+
+
+def test_tts_auto_uses_cloning_when_optional_package_is_available(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    reference = tmp_path / "reference.wav"
+    reference.write_bytes(b"voice")
+    monkeypatch.setattr(runtime, "_chatterbox_tts_available", lambda: True)
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={
+            "TTS_ENGINE": "auto",
+            "VOICE_AUDIO": str(reference),
+        },
+    )
+
+    providers = build_local_providers(settings)
+
+    assert isinstance(providers.tts, ChatterboxClonedTTS)
 
 
 def test_deepseek_openai_compatible_configuration() -> None:
@@ -137,4 +176,12 @@ def test_companion_language_is_english_only() -> None:
         Settings.from_env(
             root=Path(__file__).parents[2],
             env={"COMPANION_LANGUAGE": "vi"},
+        )
+
+
+def test_tts_engine_is_validated() -> None:
+    with pytest.raises(ValueError, match="TTS_ENGINE"):
+        Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"TTS_ENGINE": "unknown"},
         )

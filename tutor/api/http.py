@@ -25,6 +25,10 @@ async def health(request: Request) -> HealthResponse:
         stt_files_present = settings.openvino_model_dir.exists() and any(
             settings.openvino_model_dir.glob("*.xml")
         )
+    if settings.tts_engine == "chatterbox_nano":
+        tts_files_present = settings.voice_audio.exists()
+    else:
+        tts_files_present = settings.tts_voice_en.exists()
 
     return HealthResponse(
         ollama=llm_available,
@@ -32,9 +36,7 @@ async def health(request: Request) -> HealthResponse:
         llm_provider=settings.llm_provider,
         llm_model=providers.llm.name,
         vision_available=await providers.vision.is_available(),
-        voice_files_present=(
-            settings.tts_voice_en.exists() and "tts" not in startup_errors
-        ),
+        voice_files_present=tts_files_present and "tts" not in startup_errors,
         stt_model=settings.stt_model,
         stt_available=stt_files_present and "stt" not in startup_errors,
         stt_error=startup_errors.get("stt"),

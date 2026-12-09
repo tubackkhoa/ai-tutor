@@ -22,6 +22,7 @@ The device runs these components locally:
 - faster-whisper Base INT8 through CTranslate2 for speech recognition;
 - OpenVINO Whisper as an optional benchmark/runtime alternative;
 - Piper ONNX for English speech synthesis;
+- optional Chatterbox Nano cloned TTS for stronger devices or experimentation;
 - SQLite for long-term memory;
 - FFmpeg for browser-audio normalization.
 
@@ -95,6 +96,23 @@ vi_VN-vais1000-medium
 
 Piper loads only the active language model and releases the previous model
 when switching languages.
+
+Cloned TTS is not part of the base memory budget. `chatterbox-tts`, PyTorch,
+and the 110M+ model can exceed comfortable 2 GB operation when Chromium,
+faster-whisper, and the OS are active. Use a prepared 5-30 second reference:
+
+```bash
+python scripts/prepare_voice_reference.py
+```
+
+```dotenv
+TTS_ENGINE=auto
+TTS_DEVICE=cpu
+VOICE_AUDIO=voice/reference-clone.wav
+```
+
+`auto` uses Chatterbox only when the optional package is installed and the
+prepared reference exists. Otherwise the device uses low-memory Piper.
 
 ## Install
 

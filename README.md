@@ -93,6 +93,34 @@ TTS_VOICE_EN=models/piper/en_US-lessac-medium.onnx
 
 `scripts/setup_edge_models.py` tải giọng English. Vietnamese/Chinese text is suppressed from the English TTS stream.
 
+### Optional cloned voice
+
+Piper is the default because it is reliable on Cortex-A53. Optional
+Chatterbox zero-shot cloning can use `voice/reference.wav`, but is experimental
+on the 2 GB target:
+
+```bash
+pip install -r requirements-cloning.txt
+python scripts/prepare_voice_reference.py
+```
+
+Then configure:
+
+```dotenv
+TTS_ENGINE=auto
+TTS_DEVICE=cpu
+VOICE_AUDIO=voice/reference-clone.wav
+```
+
+`auto` selects cloned TTS when `chatterbox-tts` is installed and
+`VOICE_AUDIO` exists; otherwise it falls back to Piper. Use
+`TTS_ENGINE=chatterbox_nano` to require cloning or `TTS_ENGINE=piper` to force
+Piper.
+
+The original `voice/reference.wav` is 10 minutes long. The preparation script
+creates a clean 15-second, mono, 24 kHz reference. Cloning is TTS only; it does
+not change STT behavior.
+
 ## 6) Chạy
 
 Sau khi cấu hình endpoint trong `.env`:
@@ -162,7 +190,7 @@ ai_tutor/
 ├── tutor/
 │   ├── api/                # HTTP + WebSocket adapters
 │   ├── application/        # conversation, multimodal, memory orchestration
-│   ├── adapters/           # FFmpeg, faster-whisper/OpenVINO, Ollama/OpenAI-compatible, SQLite, Piper
+│   ├── adapters/           # FFmpeg, STT, LLM/vision, SQLite, Piper/Chatterbox TTS
 │   ├── ports/              # provider interfaces
 │   ├── domain/             # prompts, history, speech text
 │   ├── contracts/          # validated wire contracts

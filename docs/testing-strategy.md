@@ -111,6 +111,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Sentence splitting flushes on punctuation and final input boundaries.
 - Predominantly Vietnamese/Chinese text is suppressed from the English Piper
   stream while screen-only explanation prefixes remain excluded.
+- Optional cloned TTS prepares the reference conditionals once and rejects
+  references longer than 30 seconds.
 
 ### Cancellation And Barge-In
 

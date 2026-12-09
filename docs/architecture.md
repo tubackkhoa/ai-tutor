@@ -109,7 +109,8 @@ responsibility needs a home.
 │   │   ├── openai_compatible/vision.py
 │   │   ├── memory/sqlite.py
 │   │   ├── memory/hashing.py
-│   │   └── tts/piper.py
+│   │   ├── tts/piper.py           # default low-memory TTS
+│   │   └── tts/chatterbox_clone.py # optional cloned TTS
 │   └── runtime/
 │       └── providers.py           # model caches, locks, adapter construction
 ├── data/                          # SQLite long-term memory (gitignored)
@@ -249,6 +250,8 @@ WebSocket API translates those events into the wire format.
 - `COMPANION_LANGUAGE`, `STT_LANGUAGE`, and `STT_FALLBACK_LANGUAGE` are fixed
   to `en` in English-only mode.
 - `TTS_VOICE_EN` selects the single Piper English voice.
+- `TTS_ENGINE=auto` selects optional zero-shot cloning from `VOICE_AUDIO` when
+  `chatterbox-tts` is installed, otherwise it falls back to low-memory Piper.
 
 ## General Behavior Orchestration
 

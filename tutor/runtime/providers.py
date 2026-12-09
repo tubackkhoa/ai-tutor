@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
+import importlib.util
 import logging
 from dataclasses import dataclass, field
 
@@ -12,6 +14,7 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.tts.chatterbox_clone import ChatterboxClonedTTS
 from tutor.adapters.tts.piper import PiperTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
@@ -52,7 +55,7 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
         stt=build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),
-        tts=PiperTTS(english_voice=settings.tts_voice_en),
+        tts=_build_tts(settings),
     )
 
 
@@ -72,6 +75,30 @@ def build_stt(settings: Settings) -> SpeechToText:
         language=settings.stt_language,
         fallback_language=settings.stt_fallback_language,
         max_new_tokens=settings.stt_max_new_tokens,
+    )
+
+
+def _build_tts(settings: Settings) -> StreamingTextToSpeech:
+    if settings.tts_engine == "chatterbox_nano" or (
+        settings.tts_engine == "auto"
+        and settings.voice_audio.exists()
+        and _chatterbox_tts_available()
+    ):
+        return ChatterboxClonedTTS(
+            voice_audio=settings.voice_audio,
+            device=settings.tts_device,
+        )
+    return PiperTTS(english_voice=settings.tts_voice_en)
+
+
+def _chatterbox_tts_available() -> bool:
+    try:
+        importlib.metadata.version("chatterbox-tts")
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return (
+        importlib.util.find_spec("chatterbox.tts_turbo") is not None
+        or importlib.util.find_spec("chatterbox.tts") is not None
     )
 
 

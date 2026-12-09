@@ -37,7 +37,10 @@ class Settings:
     stt_language: str
     stt_fallback_language: str
     stt_max_new_tokens: int
+    tts_engine: str
     tts_voice_en: Path
+    voice_audio: Path
+    tts_device: str
     data_dir: Path
     memory_db: Path
     history_limit: int = 6
@@ -81,6 +84,10 @@ class Settings:
                 "TTS_VOICE_EN",
                 "models/piper/en_US-lessac-medium.onnx",
             ),
+        )
+        voice_audio = _resolve_path(
+            root,
+            source.get("VOICE_AUDIO", "voice/reference.wav"),
         )
         memory_value = Path(source.get("MEMORY_DB", "companion_memory.db"))
         memory_db = (
@@ -155,7 +162,10 @@ class Settings:
                 source.get("STT_FALLBACK_LANGUAGE", "en")
             ),
             stt_max_new_tokens=int(source.get("STT_MAX_NEW_TOKENS", "96")),
+            tts_engine=_normalize_tts_engine(source.get("TTS_ENGINE", "auto")),
             tts_voice_en=tts_voice_en,
+            voice_audio=voice_audio,
+            tts_device=source.get("TTS_DEVICE", "cpu").strip().lower(),
             data_dir=data_dir,
             memory_db=memory_db,
             history_limit=int(source.get("HISTORY_LIMIT", "4")),
@@ -181,6 +191,7 @@ class Settings:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self.openvino_model_dir.parent.mkdir(parents=True, exist_ok=True)
         self.tts_voice_en.parent.mkdir(parents=True, exist_ok=True)
+        self.voice_audio.parent.mkdir(parents=True, exist_ok=True)
         with suppress(OSError):
             os.chmod(self.data_dir, 0o700)
 
@@ -231,6 +242,16 @@ def _normalize_companion_language(value: str) -> str:
     if normalized != "en":
         raise ValueError(
             "COMPANION_LANGUAGE currently supports only 'en' " f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_tts_engine(value: str) -> str:
+    normalized = value.strip().lower().replace("-", "_")
+    if normalized not in {"auto", "piper", "chatterbox_nano"}:
+        raise ValueError(
+            "TTS_ENGINE must be 'auto', 'piper', or 'chatterbox_nano' "
+            f"(received {value!r})"
         )
     return normalized
 
