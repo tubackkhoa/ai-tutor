@@ -15,7 +15,7 @@ class FFmpegAudioProcessor:
         workdir: Path,
     ) -> Path:
         source = workdir / f"input{suffix}"
-        wav_path = workdir / "input.wav"
+        wav_path = workdir / "converted.wav"
         source.write_bytes(audio_bytes)
 
         if suffix.lower() == ".wav" and self._is_wav_16k_mono(source):

@@ -20,6 +20,7 @@ class MemoryRecord:
     updated_at: datetime
     last_used_at: datetime | None = None
     expires_at: datetime | None = None
+    name: str | None = None
 
 
 class EmbeddingProvider(Protocol):

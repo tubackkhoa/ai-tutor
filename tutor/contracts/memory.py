@@ -7,6 +7,7 @@ MemoryKind = Literal["preference", "fact", "profile"]
 
 class MemoryItemResponse(BaseModel):
     id: str
+    name: str | None
     kind: MemoryKind
     text: str
     importance: float
@@ -22,6 +23,7 @@ class MemoryListResponse(BaseModel):
 
 
 class MemoryCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
     text: str = Field(min_length=1, max_length=1_000)
     kind: MemoryKind = "fact"
     importance: float = Field(default=0.7, ge=0, le=1)
@@ -29,7 +31,15 @@ class MemoryCreateRequest(BaseModel):
 
 
 class MemoryUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
     text: str | None = Field(default=None, min_length=1, max_length=1_000)
     kind: MemoryKind | None = None
     importance: float | None = Field(default=None, ge=0, le=1)
     expires_at: str | None = None
+
+
+class MemoryCompactResponse(BaseModel):
+    deleted_expired: int
+    deleted_duplicates: int
+    deleted_over_limit: int
+    remaining: int

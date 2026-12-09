@@ -68,6 +68,11 @@ API model table, `deepseek-v4-pro` does not support image input.
 
 `STT_LANGUAGE` accepts only `en` in the current English-only companion mode.
 
+Browser turns normally send 16 kHz mono PCM16 WAV, so no decode/resample step
+runs. For fallback formats, the server uses in-process PyAV/libav instead of
+starting the FFmpeg executable. FFmpeg CLI remains required only for reference
+voice preparation and diagnostics.
+
 Vision được cấu hình độc lập:
 
 ```dotenv
@@ -154,6 +159,7 @@ Mở http://127.0.0.1:8000
 - Piper bắt đầu tổng hợp từ câu hoàn chỉnh đầu tiên; PCM16 stream được phát tăng dần.
 - Có thể dừng phát, tạm dừng microphone và bật barge-in để ngắt lời AI.
 - Bộ nhớ dài hạn lưu preference/fact/profile trong SQLite cục bộ, có semantic retrieval bằng local hashing embeddings, deduplication, expiry và CRUD trong UI.
+- Mỗi memory có thể gắn `name`/nhóm như `hồ sơ`, `mẹ`, `toán học`; có thể lọc, sửa, xóa theo tên và chạy compact để xóa expired/duplicate/over-limit.
 - General Behavior Orchestrator áp dụng thứ tự an toàn, nhận thức, kiểm soát ký ức, học tập/mở rộng, rồi hội thoại; trạng thái hành vi hiện trên giao diện.
 - Mỗi lượt vẫn dùng một WebSocket mới; đây chưa phải full-duplex audio streaming ở cấp transport.
 
@@ -190,7 +196,7 @@ ai_tutor/
 ├── tutor/
 │   ├── api/                # HTTP + WebSocket adapters
 │   ├── application/        # conversation, multimodal, memory orchestration
-│   ├── adapters/           # FFmpeg, STT, LLM/vision, SQLite, Piper/Chatterbox TTS
+│   ├── adapters/           # PyAV/FFmpeg, STT, LLM/vision, SQLite, TTS
 │   ├── ports/              # provider interfaces
 │   ├── domain/             # prompts, history, speech text
 │   ├── contracts/          # validated wire contracts

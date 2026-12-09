@@ -6,7 +6,7 @@ import importlib.util
 import logging
 from dataclasses import dataclass, field
 
-from tutor.adapters.audio.ffmpeg import FFmpegAudioProcessor
+from tutor.adapters.audio.pyav import PyAVAudioProcessor
 from tutor.adapters.llm.ollama import OllamaChatModel
 from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(slots=True)
 class LocalProviderSet:
-    audio: FFmpegAudioProcessor
+    audio: PyAVAudioProcessor
     stt: SpeechToText
     llm: StreamingChatModel
     vision: StreamingVisionProvider
@@ -51,7 +51,7 @@ class LocalProviderSet:
 
 def build_local_providers(settings: Settings) -> LocalProviderSet:
     return LocalProviderSet(
-        audio=FFmpegAudioProcessor(),
+        audio=PyAVAudioProcessor(),
         stt=build_stt(settings),
         llm=_build_llm(settings),
         vision=_build_vision(settings),

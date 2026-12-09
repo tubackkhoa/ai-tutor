@@ -34,7 +34,12 @@ export class TutorView {
     this.memoryPanel = query('#memoryPanel');
     this.memoryList = query('#memoryList');
     this.refreshMemoryBtn = query('#refreshMemoryBtn');
+    this.compactMemoryBtn = query('#compactMemoryBtn');
     this.clearMemoryBtn = query('#clearMemoryBtn');
+    this.memoryForm = query('#memoryForm');
+    this.memoryNameInput = query('#memoryNameInput');
+    this.memoryTextInput = query('#memoryTextInput');
+    this.memoryKindSelect = query('#memoryKindSelect');
     this.cameraPreview = query('#cameraPreview');
     this.cameraPreviewWrap = query('.camera-preview-wrap');
     this.cameraModeBadge = query('#cameraModeBadge');
@@ -182,7 +187,7 @@ export class TutorView {
     this.sendTextBtn.disabled = busy;
   }
 
-  renderMemories(items, { onEdit, onDelete }) {
+  renderMemories(items, { onEdit, onDelete, onDeleteName }) {
     this.memoryList.replaceChildren();
     if (!items.length) {
       const empty = document.createElement('div');
@@ -202,7 +207,8 @@ export class TutorView {
       text.textContent = item.text;
       const meta = document.createElement('div');
       meta.className = 'memory-meta';
-      meta.textContent = `${item.kind} · importance ${Math.round(
+      const nameLabel = item.name ? `${item.name} · ` : '';
+      meta.textContent = `${nameLabel}${item.kind} · importance ${Math.round(
         item.importance * 100
       )}%`;
       body.append(text, meta);
@@ -218,6 +224,13 @@ export class TutorView {
       remove.textContent = 'Xóa';
       remove.addEventListener('click', () => onDelete(item));
       actions.append(edit, remove);
+      if (item.name) {
+        const removeName = document.createElement('button');
+        removeName.className = 'secondary danger';
+        removeName.textContent = 'Xóa tên';
+        removeName.addEventListener('click', () => onDeleteName(item.name));
+        actions.append(removeName);
+      }
 
       row.append(body, actions);
       this.memoryList.appendChild(row);

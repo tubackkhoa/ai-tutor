@@ -11,7 +11,7 @@ run without downloading models or starting Ollama.
 
 ## Current Coverage
 
-The suite covers domain text rules, bounded history, FFmpeg, text/vision Ollama
+The suite covers domain text rules, bounded history, PyAV/FFmpeg, text/vision Ollama
 NDJSON adapters, OpenAI-compatible Chat Completions SSE, bearer auth, vision
 data URLs, provider configuration, anonymous WebSocket turns, visual-intent requests, image
 responses, missing-image rejection, health/static responses, WAV/VAD/barge-in,
@@ -27,7 +27,7 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | FFmpeg, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | PyAV/FFmpeg, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
 | Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
@@ -85,6 +85,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 - Sensitive patterns are rejected.
 - Similar facts update/deduplicate rather than creating duplicates.
+- Named memories can be filtered and deleted without affecting other names.
+- Compaction removes expired rows, same-name duplicates, and over-limit rows.
 - Search ranks only active, unexpired relevant memories.
 - User can list, edit, delete, and clear memories.
 - Raw short-term conversation and camera images are not persisted in SQLite.
@@ -99,8 +101,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 ### Audio And TTS Text
 
-- A 16 kHz mono PCM16 WAV skips FFmpeg.
-- Non-16 kHz or non-WAV input uses the FFmpeg adapter.
+- A 16 kHz mono PCM16 WAV skips decoding and resampling.
+- Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
 - faster-whisper uses multilingual language detection by default and accepts a
   forced language such as `vi`.
 - Configuration rejects unsupported `STT_LANGUAGE` values.

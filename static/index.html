@@ -331,6 +331,9 @@
               </div>
               <div class="memory-actions">
                 <button class="text-control" id="refreshMemoryBtn">REFRESH</button>
+                <button class="text-control" id="compactMemoryBtn">
+                  COMPACT
+                </button>
                 <button class="text-control danger-text" id="clearMemoryBtn">
                   CLEAR
                 </button>
@@ -340,6 +343,35 @@
               SQLite cục bộ. Chỉ lưu ký ức dài hạn có chọn lọc. Ảnh không được
               lưu vào bộ nhớ.
             </div>
+            <form class="memory-form" id="memoryForm">
+              <label>
+                <span>TÊN / NHÓM</span>
+                <input
+                  id="memoryNameInput"
+                  maxlength="80"
+                  placeholder="Ví dụ: sở thích, mẹ, toán học"
+                />
+              </label>
+              <label>
+                <span>NỘI DUNG</span>
+                <input
+                  id="memoryTextInput"
+                  maxlength="1000"
+                  required
+                  placeholder="Điều cần ghi nhớ..."
+                />
+              </label>
+              <div class="memory-form-row">
+                <select id="memoryKindSelect">
+                  <option value="fact">fact</option>
+                  <option value="preference">preference</option>
+                  <option value="profile">profile</option>
+                </select>
+                <button class="primary-sm" id="saveMemoryBtn" type="submit">
+                  LƯU
+                </button>
+              </div>
+            </form>
             <div class="memory-list" id="memoryList"></div>
           </section>
         </aside>
@@ -347,7 +379,7 @@
 
       <footer class="document-footer">
         <span>DORA · PRODUCT GENESIS / COMPANION SURFACE</span>
-        <span>PARAKEET STT · MULTIMODAL MODEL · SQLITE MEMORY · CHATTERBOX TTS</span>
+        <span>FASTER-WHISPER · MULTIMODAL · SQLITE MEMORY · PIPER/CLONE TTS</span>
         <span>LOCAL / CONSENT / CONTINUITY</span>
       </footer>
     </div>

@@ -8,7 +8,7 @@ description: Change or debug browser audio capture, VAD, WAV conversion, OpenVIN
 ## Preserve The Pipeline
 
 Browser microphone -> continuous VAD -> 16 kHz mono PCM16 WAV -> `/ws/turn`
--> optional FFmpeg preprocessing -> faster-whisper/OpenVINO STT -> streamed LLM deltas ->
+-> optional PyAV/libav preprocessing -> faster-whisper/OpenVINO STT -> streamed LLM deltas ->
 sentence splitter -> serialized Piper TTS -> PCM16 chunks -> scheduled
 browser playback.
 
@@ -24,7 +24,7 @@ browser playback.
 
 ## Provider Rules
 
-- Keep OpenVINO Whisper, Piper, Ollama/OpenAI-compatible, and FFmpeg specifics
+- Keep OpenVINO Whisper, Piper, Ollama/OpenAI-compatible, and PyAV/FFmpeg specifics
   in adapters.
 - Lazy-load expensive models and cache them at runtime scope.
 - Serialize one-shot Piper synthesis and release queues on cancellation.
@@ -33,7 +33,7 @@ browser playback.
 
 ## Verification
 
-- Check 16 kHz WAV fast path and WebM/AAC/FFmpeg fallback.
+- Check the 16 kHz WAV fast path and in-process PyAV fallback.
 - Check sentence splitting, TTS text filtering, and sample-rate propagation.
 - Check disconnect, stop-audio, and barge-in cancellation paths.
 - Run a short Ubuntu ARM64/Cortex-A53 smoke test after adapter or threading

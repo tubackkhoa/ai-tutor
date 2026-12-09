@@ -24,7 +24,8 @@ The device runs these components locally:
 - Piper ONNX for English speech synthesis;
 - optional Chatterbox Nano cloned TTS for stronger devices or experimentation;
 - SQLite for long-term memory;
-- FFmpeg for browser-audio normalization.
+- PyAV/libav for in-process browser-audio fallback normalization;
+- FFmpeg CLI for voice-reference preparation.
 
 Reasoning and vision run through a remote or LAN OpenAI-compatible service.
 A local 3B vision model and a local multi-billion-parameter chat model are not

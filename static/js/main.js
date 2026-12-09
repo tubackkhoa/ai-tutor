@@ -423,7 +423,8 @@ async function loadMemories() {
     const items = await memoryClient.list();
     view.renderMemories(items, {
       onEdit: editMemory,
-      onDelete: deleteMemory
+      onDelete: deleteMemory,
+      onDeleteName: deleteMemoriesByName
     });
   } catch (error) {
     view.memoryList.textContent = error.message;
@@ -431,10 +432,42 @@ async function loadMemories() {
 }
 
 async function editMemory(memory) {
+  const name = window.prompt('Tên / nhóm ký ức:', memory.name || '');
   const text = window.prompt('Chỉnh sửa ký ức:', memory.text);
-  if (!text || text.trim() === memory.text) return;
+  if (!text) return;
   try {
-    await memoryClient.update(memory.id, { text: text.trim() });
+    await memoryClient.update(memory.id, {
+      name: name === null ? memory.name : name.trim(),
+      text: text.trim()
+    });
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+}
+
+async function saveMemory(event) {
+  event.preventDefault();
+  const text = view.memoryTextInput.value.trim();
+  if (!text) return;
+  try {
+    await memoryClient.create({
+      name: view.memoryNameInput.value.trim() || null,
+      text,
+      kind: view.memoryKindSelect.value
+    });
+    view.memoryNameInput.value = '';
+    view.memoryTextInput.value = '';
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+}
+
+async function deleteMemoriesByName(name) {
+  if (!window.confirm(`Xóa toàn bộ ký ức thuộc tên "${name}"?`)) return;
+  try {
+    await memoryClient.deleteByName(name);
     await loadMemories();
   } catch (error) {
     view.setStatus(error.message, 'error');
@@ -751,6 +784,19 @@ view.memoryBtn.addEventListener('click', async () => {
 });
 
 view.refreshMemoryBtn.addEventListener('click', loadMemories);
+view.compactMemoryBtn.addEventListener('click', async () => {
+  try {
+    const result = await memoryClient.compact();
+    view.setStatus(
+      `Đã compact bộ nhớ: ${result.deleted_expired} hết hạn, ` +
+      `${result.deleted_duplicates} trùng, ${result.deleted_over_limit} vượt giới hạn.`
+    );
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+});
+view.memoryForm.addEventListener('submit', saveMemory);
 
 view.clearMemoryBtn.addEventListener('click', async () => {
   if (!window.confirm('Xóa toàn bộ bộ nhớ dài hạn?')) return;

@@ -13,7 +13,7 @@ Goal: make current behavior observable before moving code.
 - Record the baseline behavior of `/`, `/api/health`, and `/ws/turn`.
 - Extract and unit-test TTS text cleaning and `SentenceTTSSplitter` behavior.
 - Add fake-provider WebSocket contract tests for the current event sequence.
-- Add generated 16 kHz WAV fixtures and test the no-FFmpeg fast path.
+- Add generated 16 kHz WAV fixtures and test the no-decode fast path.
 - Add browser-level tests for WAV encoding, VAD state transitions, cancellation,
   and scheduled PCM playback.
 - Pin the known-working dependency set in a lock file after verifying Ubuntu
@@ -61,7 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap FFmpeg, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
+- Wrap PyAV/FFmpeg, faster-whisper/OpenVINO, Ollama, and Piper in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.

@@ -21,6 +21,7 @@
 - Preserve the DORA Living Constitution visual system in `docs/dora-design-system.md` when changing UI.
 - Keep camera permission, frame selection, visual context, and live-vision timers in `static/js/camera/`.
 - Keep memory extraction/retrieval in application code; persistence belongs behind memory ports.
+- Treat memory `name` as an optional user-controlled group label; never derive it from hidden personal data automatically.
 - Do not pass provider SDK objects or provider-specific exceptions across module boundaries.
 - Select text/vision providers only in runtime composition; never hardcode DeepSeek or another remote provider in application/browser code.
 - OpenAI-compatible adapters use Chat Completions SSE and must not expose reasoning-only fields to users or TTS.

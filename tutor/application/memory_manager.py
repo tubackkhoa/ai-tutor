@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from tutor.ports.memory import (
@@ -12,6 +12,15 @@ from tutor.ports.memory import (
     MemoryRecord,
     MemoryRepository,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryCompaction:
+    deleted_expired: int
+    deleted_duplicates: int
+    deleted_over_limit: int
+    remaining: int
+
 
 SENSITIVE_PATTERNS = (
     re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b"),
@@ -65,12 +74,20 @@ class MemoryManager:
         self._embedder = embedder
         self._max_items = max_items
 
-    def list(self) -> list[MemoryRecord]:
+    def list(self, *, name: str | None = None) -> list[MemoryRecord]:
         now = datetime.now(timezone.utc)
+        normalized_name = self._clean_name(name)
         return [
             memory
             for memory in self._repository.list_memories()
             if not self._expired(memory, now)
+            and (
+                normalized_name is None
+                or (
+                    memory.name is not None
+                    and memory.name.casefold() == normalized_name.casefold()
+                )
+            )
         ]
 
     def remember(
@@ -81,14 +98,16 @@ class MemoryManager:
         importance: float = 0.7,
         source: str = "user",
         expires_at: datetime | None = None,
+        name: str | None = None,
     ) -> MemoryRecord | None:
         cleaned = self._clean(text)
         if not cleaned or self._sensitive(cleaned):
             return None
 
+        name = self._clean_name(name)
         now = datetime.now(timezone.utc)
         embedding = self._embedder.embed(cleaned)
-        existing = self._find_duplicate(cleaned, embedding)
+        existing = self._find_duplicate(cleaned, embedding, name=name)
         if existing:
             updated = replace(
                 existing,
@@ -98,6 +117,7 @@ class MemoryManager:
                 importance=max(existing.importance, importance),
                 updated_at=now,
                 expires_at=expires_at or existing.expires_at,
+                name=name or existing.name,
             )
             self._repository.save_memory(updated)
             return updated
@@ -113,6 +133,7 @@ class MemoryManager:
             created_at=now,
             updated_at=now,
             expires_at=expires_at,
+            name=name,
         )
         self._repository.save_memory(memory)
         self._enforce_limit()
@@ -172,6 +193,7 @@ class MemoryManager:
         kind: MemoryKind | None = None,
         importance: float | None = None,
         expires_at: datetime | None = None,
+        name: str | None = None,
     ) -> MemoryRecord | None:
         existing = self._repository.get_memory(memory_id)
         if not existing:
@@ -190,6 +212,7 @@ class MemoryManager:
             importance=existing.importance if importance is None else importance,
             updated_at=datetime.now(timezone.utc),
             expires_at=expires_at if expires_at is not None else existing.expires_at,
+            name=self._clean_name(name) if name is not None else existing.name,
         )
         self._repository.save_memory(updated)
         return updated
@@ -197,8 +220,55 @@ class MemoryManager:
     def delete(self, memory_id: str) -> bool:
         return self._repository.delete_memory(memory_id)
 
+    def delete_by_name(self, name: str) -> int:
+        normalized_name = self._clean_name(name)
+        if not normalized_name:
+            return 0
+        deleted = 0
+        for memory in self._repository.list_memories():
+            if (
+                memory.name is not None
+                and memory.name.casefold() == normalized_name.casefold()
+                and self._repository.delete_memory(memory.id)
+            ):
+                deleted += 1
+        return deleted
+
     def clear(self) -> None:
         self._repository.clear_memories()
+
+    def compact(self) -> MemoryCompaction:
+        now = datetime.now(timezone.utc)
+        memories = sorted(
+            self._repository.list_memories(),
+            key=lambda memory: (memory.importance, memory.updated_at),
+            reverse=True,
+        )
+        expired = [memory for memory in memories if self._expired(memory, now)]
+        for memory in expired:
+            self._repository.delete_memory(memory.id)
+
+        active = [memory for memory in memories if not self._expired(memory, now)]
+        kept: list[MemoryRecord] = []
+        duplicates: list[MemoryRecord] = []
+        for memory in active:
+            if any(self._duplicate_of(memory, candidate) for candidate in kept):
+                duplicates.append(memory)
+                continue
+            kept.append(memory)
+        for memory in duplicates:
+            self._repository.delete_memory(memory.id)
+
+        over_limit = kept[self._max_items :]
+        for memory in over_limit:
+            self._repository.delete_memory(memory.id)
+
+        return MemoryCompaction(
+            deleted_expired=len(expired),
+            deleted_duplicates=len(duplicates),
+            deleted_over_limit=len(over_limit),
+            remaining=len(kept) - len(over_limit),
+        )
 
     def context_for_prompt(self, query: str, *, limit: int = 5) -> str:
         memories = self.search(query, limit=limit)
@@ -215,14 +285,30 @@ class MemoryManager:
         self,
         text: str,
         embedding: list[float],
+        *,
+        name: str | None,
     ) -> MemoryRecord | None:
         normalized = self._normalize(text)
         for memory in self._repository.list_memories():
+            if (memory.name or "").casefold() != (name or "").casefold():
+                continue
             if memory.normalized_text == normalized:
                 return memory
             if self._cosine(embedding, memory.embedding) >= 0.94:
                 return memory
         return None
+
+    def _duplicate_of(
+        self,
+        memory: MemoryRecord,
+        candidate: MemoryRecord,
+    ) -> bool:
+        if (memory.name or "").casefold() != (candidate.name or "").casefold():
+            return False
+        return (
+            memory.normalized_text == candidate.normalized_text
+            or self._cosine(memory.embedding, candidate.embedding) >= 0.94
+        )
 
     def _enforce_limit(self) -> None:
         memories = self._repository.list_memories()
@@ -234,6 +320,13 @@ class MemoryManager:
     @staticmethod
     def _clean(text: str) -> str:
         return re.sub(r"\s+", " ", text).strip(" \t\r\n.,;:!?\"'")
+
+    @staticmethod
+    def _clean_name(name: str | None) -> str | None:
+        if name is None:
+            return None
+        cleaned = re.sub(r"\s+", " ", name).strip()
+        return cleaned or None
 
     @staticmethod
     def _normalize(text: str) -> str:

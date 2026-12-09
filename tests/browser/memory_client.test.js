@@ -16,17 +16,33 @@ test('memory client uses inspect, edit, and delete endpoints', async () => {
     if (options.method === 'PATCH') {
       return { ok: true, json: async () => ({ id: 'm1', text: 'Likes green' }) };
     }
+    if (options.method === 'POST') {
+      return {
+        ok: true,
+        json: async () => ({
+          id: 'm2',
+          text: 'Likes math',
+          deleted_expired: 1
+        })
+      };
+    }
     return { ok: true, json: async () => ({}) };
   };
   const client = new MemoryClient({ fetchImpl });
 
   assert.equal((await client.list())[0].id, 'm1');
+  await client.create({ name: 'Alice', text: 'Likes math' });
   await client.update('m1', { text: 'Likes green' });
   await client.delete('m1');
+  await client.deleteByName('Alice');
+  assert.equal((await client.compact()).deleted_expired, 1);
   assert.deepEqual(requests, [
     ['/api/memories', 'GET'],
+    ['/api/memories', 'POST'],
     ['/api/memories/m1', 'PATCH'],
-    ['/api/memories/m1', 'DELETE']
+    ['/api/memories/m1', 'DELETE'],
+    ['/api/memories/by-name/Alice', 'DELETE'],
+    ['/api/memories/compact', 'POST']
   ]);
 });
 

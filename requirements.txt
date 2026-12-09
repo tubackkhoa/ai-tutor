@@ -4,6 +4,7 @@ python-multipart
 httpx
 numpy
 soundfile
+av>=14
 faster-whisper>=1.1
 openvino>=2026.0
 openvino-genai>=2026.0
