@@ -13,9 +13,7 @@ from tutor.adapters.openai_compatible import (
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
 from tutor.adapters.stt.sherpa_onnx_moonshine import SherpaOnnxMoonshineSTT
-from tutor.adapters.tts.chatterbox_clone import ChatterboxClonedTTS
 from tutor.adapters.tts.piper import PiperTTS
-from tutor.adapters.tts.sherpa_pocket import SherpaPocketTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
@@ -84,19 +82,6 @@ def build_stt(settings: Settings) -> SpeechToText:
 
 
 def _build_tts(settings: Settings) -> StreamingTextToSpeech:
-    if settings.tts_engine == "sherpa_pocket":
-        return SherpaPocketTTS(
-            model_dir=settings.tts_sherpa_model,
-            voice_audio=settings.voice_audio,
-            num_threads=settings.tts_cpu_threads,
-            num_steps=settings.tts_num_steps,
-            max_reference_seconds=settings.tts_max_reference_seconds,
-        )
-    if settings.tts_engine == "chatterbox_nano":
-        return ChatterboxClonedTTS(
-            voice_audio=settings.voice_audio,
-            device=settings.tts_device,
-        )
     return PiperTTS(english_voice=settings.tts_voice_en)
 
 

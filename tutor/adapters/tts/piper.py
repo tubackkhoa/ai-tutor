@@ -18,7 +18,6 @@ class PiperTTS:
         english_voice: Path,
     ) -> None:
         self._voice_path = english_voice
-        self.model_path = english_voice
         self._active_language: str | None = None
         self._voice: Any | None = None
         self._load_lock = threading.Lock()

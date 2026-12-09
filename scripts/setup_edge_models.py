@@ -12,7 +12,6 @@ MODELS_DIR = PROJECT_ROOT / "models"
 OPENVINO_MODEL_DIR = MODELS_DIR / "openvino" / "whisper-base-int8-ov"
 FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "base"
 SHERPA_MOONSHINE_DIR = MODELS_DIR / "sherpa-onnx" / "moonshine-tiny-en-int8"
-SHERPA_POCKET_DIR = MODELS_DIR / "sherpa-onnx" / "pocket-tts-int8-2026-01-26"
 PIPER_DIR = MODELS_DIR / "piper"
 
 
@@ -57,21 +56,6 @@ def main() -> int:
             "tokens.txt",
         ],
     )
-    snapshot_download(
-        repo_id="csukuangfj2/sherpa-onnx-pocket-tts-int8-2026-01-26",
-        local_dir=SHERPA_POCKET_DIR,
-        allow_patterns=[
-            "LICENSE",
-            "README.md",
-            "lm_flow.int8.onnx",
-            "lm_main.int8.onnx",
-            "encoder.onnx",
-            "decoder.int8.onnx",
-            "text_conditioner.onnx",
-            "vocab.json",
-            "token_scores.json",
-        ],
-    )
     subprocess.run(
         [
             sys.executable,
@@ -89,13 +73,6 @@ def main() -> int:
         SHERPA_MOONSHINE_DIR / "uncached_decode.int8.onnx",
         SHERPA_MOONSHINE_DIR / "cached_decode.int8.onnx",
         SHERPA_MOONSHINE_DIR / "tokens.txt",
-        SHERPA_POCKET_DIR / "lm_flow.int8.onnx",
-        SHERPA_POCKET_DIR / "lm_main.int8.onnx",
-        SHERPA_POCKET_DIR / "encoder.onnx",
-        SHERPA_POCKET_DIR / "decoder.int8.onnx",
-        SHERPA_POCKET_DIR / "text_conditioner.onnx",
-        SHERPA_POCKET_DIR / "vocab.json",
-        SHERPA_POCKET_DIR / "token_scores.json",
         PIPER_DIR / "en_US-lessac-medium.onnx",
     )
     missing = [str(path) for path in required if not path.exists()]
@@ -108,7 +85,6 @@ def main() -> int:
     if args.with_faster_whisper:
         print(f"faster-whisper model: {FASTER_WHISPER_DIR}")
     print(f"sherpa-onnx Moonshine model: {SHERPA_MOONSHINE_DIR}")
-    print(f"sherpa-onnx Pocket TTS model: {SHERPA_POCKET_DIR}")
     print(f"Piper voices: {PIPER_DIR}")
     return 0
 

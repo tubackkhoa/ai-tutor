@@ -19,7 +19,7 @@ making the code independently testable and replaceable.
 | Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
 | Behavior | `tutor/application/behavior_orchestrator.py` arbitrates DORA safety, perception, language, memory, expression, session, and extension capabilities |
 | Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, Sherpa-ONNX Moonshine (default), faster-whisper, OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, Piper, and Sherpa Pocket cloned TTS |
+| Providers | `tutor/ports/` defines capabilities; adapters include PyAV, Sherpa-ONNX Moonshine (default), faster-whisper, OpenVINO, Ollama/OpenAI-compatible text/vision, SQLite memory, and Piper |
 | Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
 | Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
 | Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
@@ -44,7 +44,7 @@ Browser text / microphone / uploaded image / Camera Ready / Live Vision
      vision provider with original question + image(s)
   -> text_delta events immediately
        -> sentence splitter
-       -> serialized Piper or Sherpa Pocket sentence generation
+       -> serialized Piper sentence generation
        -> PCM16 binary frames
   -> browser Web Audio scheduling
   -> text_done + tts_done
@@ -110,9 +110,7 @@ responsibility needs a home.
 │   │   ├── openai_compatible/vision.py
 │   │   ├── memory/sqlite.py
 │   │   ├── memory/hashing.py
-│   │   ├── tts/piper.py           # default low-memory TTS
-│   │   ├── tts/sherpa_pocket.py   # cloned TTS with bounded retries
-│   │   └── tts/chatterbox_clone.py # legacy explicit cloned TTS
+│   │   └── tts/piper.py           # low-memory streaming TTS
 │   └── runtime/
 │       └── providers.py           # model caches, locks, adapter construction
 ├── data/                          # SQLite long-term memory (gitignored)
@@ -156,7 +154,7 @@ The top-level `tutor` package avoids a module and package both being named
 | `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
 | `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
 | `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | Sherpa-ONNX Moonshine, faster-whisper/OpenVINO alternatives, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper/Pocket TTS, PyAV/libav | API framing or browser behavior |
+| `adapters/` | Sherpa-ONNX Moonshine, faster-whisper/OpenVINO alternatives, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, Piper, PyAV/libav | API framing or browser behavior |
 | `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
 | `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
 | Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
@@ -257,14 +255,7 @@ WebSocket API translates those events into the wire format.
 - `COMPANION_LANGUAGE`, `STT_LANGUAGE`, and `STT_FALLBACK_LANGUAGE` are fixed
   to `en` in English-only mode.
 - `TTS_VOICE_EN` selects the single Piper English voice.
-- `TTS_ENGINE=auto` and `TTS_ENGINE=piper` use text-faithful Piper by default.
-- `TTS_ENGINE=sherpa_pocket` makes experimental cloned speech explicit. The
-  adapter limits reference conditioning, runs bounded seed retries, rejects
-  runaway duration, and emits the same PCM16 chunks through the existing TTS
-  port.
-- `TTS_ENGINE=chatterbox_nano` remains an explicit legacy path but is not used
-  by `auto`; the current Chatterbox librosa/Numba stack failed real clone
-  warmup.
+- Piper is the only TTS adapter and runtime.
 
 ## General Behavior Orchestration
 
@@ -391,7 +382,6 @@ a generic plugin platform preemptively.
 | Keep provider selection in runtime configuration | Allows Ollama, DeepSeek, or another compatible endpoint without application/browser changes |
 | Normalize image inputs at the vision port | Prevents provider-specific base64/data-URL assumptions from leaking into orchestration |
 | Use Sherpa-ONNX Moonshine Tiny as default STT | Rejected auto-loading MLX/PyTorch; kept the same port while reducing measured peak RSS and decode time, with faster-whisper retained as an explicit fallback |
-| Keep Sherpa-ONNX Pocket TTS explicit | Chatterbox failed on the installed librosa/Numba stack; Pocket text fidelity passed after preserving 250 ms of leading reference context, while Piper remains the lower-memory default |
 
 These decisions are now represented in code and covered by the baseline test
 suite.
@@ -399,8 +389,6 @@ suite.
 See `docs/stt-sherpa-onnx-evaluation.md` for the measured accuracy, speed, and
 memory comparison that led to the Sherpa-ONNX default.
 
-See `docs/tts-sherpa-pocket-evaluation.md` for the cloned-voice smoke results
-and the remaining Cortex-A53 memory/performance gate.
 
 ## Non-Goals
 

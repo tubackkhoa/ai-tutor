@@ -117,48 +117,7 @@ TTS_VOICE_EN=models/piper/en_US-lessac-medium.onnx
 
 `scripts/setup_edge_models.py` tải giọng English. Vietnamese/Chinese text is suppressed from the English TTS stream.
 
-### Optional cloned voice
-
-Piper remains the safe low-memory default. Sherpa-ONNX Pocket TTS provides
-English zero-shot cloning and is included by `setup_edge_models.py`:
-
-```bash
-python scripts/prepare_voice_reference.py
-```
-
-Then configure:
-
-```dotenv
-TTS_ENGINE=sherpa_pocket
-TTS_CPU_THREADS=2
-TTS_NUM_STEPS=5
-TTS_MAX_REFERENCE_SECONDS=10
-TTS_SHERPA_MODEL=models/sherpa-onnx/pocket-tts-int8-2026-01-26
-VOICE_AUDIO=voice/reference-clone.wav
-```
-
-`TTS_ENGINE=auto` and `TTS_ENGINE=piper` both use the text-faithful Piper
-voice. Pocket cloning requires the explicit `TTS_ENGINE=sherpa_pocket` setting.
-
-The original `voice/reference.wav` is 10 minutes long. The preparation script
-creates a silence-trimmed, peak-normalized, mono, 24 kHz reference, which
-Pocket TTS limits to the configured 10 seconds. Cloning is TTS only; it does
-not change STT behavior.
-
-Pocket TTS uses about 630-750 MB peak RSS on the development Mac and must still
-be measured on the Cortex-A53. Its generation uses deterministic seed retries
-and a duration sanity check to reject occasional runaway audio. Piper remains
-the recommended fallback when total device memory is tight.
-
-Round-trip speech recognition testing found that Pocket can drop or substitute
-words when the reference has too little leading context. The adapter now keeps
-250 ms before the first voiced frame. After regeneration, all eight test
-sentences recovered with full semantic word overlap. Pocket remains explicit
-because of its 630-750 MB memory footprint.
-
-The old `TTS_ENGINE=chatterbox_nano` path remains explicit for compatibility,
-but is not selected automatically. Its current librosa/Numba stack failed the
-real cloned-voice smoke test.
+Piper is the only TTS backend and runs as one low-memory ONNX voice.
 
 ## 6) Chạy
 
@@ -266,7 +225,6 @@ ai_tutor/
 - [Lộ trình refactor tăng dần](docs/refactoring-roadmap.md)
 - [Chiến lược kiểm thử](docs/testing-strategy.md)
 - [Đánh giá Sherpa-ONNX STT và benchmark](docs/stt-sherpa-onnx-evaluation.md)
-- [Đánh giá Sherpa-ONNX Pocket TTS cloned voice](docs/tts-sherpa-pocket-evaluation.md)
 
 ## Kiểm thử
 

@@ -19,7 +19,6 @@ def _settings(tmp_path: Path) -> Settings:
             "OLLAMA_URL": "http://ollama",
             "OLLAMA_MODEL": "fake",
             "STT_MODEL": "fake-stt",
-            "VOICE_AUDIO": str(tmp_path / "voice.wav"),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )

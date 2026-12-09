@@ -11,7 +11,6 @@ def test_static_shell_and_modules_are_served(tmp_path: Path) -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
-            "VOICE_AUDIO": str(tmp_path / "voice.wav"),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )

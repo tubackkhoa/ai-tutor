@@ -23,10 +23,8 @@ The device runs these components locally:
 - faster-whisper Base INT8 as an explicit fallback;
 - OpenVINO Whisper as an optional benchmark/runtime alternative;
 - Piper ONNX for English speech synthesis;
-- optional Sherpa-ONNX Pocket TTS for English cloned speech;
 - SQLite for long-term memory;
 - PyAV/libav for in-process browser-audio fallback normalization;
-- PyAV for voice-reference preparation.
 
 Reasoning and vision run through a remote or LAN OpenAI-compatible service.
 A local 3B vision model and a local multi-billion-parameter chat model are not
@@ -43,7 +41,6 @@ Approximate steady-state targets:
 | Python API | 100-180 MB |
 | Sherpa-ONNX Moonshine Tiny INT8 | 220-300 MB |
 | Piper voice | 50-120 MB |
-| Sherpa Pocket cloned TTS (replaces Piper) | 630-750 MB |
 | SQLite and buffers | 20-80 MB |
 
 Run only one Uvicorn worker. Live Vision defaults to a 15-second interval to
@@ -118,35 +115,8 @@ en_US-lessac-medium
 vi_VN-vais1000-medium
 ```
 
-Piper loads only the active language model and releases the previous model
-when switching languages.
-
-Cloned TTS is not part of the base memory budget. Pocket TTS measured
-630-750 MB peak RSS on the development host, so it can approach the 2 GB limit
-when Chromium, Moonshine, and the OS are active. Use a prepared reference:
-
-```bash
-python scripts/prepare_voice_reference.py
-```
-
-```dotenv
-TTS_ENGINE=sherpa_pocket
-TTS_CPU_THREADS=2
-TTS_NUM_STEPS=5
-TTS_MAX_REFERENCE_SECONDS=10
-TTS_SHERPA_MODEL=models/sherpa-onnx/pocket-tts-int8-2026-01-26
-VOICE_AUDIO=voice/reference-clone.wav
-```
-
-`auto` and `piper` use the text-faithful Piper voice. Pocket cloning requires
-`TTS_ENGINE=sherpa_pocket`. Reference preparation keeps 250 ms before the first
-voiced frame; removing that guard can make Pocket drop or substitute words.
-Pocket generation also applies deterministic seed retries and rejects runaway
-audio before emitting PCM.
-
-The legacy Chatterbox adapter remains explicit-only. The installed
-Chatterbox/librosa/Numba stack failed real clone warmup with
-`no locator available`; it is not selected by `auto`.
+Piper is the only TTS backend. It loads one low-memory ONNX voice and streams
+audio without a cloning or reference-conditioning runtime.
 
 ## Install
 

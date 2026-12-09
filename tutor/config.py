@@ -37,14 +37,7 @@ class Settings:
     stt_language: str
     stt_fallback_language: str
     stt_max_new_tokens: int
-    tts_engine: str
     tts_voice_en: Path
-    tts_sherpa_model: Path
-    voice_audio: Path
-    tts_device: str
-    tts_cpu_threads: int
-    tts_num_steps: int
-    tts_max_reference_seconds: float
     data_dir: Path
     memory_db: Path
     history_limit: int = 6
@@ -87,17 +80,6 @@ class Settings:
             source.get(
                 "TTS_VOICE_EN",
                 "models/piper/en_US-lessac-medium.onnx",
-            ),
-        )
-        voice_audio = _resolve_path(
-            root,
-            source.get("VOICE_AUDIO", "voice/reference.wav"),
-        )
-        tts_sherpa_model = _resolve_path(
-            root,
-            source.get(
-                "TTS_SHERPA_MODEL",
-                "models/sherpa-onnx/pocket-tts-int8-2026-01-26",
             ),
         )
         memory_value = Path(source.get("MEMORY_DB", "companion_memory.db"))
@@ -171,16 +153,7 @@ class Settings:
                 source.get("STT_FALLBACK_LANGUAGE", "en")
             ),
             stt_max_new_tokens=int(source.get("STT_MAX_NEW_TOKENS", "96")),
-            tts_engine=_normalize_tts_engine(source.get("TTS_ENGINE", "auto")),
             tts_voice_en=tts_voice_en,
-            tts_sherpa_model=tts_sherpa_model,
-            voice_audio=voice_audio,
-            tts_device=source.get("TTS_DEVICE", "cpu").strip().lower(),
-            tts_cpu_threads=int(source.get("TTS_CPU_THREADS", "2")),
-            tts_num_steps=int(source.get("TTS_NUM_STEPS", "5")),
-            tts_max_reference_seconds=float(
-                source.get("TTS_MAX_REFERENCE_SECONDS", "10")
-            ),
             data_dir=data_dir,
             memory_db=memory_db,
             history_limit=int(source.get("HISTORY_LIMIT", "4")),
@@ -206,7 +179,6 @@ class Settings:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self.openvino_model_dir.parent.mkdir(parents=True, exist_ok=True)
         self.tts_voice_en.parent.mkdir(parents=True, exist_ok=True)
-        self.voice_audio.parent.mkdir(parents=True, exist_ok=True)
         with suppress(OSError):
             os.chmod(self.data_dir, 0o700)
 
@@ -258,17 +230,6 @@ def _normalize_companion_language(value: str) -> str:
     if normalized != "en":
         raise ValueError(
             "COMPANION_LANGUAGE currently supports only 'en' " f"(received {value!r})"
-        )
-    return normalized
-
-
-def _normalize_tts_engine(value: str) -> str:
-    normalized = value.strip().lower().replace("-", "_")
-    if normalized not in {"auto", "piper", "sherpa_pocket", "chatterbox_nano"}:
-        raise ValueError(
-            "TTS_ENGINE must be 'auto', 'piper', 'sherpa_pocket', or "
-            "'chatterbox_nano' "
-            f"(received {value!r})"
         )
     return normalized
 

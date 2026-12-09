@@ -120,10 +120,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Sentence splitting flushes on punctuation and final input boundaries.
 - Predominantly Vietnamese/Chinese text is suppressed from the English Piper
   stream while screen-only explanation prefixes remain excluded.
-- Sherpa Pocket cloned TTS reads the reference once, limits its conditioning
-  duration, retries runaway generation with bounded seeds, and emits the same
-  PCM16 contract as Piper.
-- Legacy Chatterbox remains unit-tested but is not selected automatically.
+- Piper is the only TTS adapter; it must preserve sentence-level streaming,
+  sample-rate propagation, serialized synthesis, and PCM16 framing.
 
 ### Cancellation And Barge-In
 

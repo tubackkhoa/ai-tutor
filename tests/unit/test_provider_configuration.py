@@ -10,18 +10,16 @@ from tutor.adapters.openai_compatible import (
 from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
 from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
 from tutor.adapters.stt.sherpa_onnx_moonshine import SherpaOnnxMoonshineSTT
-from tutor.adapters.tts.chatterbox_clone import ChatterboxClonedTTS
 from tutor.adapters.tts.piper import PiperTTS
-from tutor.adapters.tts.sherpa_pocket import SherpaPocketTTS
 from tutor.adapters.vision.ollama import OllamaVisionProvider
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
 
 
-def test_edge_runtime_defaults_to_sherpa_moonshine_with_piper_selected() -> None:
+def test_edge_runtime_defaults_to_moonshine_and_piper() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
-        env={"TTS_ENGINE": "piper"},
+        env={},
     )
 
     providers = build_local_providers(settings)
@@ -31,7 +29,6 @@ def test_edge_runtime_defaults_to_sherpa_moonshine_with_piper_selected() -> None
     assert settings.stt_compute_type == "int8"
     assert settings.companion_language == "en"
     assert settings.stt_language == "en"
-    assert settings.tts_engine == "piper"
     assert isinstance(providers.stt, SherpaOnnxMoonshineSTT)
     assert isinstance(providers.tts, PiperTTS)
 
@@ -62,60 +59,6 @@ def test_faster_whisper_stt_remains_selectable() -> None:
     providers = build_local_providers(settings)
 
     assert isinstance(providers.stt, FasterWhisperSTT)
-
-
-def test_chatterbox_cloned_tts_remains_selectable(tmp_path: Path) -> None:
-    reference = tmp_path / "reference.wav"
-    reference.write_bytes(b"voice")
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "TTS_ENGINE": "chatterbox_nano",
-            "VOICE_AUDIO": str(reference),
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.tts, ChatterboxClonedTTS)
-
-
-def test_sherpa_pocket_cloned_tts_is_explicit_only(tmp_path: Path) -> None:
-    reference = tmp_path / "reference.wav"
-    reference.write_bytes(b"voice")
-    model_dir = tmp_path / "pocket"
-    model_dir.mkdir()
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "TTS_ENGINE": "sherpa_pocket",
-            "VOICE_AUDIO": str(reference),
-            "TTS_SHERPA_MODEL": str(model_dir),
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.tts, SherpaPocketTTS)
-
-
-def test_tts_auto_uses_safe_piper(
-    tmp_path: Path,
-) -> None:
-    reference = tmp_path / "reference.wav"
-    reference.write_bytes(b"voice")
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "TTS_ENGINE": "auto",
-            "VOICE_AUDIO": str(reference),
-            "TTS_SHERPA_MODEL": str(tmp_path / "missing-pocket"),
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.tts, PiperTTS)
 
 
 def test_deepseek_openai_compatible_configuration() -> None:
@@ -209,12 +152,4 @@ def test_companion_language_is_english_only() -> None:
         Settings.from_env(
             root=Path(__file__).parents[2],
             env={"COMPANION_LANGUAGE": "vi"},
-        )
-
-
-def test_tts_engine_is_validated() -> None:
-    with pytest.raises(ValueError, match="TTS_ENGINE"):
-        Settings.from_env(
-            root=Path(__file__).parents[2],
-            env={"TTS_ENGINE": "unknown"},
         )

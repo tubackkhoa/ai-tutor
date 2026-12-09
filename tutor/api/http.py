@@ -25,8 +25,7 @@ async def health(request: Request) -> HealthResponse:
         stt_files_present = settings.openvino_model_dir.exists() and any(
             settings.openvino_model_dir.glob("*.xml")
         )
-    tts_model_path = getattr(providers.tts, "model_path", settings.tts_voice_en)
-    tts_files_present = tts_model_path.exists()
+    tts_files_present = settings.tts_voice_en.exists()
 
     return HealthResponse(
         ollama=llm_available,
