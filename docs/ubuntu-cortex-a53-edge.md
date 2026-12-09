@@ -103,6 +103,8 @@ and the 110M+ model can exceed comfortable 2 GB operation when Chromium,
 faster-whisper, and the OS are active. Use a prepared 5-30 second reference:
 
 ```bash
+sudo apt install -y git
+pip install -r requirements-cloning.txt
 python scripts/prepare_voice_reference.py
 ```
 
@@ -114,6 +116,11 @@ VOICE_AUDIO=voice/reference-clone.wav
 
 `auto` uses Chatterbox only when the optional package is installed and the
 prepared reference exists. Otherwise the device uses low-memory Piper.
+
+Use the Git-hosted Chatterbox package, not the old PyPI release, so the Nano
+checkpoint is available. Local smoke testing generated 24 kHz PCM through the
+cloned reference successfully. If the implicit Perth watermarker is missing,
+the adapter logs a warning and uses the library's in-memory dummy watermarker.
 
 ## Install
 

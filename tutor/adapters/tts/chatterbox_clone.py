@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import inspect
+import logging
+import os
 import threading
 import wave
 from collections.abc import Iterator
@@ -12,6 +14,7 @@ import numpy as np
 from tutor.domain.speech_text import clean_for_tts
 
 MAX_REFERENCE_SECONDS = 30
+logger = logging.getLogger(__name__)
 
 
 class ChatterboxClonedTTS:
@@ -74,7 +77,7 @@ class ChatterboxClonedTTS:
                 if "nano" in inspect.signature(model_class.from_pretrained).parameters:
                     options["nano"] = True
                 model = model_class.from_pretrained(**options)
-                model.prepare_conditionals(str(self._voice_audio))
+                _prepare_conditionals_float32(model, self._voice_audio)
                 self._model = model
         return self._model
 
@@ -95,6 +98,8 @@ class ChatterboxClonedTTS:
 
 
 def _load_model_class() -> Any:
+    os.environ.setdefault("NUMBA_DISABLE_JIT", "1")
+    _ensure_watermarker()
     try:
         from chatterbox.tts_turbo import ChatterboxTurboTTS
 
@@ -107,6 +112,18 @@ def _load_model_class() -> Any:
                 "Cloned TTS requires the optional 'chatterbox-tts' package."
             ) from exc
         return ChatterboxTTS
+
+
+def _ensure_watermarker() -> None:
+    import perth
+
+    if perth.PerthImplicitWatermarker is not None:
+        return
+    logger.warning(
+        "Perth implicit watermarker is unavailable; using in-memory dummy "
+        "watermarking for local Chatterbox TTS."
+    )
+    perth.PerthImplicitWatermarker = perth.DummyWatermarker
 
 
 def _validate_reference(path: Path) -> None:
@@ -122,3 +139,26 @@ def _validate_reference(path: Path) -> None:
             f"Voice reference is {duration:.1f}s; prepare a clean "
             f"{MAX_REFERENCE_SECONDS}s-or-shorter clip first."
         )
+
+
+def _prepare_conditionals_float32(model: Any, voice_audio: Path) -> None:
+    """Normalize newer librosa output to the float32 Chatterbox expects."""
+    import librosa
+
+    original_load = librosa.load
+    original_resample = librosa.resample
+
+    def load_float32(*args: Any, **kwargs: Any) -> tuple[np.ndarray, int]:
+        audio, sample_rate = original_load(*args, **kwargs)
+        return np.asarray(audio, dtype=np.float32), sample_rate
+
+    def resample_float32(*args: Any, **kwargs: Any) -> np.ndarray:
+        return np.asarray(original_resample(*args, **kwargs), dtype=np.float32)
+
+    librosa.load = load_float32
+    librosa.resample = resample_float32
+    try:
+        model.prepare_conditionals(str(voice_audio))
+    finally:
+        librosa.load = original_load
+        librosa.resample = original_resample

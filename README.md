@@ -108,6 +108,7 @@ Chatterbox zero-shot cloning can use `voice/reference.wav`, but is experimental
 on the 2 GB target:
 
 ```bash
+sudo apt install -y git
 pip install -r requirements-cloning.txt
 python scripts/prepare_voice_reference.py
 ```
@@ -120,10 +121,15 @@ TTS_DEVICE=cpu
 VOICE_AUDIO=voice/reference-clone.wav
 ```
 
-`auto` selects cloned TTS when `chatterbox-tts` is installed and
+`auto` selects cloned TTS when upstream `chatterbox-tts` is installed and
 `VOICE_AUDIO` exists; otherwise it falls back to Piper. Use
 `TTS_ENGINE=chatterbox_nano` to require cloning or `TTS_ENGINE=piper` to force
 Piper.
+
+The cloning dependency must come from upstream Git because the current PyPI
+release does not expose the Nano model. The adapter requests `nano=True`,
+normalizes reference audio to float32, and uses a local dummy watermarker only
+when `resemble-perth` cannot load its implicit implementation.
 
 The original `voice/reference.wav` is 10 minutes long. The preparation script
 creates a clean 15-second, mono, 24 kHz reference. Cloning is TTS only; it does

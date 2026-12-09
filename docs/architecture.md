@@ -254,6 +254,9 @@ WebSocket API translates those events into the wire format.
 - `TTS_VOICE_EN` selects the single Piper English voice.
 - `TTS_ENGINE=auto` selects optional zero-shot cloning from `VOICE_AUDIO` when
   `chatterbox-tts` is installed, otherwise it falls back to low-memory Piper.
+- Cloned TTS requests the Chatterbox Nano checkpoint, normalizes reference
+  audio to float32 for newer librosa packages, and uses a guarded dummy
+  watermarker when the optional Perth implementation is unavailable.
 
 ## General Behavior Orchestration
 

@@ -1,2 +1,2 @@
 -r requirements.txt
-chatterbox-tts>=1.3
+chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git
