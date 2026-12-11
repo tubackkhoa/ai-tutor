@@ -30,6 +30,7 @@ def main() -> int:
 
     print(f"model={settings.stt_model}")
     print("engine=pipecat_whisper")
+    print(f"compute_type={settings.stt_compute_type}")
     print(f"language={settings.stt_language}")
     print(f"load_seconds={load_seconds:.3f}")
     print(f"inference_seconds={inference_seconds:.3f}")

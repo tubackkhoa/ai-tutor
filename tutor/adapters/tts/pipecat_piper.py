@@ -28,7 +28,8 @@ class PipecatPiperTTS:
         self._load_locks: dict[SupportedLanguage, threading.Lock] = {
             language: threading.Lock() for language in voices
         }
-        self._sample_rate = _shared_sample_rate(voices)
+        self._sample_lock = threading.Lock()
+        self._sample_rate: int | None = None
 
     @property
     def name(self) -> str:
@@ -36,6 +37,10 @@ class PipecatPiperTTS:
 
     @property
     def sample_rate(self) -> int:
+        if self._sample_rate is None:
+            with self._sample_lock:
+                if self._sample_rate is None:
+                    self._sample_rate = _shared_sample_rate(self._voices)
         return self._sample_rate
 
     def warmup(self) -> None:
@@ -68,9 +73,9 @@ class PipecatPiperTTS:
             if existing is None:
                 path = self._voices[language]
                 existing = (
-                    self._service_factory(language, path, self._sample_rate)
+                    self._service_factory(language, path, self.sample_rate)
                     if self._service_factory is not None
-                    else self._create_service(language, path, self._sample_rate)
+                    else self._create_service(language, path, self.sample_rate)
                 )
                 self._services[language] = existing
         return existing

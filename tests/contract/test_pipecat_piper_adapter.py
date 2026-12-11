@@ -44,7 +44,7 @@ def test_pipecat_piper_routes_english_and_vietnamese_voices(
 
     adapter = PipecatPiperTTS(
         voices={
-            "en": _voice(tmp_path, "en_US-lessac-medium"),
+            "en": _voice(tmp_path, "en_US-lessac-high"),
             "vi": _voice(tmp_path, "vi_VN-vais1000-medium"),
         },
         service_factory=factory,
@@ -62,7 +62,7 @@ def test_pipecat_piper_surfaces_service_errors(tmp_path: Path) -> None:
 
     adapter = PipecatPiperTTS(
         voices={
-            "en": _voice(tmp_path, "en_US-lessac-medium"),
+            "en": _voice(tmp_path, "en_US-lessac-high"),
             "vi": _voice(tmp_path, "vi_VN-vais1000-medium"),
         },
         service_factory=lambda *_: FakeService(),
@@ -73,10 +73,12 @@ def test_pipecat_piper_surfaces_service_errors(tmp_path: Path) -> None:
 
 
 def test_pipecat_piper_requires_one_stream_sample_rate(tmp_path: Path) -> None:
+    adapter = PipecatPiperTTS(
+        voices={
+            "en": _voice(tmp_path, "en_US-lessac-high", 22_050),
+            "vi": _voice(tmp_path, "vi_VN-vais1000-medium", 24_000),
+        }
+    )
+
     with pytest.raises(ValueError, match="share one output sample rate"):
-        PipecatPiperTTS(
-            voices={
-                "en": _voice(tmp_path, "en_US-lessac-medium", 22_050),
-                "vi": _voice(tmp_path, "vi_VN-vais1000-medium", 24_000),
-            }
-        )
+        _ = adapter.sample_rate

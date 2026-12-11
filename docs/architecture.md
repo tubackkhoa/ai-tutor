@@ -21,7 +21,7 @@ Browser text / microphone / image / Camera Ready / Live Vision
   -> /ws/turn validated config and optional 16 kHz mono PCM16 WAV
   -> PipecatWhisperSTT
        -> Pipecat WhisperSTTService
-       -> multilingual Faster Whisper small INT8, local CPU
+       -> multilingual Faster Whisper large-v3 float32, local CPU
   -> normalize transcript
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
@@ -154,7 +154,9 @@ audio from escaping the turn.
 - `PipecatWhisperSTT` lazily constructs `WhisperSTTService`.
 - The model directory must be a multilingual CTranslate2 model. English-only
   `.en` models are invalid for Vietnamese.
-- Default: `models/faster-whisper/small`, INT8.
+- Default: `models/faster-whisper/large-v3`, `float32`.
+- `int8_float32` is the practical high-quality fallback; `int8` trades more
+  accuracy for lower memory and latency.
 - Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.
 - `STT_LANGUAGE=auto` lets Whisper detect English/Vietnamese per turn.
 - Pipecat `ErrorFrame` values become provider-neutral errors.
@@ -165,7 +167,7 @@ audio from escaping the turn.
 
 - `PipecatPiperTTS` lazily creates one `PiperTTSService` per language and caches
   both voices.
-- English voice: `en_US-lessac-medium`.
+- English voice: `en_US-lessac-high`.
 - Vietnamese voice: `vi_VN-vais1000-medium`.
 - Voice selection is deterministic from the completed sentence text.
 - Every completed sentence is synthesized independently, preserving
@@ -244,8 +246,9 @@ Preserved:
 | Decision | Rationale |
 |----------|-----------|
 | Use Pipecat local Whisper/Piper services | Removes duplicate speech runtimes while retaining a provider-neutral application boundary |
-| Use multilingual Whisper small by default | Stronger English/Vietnamese quality than the former English Base model |
-| Keep Base as documented 2 GB fallback | Allows measured memory/latency tradeoff on Cortex-A53 |
+| Use multilingual Whisper large-v3 with float32 by default | Maximizes English/Vietnamese transcription accuracy |
+| Keep int8_float32 and Base as documented fallbacks | Allows measured memory/latency tradeoff when full precision is impractical |
+| Use English high + Vietnamese medium Piper | High English quality and the best available official Vietnamese Piper voice |
 | Cache one Piper service per language | Removes voice-switch load stalls without duplicating models per request |
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |
 | Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |

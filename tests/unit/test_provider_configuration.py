@@ -21,11 +21,13 @@ def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
     providers = build_local_providers(settings)
 
     assert settings.stt_model == (
-        Path(__file__).parents[2] / "models/faster-whisper/small"
+        Path(__file__).parents[2] / "models/faster-whisper/large-v3"
     )
-    assert settings.stt_compute_type == "int8"
+    assert settings.stt_compute_type == "float32"
     assert settings.default_language == "en"
     assert settings.stt_language == "auto"
+    assert settings.tts_voice_en.name == "en_US-lessac-high.onnx"
+    assert settings.tts_voice_vi.name == "vi_VN-vais1000-medium.onnx"
     assert isinstance(providers.stt, PipecatWhisperSTT)
     assert isinstance(providers.tts, PipecatPiperTTS)
 
@@ -70,6 +72,14 @@ def test_unsupported_stt_language_is_rejected() -> None:
         Settings.from_env(
             root=Path(__file__).parents[2],
             env={"STT_LANGUAGE": "th"},
+        )
+
+
+def test_stt_compute_type_is_validated() -> None:
+    with pytest.raises(ValueError, match="STT_COMPUTE_TYPE"):
+        Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"STT_COMPUTE_TYPE": "float16"},
         )
 
 

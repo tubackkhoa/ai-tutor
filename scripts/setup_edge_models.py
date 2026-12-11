@@ -9,7 +9,7 @@ from huggingface_hub import snapshot_download
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = PROJECT_ROOT / "models"
-FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "small"
+FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "large-v3"
 PIPER_DIR = MODELS_DIR / "piper"
 
 
@@ -21,10 +21,10 @@ def main() -> int:
     PIPER_DIR.mkdir(parents=True, exist_ok=True)
 
     snapshot_download(
-        repo_id="Systran/faster-whisper-small",
+        repo_id="Systran/faster-whisper-large-v3",
         local_dir=FASTER_WHISPER_DIR,
     )
-    for voice in ("en_US-lessac-medium", "vi_VN-vais1000-medium"):
+    for voice in ("en_US-lessac-high", "vi_VN-vais1000-medium"):
         subprocess.run(
             [
                 sys.executable,
@@ -40,7 +40,7 @@ def main() -> int:
         FASTER_WHISPER_DIR / "model.bin",
         FASTER_WHISPER_DIR / "config.json",
         FASTER_WHISPER_DIR / "tokenizer.json",
-        PIPER_DIR / "en_US-lessac-medium.onnx",
+        PIPER_DIR / "en_US-lessac-high.onnx",
         PIPER_DIR / "vi_VN-vais1000-medium.onnx",
     )
     missing = [str(path) for path in required if not path.exists()]

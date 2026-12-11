@@ -59,7 +59,7 @@ class Settings:
             root,
             source.get(
                 "TTS_VOICE_EN",
-                "models/piper/en_US-lessac-medium.onnx",
+                "models/piper/en_US-lessac-high.onnx",
             ),
         )
         tts_voice_vi = _resolve_path(
@@ -110,10 +110,12 @@ class Settings:
                 root,
                 source.get(
                     "STT_MODEL",
-                    "models/faster-whisper/small",
+                    "models/faster-whisper/large-v3",
                 ),
             ),
-            stt_compute_type=source.get("STT_COMPUTE_TYPE", "int8").strip().lower(),
+            stt_compute_type=_normalize_compute_type(
+                source.get("STT_COMPUTE_TYPE", "float32")
+            ),
             stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
             tts_voice_en=tts_voice_en,
             tts_voice_vi=tts_voice_vi,
@@ -176,6 +178,16 @@ def _normalize_stt_language(value: str) -> str:
     raise ValueError(
         "STT_LANGUAGE must be 'auto', 'en', or 'vi' " f"(received {value!r})"
     )
+
+
+def _normalize_compute_type(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized not in {"float32", "int8_float32", "int8"}:
+        raise ValueError(
+            "STT_COMPUTE_TYPE must be 'float32', 'int8_float32', or 'int8' "
+            f"(received {value!r})"
+        )
+    return normalized
 
 
 def _normalize_default_language(value: str) -> str:
