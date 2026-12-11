@@ -308,7 +308,8 @@ export class TutorView {
     } else {
       this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-listening';
-      this.recordLabel.textContent = 'Phiên đang bật · Hãy nói tiếng Anh';
+      this.recordLabel.textContent =
+        'Phiên đang bật · Hãy nói tiếng Anh hoặc tiếng Việt';
       this.recordHint.textContent =
         'Nhấn nút tròn bất kỳ lúc nào để kết thúc phiên';
       this.sendNowBtn.disabled = true;

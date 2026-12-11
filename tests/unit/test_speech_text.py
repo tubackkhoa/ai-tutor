@@ -3,6 +3,7 @@ from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
     normalize_transcript,
+    speech_language,
 )
 
 
@@ -18,8 +19,19 @@ def test_extract_speech_skips_explanation_lines() -> None:
     assert extract_speech_for_tts(text) == "Hello! How are you?"
 
 
-def test_clean_for_tts_blocks_non_english_speech() -> None:
-    assert clean_for_tts("Xin chào! Tôi thích trà xanh.") == ""
+def test_clean_for_tts_preserves_vietnamese_speech() -> None:
+    assert clean_for_tts("Xin chào! Tôi thích trà xanh.") == (
+        "Xin chào! Tôi thích trà xanh."
+    )
+
+
+def test_speech_language_routes_piper_voice() -> None:
+    assert speech_language("Xin chào, hôm nay bạn khỏe không?") == "vi"
+    assert speech_language("Hello, how are you today?") == "en"
+
+
+def test_clean_for_tts_blocks_unsupported_scripts() -> None:
+    assert clean_for_tts("你好，今天好吗？") == ""
 
 
 def test_normalize_transcript_collapses_decoder_punctuation_loop() -> None:

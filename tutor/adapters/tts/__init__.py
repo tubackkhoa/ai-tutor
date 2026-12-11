@@ -1,3 +1,3 @@
-from tutor.adapters.tts.piper import PiperTTS
+from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 
-__all__ = ["PiperTTS"]
+__all__ = ["PipecatPiperTTS"]

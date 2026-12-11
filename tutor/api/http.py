@@ -19,22 +19,19 @@ async def health(request: Request) -> HealthResponse:
     providers = request.app.state.providers
     llm_available = await providers.llm.is_available()
     startup_errors = getattr(providers, "startup_errors", {})
-    if settings.stt_engine == "faster_whisper":
-        stt_files_present = (settings.project_root / settings.stt_model).exists()
-    else:
-        stt_files_present = settings.openvino_model_dir.exists() and any(
-            settings.openvino_model_dir.glob("*.xml")
-        )
-    tts_files_present = settings.tts_voice_en.exists()
+    stt_files_present = settings.stt_model.exists()
+    tts_files_present = (
+        settings.tts_voice_en.exists() and settings.tts_voice_vi.exists()
+    )
 
     return HealthResponse(
         ollama=llm_available,
         llm=llm_available,
-        llm_provider=settings.llm_provider,
+        llm_provider="deepseek",
         llm_model=providers.llm.name,
         vision_available=await providers.vision.is_available(),
         voice_files_present=tts_files_present and "tts" not in startup_errors,
-        stt_model=settings.stt_model,
+        stt_model=str(settings.stt_model),
         stt_available=stt_files_present and "stt" not in startup_errors,
         stt_error=startup_errors.get("stt"),
         tts_model=providers.tts.name,

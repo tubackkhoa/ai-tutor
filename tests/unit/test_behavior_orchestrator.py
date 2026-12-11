@@ -71,7 +71,7 @@ def test_learning_turn_activates_extension_synergy() -> None:
     assert plan.decision.synergy_enabled is True
 
 
-def test_english_only_mode_overrides_vietnamese_input_language() -> None:
+def test_vietnamese_input_selects_vietnamese_response_language() -> None:
     plan = _orchestrator().plan(
         "Con muốn học cách phát âm từ này.",
         attachments=[],
@@ -79,5 +79,17 @@ def test_english_only_mode_overrides_vietnamese_input_language() -> None:
         has_live_context=False,
     )
 
+    assert plan.decision.response_language == "vi"
+    assert "Respond in natural Vietnamese" in plan.decision.guidance
+
+
+def test_english_input_selects_english_response_language() -> None:
+    plan = _orchestrator().plan(
+        "Can we build a paper rocket together?",
+        attachments=[],
+        camera_mode="off",
+        has_live_context=False,
+    )
+
     assert plan.decision.response_language == "en"
-    assert "Respond in English" in plan.decision.guidance
+    assert "Respond in natural English" in plan.decision.guidance

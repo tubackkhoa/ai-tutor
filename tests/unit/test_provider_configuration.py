@@ -2,20 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from tutor.adapters.llm.ollama import OllamaChatModel
 from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
-from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
-from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
-from tutor.adapters.tts.piper import PiperTTS
-from tutor.adapters.vision.ollama import OllamaVisionProvider
+from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
+from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
 
 
-def test_edge_runtime_defaults_to_whisper_base_en_and_piper() -> None:
+def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={},
@@ -23,118 +20,63 @@ def test_edge_runtime_defaults_to_whisper_base_en_and_piper() -> None:
 
     providers = build_local_providers(settings)
 
-    assert settings.stt_engine == "faster_whisper"
-    assert settings.stt_model == "models/faster-whisper/base.en"
+    assert settings.stt_model == (
+        Path(__file__).parents[2] / "models/faster-whisper/small"
+    )
     assert settings.stt_compute_type == "int8"
-    assert settings.companion_language == "en"
-    assert settings.stt_language == "en"
-    assert isinstance(providers.stt, FasterWhisperSTT)
-    assert isinstance(providers.tts, PiperTTS)
+    assert settings.default_language == "en"
+    assert settings.stt_language == "auto"
+    assert isinstance(providers.stt, PipecatWhisperSTT)
+    assert isinstance(providers.tts, PipecatPiperTTS)
 
 
-def test_openvino_stt_remains_selectable() -> None:
+def test_deepseek_flash_is_the_only_llm_backend() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
-            "STT_ENGINE": "openvino",
-            "STT_MODEL": "OpenVINO/whisper-base-int8-ov",
+            "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
+            "DEEPSEEK_MODEL": "deepseek-flash",
+            "DEEPSEEK_API_KEY": "secret",
         },
     )
 
     providers = build_local_providers(settings)
 
-    assert isinstance(providers.stt, OpenVINOWhisperSTT)
-
-
-def test_deepseek_openai_compatible_configuration() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "LLM_PROVIDER": "openai-compatible",
-            "LLM_BASE_URL": "https://api.deepseek.com",
-            "LLM_MODEL": "deepseek-flash",
-            "LLM_API_KEY": "secret",
-            "VISION_PROVIDER": "ollama",
-            "VISION_MODEL": "vision-model",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert settings.llm_provider == "openai_compatible"
-    assert settings.llm_model == "deepseek-flash"
+    assert settings.deepseek_model == "deepseek-flash"
     assert isinstance(providers.llm, OpenAICompatibleChatModel)
-    assert isinstance(providers.vision, OllamaVisionProvider)
-
-
-def test_ollama_can_be_selected_for_lan_inference() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "LLM_PROVIDER": "ollama",
-            "LLM_BASE_URL": "http://192.168.1.10:11434",
-            "LLM_MODEL": "small-model",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert isinstance(providers.llm, OllamaChatModel)
-
-
-def test_deepseek_vision_model_selects_openai_compatible_provider() -> None:
-    settings = Settings.from_env(
-        root=Path(__file__).parents[2],
-        env={
-            "LLM_PROVIDER": "deepseek",
-            "LLM_BASE_URL": "https://api.deepseek.com",
-            "LLM_API_KEY": "secret",
-            "VISION_MODEL": "deepseek-flash",
-        },
-    )
-
-    providers = build_local_providers(settings)
-
-    assert settings.vision_provider == "openai_compatible"
     assert isinstance(providers.vision, OpenAICompatibleVisionProvider)
+    assert providers.vision.name == "deepseek-flash"
 
 
-def test_unsupported_provider_is_rejected() -> None:
-    with pytest.raises(ValueError, match="Provider must be"):
+def test_non_deepseek_model_is_rejected() -> None:
+    with pytest.raises(ValueError, match="deepseek-flash"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={"LLM_PROVIDER": "unknown"},
+            env={"DEEPSEEK_MODEL": "qwen3.5:4b"},
         )
 
 
-def test_stt_language_is_limited_to_english() -> None:
-    for language in ("auto", "vi", "th"):
-        with pytest.raises(ValueError, match="STT_LANGUAGE must be"):
-            Settings.from_env(
-                root=Path(__file__).parents[2],
-                env={"STT_LANGUAGE": language},
-            )
+def test_stt_auto_english_and_vietnamese_are_supported() -> None:
+    for language in ("auto", "en", "vi"):
+        settings = Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"STT_LANGUAGE": language},
+        )
+        assert settings.stt_language == language
 
 
-def test_stt_fallback_language_cannot_be_auto() -> None:
-    with pytest.raises(ValueError, match="STT_FALLBACK_LANGUAGE"):
+def test_unsupported_stt_language_is_rejected() -> None:
+    with pytest.raises(ValueError, match="STT_LANGUAGE"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={"STT_FALLBACK_LANGUAGE": "auto"},
+            env={"STT_LANGUAGE": "th"},
         )
 
 
-def test_stt_engine_is_validated() -> None:
-    with pytest.raises(ValueError, match="STT_ENGINE"):
-        Settings.from_env(
+def test_companion_default_language_supports_bilingual_mode() -> None:
+    for configured, expected in (("auto", "en"), ("en", "en"), ("vi", "vi")):
+        settings = Settings.from_env(
             root=Path(__file__).parents[2],
-            env={"STT_ENGINE": "unknown"},
+            env={"COMPANION_LANGUAGE": configured},
         )
-
-
-def test_companion_language_is_english_only() -> None:
-    with pytest.raises(ValueError, match="COMPANION_LANGUAGE"):
-        Settings.from_env(
-            root=Path(__file__).parents[2],
-            env={"COMPANION_LANGUAGE": "vi"},
-        )
+        assert settings.default_language == expected

@@ -1,6 +1,6 @@
 # Ubuntu ARM64 / Cortex-A53 Edge Deployment
 
-Status: target deployment profile, 2026-12-09
+Status: Pipecat bilingual profile, 2026-12-11
 
 ## Target Hardware
 
@@ -13,99 +13,112 @@ Status: target deployment profile, 2026-12-09
 - OS: Ubuntu ARM64
 - Browser: Chromium/kiosk mode
 
-## Architecture Decision
+## Runtime Components
 
-The device runs these components locally:
+Local:
 
 - FastAPI and one Uvicorn worker;
-- Chromium with the browser VAD and WebSocket client;
-- faster-whisper Base English INT8 for speech recognition;
-- OpenVINO Whisper as an optional benchmark/runtime alternative;
-- Piper ONNX for English speech synthesis;
-- SQLite for long-term memory;
-- PyAV/libav for in-process browser-audio fallback normalization;
+- Chromium browser VAD, microphone capture, and PCM playback;
+- Pipecat `WhisperSTTService` with multilingual Faster Whisper INT8;
+- Pipecat `PiperTTSService` with cached English and Vietnamese voices;
+- PyAV/libav for non-contract audio normalization;
+- SQLite long-term memory.
 
-Reasoning and vision run through a remote or LAN OpenAI-compatible service.
-A local 3B vision model and a local multi-billion-parameter chat model are not
-viable on 2 GB RAM.
+Remote:
 
-## Memory Budget
+- DeepSeek Flash for text and image reasoning.
 
-Approximate steady-state targets:
+The device does not run a local reasoning or vision model.
 
-| Component | Target memory |
-|-----------|---------------|
-| Ubuntu and services | 350-500 MB |
-| Chromium kiosk | 300-500 MB |
-| Python API | 100-180 MB |
-| faster-whisper Base English INT8 | 300-450 MB |
-| Piper voice | 50-120 MB |
-| SQLite and buffers | 20-80 MB |
+## Speech Models
 
-Run only one Uvicorn worker. Live Vision defaults to a 15-second interval to
-avoid sustained CPU and network load.
-
-## Models
-
-Default speech recognition:
+Default recognition model:
 
 ```text
-faster-whisper-base.en
+Systran/faster-whisper-small
+models/faster-whisper/small
 ```
 
 Configuration:
 
 ```dotenv
-STT_ENGINE=faster_whisper
-STT_MODEL=models/faster-whisper/base.en
-STT_CPU_THREADS=3
+STT_MODEL=models/faster-whisper/small
+STT_COMPUTE_TYPE=int8
+STT_LANGUAGE=auto
 ```
 
-Optional OpenVINO benchmark model:
+This is multilingual and supports both English and Vietnamese. English-only
+`.en` models must not be used for the bilingual build.
 
-```text
-OpenVINO/whisper-base-int8-ov
+The `small` model is the quality-first default. On a 2 GB device, measure peak
+RSS beside Chromium. If the device cannot sustain the memory and latency target,
+download and benchmark the multilingual Base model:
+
+```bash
+hf download Systran/faster-whisper-base \
+  --local-dir models/faster-whisper/base
 ```
 
-faster-whisper Base English is the default because it preserved short, noisy,
-and longer English turns better than Moonshine Tiny/Base. Parakeet 0.6B was
-more accurate on some samples but consumed 1.15-1.27 GB process RSS, which is
-unsafe beside Chromium on a 2 GB device. The target Cortex-A53 still needs its
-own smoke benchmark.
-
-For OpenVINO benchmarking:
+Then set:
 
 ```dotenv
-STT_ENGINE=openvino
-STT_MODEL=OpenVINO/whisper-base-int8-ov
-OPENVINO_MODEL_DIR=models/openvino/whisper-base-int8-ov
+STT_MODEL=models/faster-whisper/base
 ```
 
-The companion is English-only:
+Keep `STT_LANGUAGE=auto`; provider selection and application code do not change.
+
+## Voices
 
 ```dotenv
-COMPANION_LANGUAGE=en
-STT_LANGUAGE=en
-STT_FALLBACK_LANGUAGE=en
+TTS_VOICE_EN=models/piper/en_US-lessac-medium.onnx
+TTS_VOICE_VI=models/piper/vi_VN-vais1000-medium.onnx
 ```
 
-This prevents auto-detection from routing Vietnamese speech to Chinese and
-prevents the English Piper voice from speaking Vietnamese output.
+Both bundled medium voices use 22.05 kHz. The adapter rejects mismatched voice
+sample rates because the WebSocket response advertises one rate for all chunks.
 
-Whisper decoder loops are bounded with greedy temperature, a repetition
-penalty, `no_repeat_ngram_size=3`, and `STT_MAX_NEW_TOKENS=96`. Transcript
-normalization also collapses repeated punctuation and repeated words before
-the text enters conversation memory or the LLM request.
+The Pipecat adapter loads each voice lazily and caches both services. Warmup
+loads both local voices so `/api/health` can report voice failures at startup.
 
-Speech synthesis:
+## Approximate Memory Budget
 
-```text
-en_US-lessac-medium
-vi_VN-vais1000-medium
+Exact Cortex-A53 use must be measured. Reference targets:
+
+| Component | Target |
+|-----------|--------|
+| Ubuntu and services | 350-500 MB |
+| Chromium kiosk | 300-500 MB |
+| Python API | 120-220 MB |
+| multilingual Whisper small INT8 | 500-900 MB |
+| two cached medium Piper voices | 100-180 MB |
+| SQLite and buffers | 20-80 MB |
+
+The upper end exceeds a comfortable 2 GB budget. Use the multilingual Base
+fallback if measurement shows Chromium or the OS approaching memory pressure.
+Run one Uvicorn worker and keep Live Vision off by default when memory is tight.
+
+## Language Policy
+
+```dotenv
+COMPANION_LANGUAGE=auto
+STT_LANGUAGE=auto
 ```
 
-Piper is the only TTS backend. It loads one low-memory ONNX voice and streams
-audio without a cloning or reference-conditioning runtime.
+The model detects speech language per turn. DORA mirrors the dominant language
+of the user's text in English or Vietnamese. `COMPANION_LANGUAGE=en` or `vi`
+changes only the fallback for ambiguous input, not the languages accepted.
+
+## DeepSeek Configuration
+
+```dotenv
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_API_KEY=your_deepseek_api_key
+DEEPSEEK_THINKING_MODE=disabled
+```
+
+Only `deepseek-flash` is accepted. The text and vision adapters share this
+configuration. API keys must never be logged, returned, or committed.
 
 ## Install
 
@@ -114,7 +127,7 @@ cd /opt/dora/ai_tutor
 ./deploy/install-ubuntu-arm64.sh
 ```
 
-Edit `.env` and provide the remote LLM/Vision endpoint and API key. Then:
+Edit `.env` and provide the DeepSeek key. Then:
 
 ```bash
 .venv/bin/python -m uvicorn app:app \
@@ -130,63 +143,82 @@ Open:
 http://127.0.0.1:8000
 ```
 
-For kiosk mode:
+Kiosk:
 
 ```bash
 ./deploy/run-kiosk.sh
 ```
 
-The included systemd unit assumes `/opt/dora/ai_tutor` and a `dora` service
-account.
+## Audio Contract
 
-## Camera And Screen
+Browser microphone to server:
 
-The 5 MP camera stream is reduced in the browser:
+- 16 kHz;
+- mono;
+- little-endian PCM16;
+- WAV container;
+- 16 kHz path bypasses decode/resample.
 
-- Camera Ready: longest edge 960 px;
-- Live Vision: longest edge 768 px;
-- uploaded source image: longest edge 1280 px;
-- output attachment: JPEG, at most 4 MB.
+Server to browser:
 
-The UI includes a compact layout for 1024 x 600 screens. The screen and touch
-input are provided by Chromium; the application does not access framebuffer
-devices directly.
+- `tts_start.sample_rate` before the first audio byte;
+- raw little-endian PCM16;
+- no WAV header after `tts_start`.
 
-## Hardware Not Controlled By This Application
+The browser schedules each chunk through Web Audio. Barge-in and stop-audio
+invalidate the current socket and scheduled sources.
 
-The current codebase controls camera, microphone, speaker, UI, and compute
-providers. It does not expose a motor, light, battery, charging-state, fall
-detection, or obstacle-avoidance driver. Those require a board-specific GPIO,
-I2C, UART, or MCU adapter and should not be simulated.
+## Validation
 
-## Validation On Target Hardware
-
-1. Confirm `python -c "import faster_whisper"` succeeds for the default engine.
-   When benchmarking OpenVINO instead, confirm `openvino_genai` imports.
-2. Run a five-second 16 kHz English WAV through the selected STT engine:
+1. Confirm the installed Pipecat services import:
 
 ```bash
-python scripts/check_stt.py /tmp/stt.wav
+python -c "from pipecat.services.whisper.stt import WhisperSTTService; \
+from pipecat.services.piper.tts import PiperTTSService"
 ```
 
-The 16 kHz WAV is passed directly to the selected STT adapter as a waveform.
-The script reports model load time, inference time, and process peak RSS so the
-result can be compared with the benchmark record.
-For faster-whisper this avoids its internal
-`av.open(..., metadata_errors=...)` path.
+2. Run a five-second English WAV:
 
-3. Confirm first Piper PCM chunk and sample rate.
-4. Open Chromium at 1024 x 600 and verify no clipped primary controls.
-5. Verify camera/microphone permission and immediate off controls.
-6. Measure CPU, RAM, first transcript, and first audio latency.
-7. Verify remote-provider failure returns a typed error without hanging.
+```bash
+python scripts/check_stt.py /tmp/speech_en.wav
+```
 
-If the backend starts but speech recognition fails, check:
+3. Run a Vietnamese WAV with the same model:
+
+```bash
+python scripts/check_stt.py /tmp/speech_vi.wav
+```
+
+The script reports load time, inference time, peak RSS, detected configuration,
+and transcript. It uses the real Pipecat service.
+
+4. Confirm Piper first chunk and sample rate for both languages.
+5. Open Chromium at 1024 x 600 and check touch controls and audio unlock.
+6. Verify microphone/camera permission and immediate off controls.
+7. Verify stop-audio and barge-in.
+8. Verify DeepSeek failures return a typed error without hanging the socket.
+
+Check health:
 
 ```bash
 curl -s http://127.0.0.1:8000/api/health | python -m json.tool
 ```
 
-`stt_available` must be `true` and `stt_error` must be `null`. OpenVINO/Piper
-warm-up failures no longer stop the web UI from starting, so this endpoint
-remains available for diagnosis.
+Required fields:
+
+- `stt_available=true` and `stt_error=null`;
+- `voice_files_present=true`;
+- `llm_provider=deepseek`;
+- `llm_model=deepseek-flash`.
+
+## Release Measurements
+
+Record:
+
+- Whisper model load and warmup;
+- English and Vietnamese transcript latency;
+- first DeepSeek text delta;
+- first Piper PCM chunk;
+- barge-in to silence;
+- idle and active RSS;
+- successful microphone, camera, and speaker session in kiosk mode.

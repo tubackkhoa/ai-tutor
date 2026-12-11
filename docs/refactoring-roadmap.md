@@ -1,6 +1,6 @@
 # Incremental Refactoring Roadmap
 
-Status: Ubuntu ARM64 edge runtime complete, 2026-12-09
+Status: Pipecat bilingual runtime complete, 2026-12-11
 
 The user approved the modularization and companion expansion. The voice tutor,
 camera/vision orchestration, long-term memory, text/image input, and privacy
@@ -26,7 +26,7 @@ Completed:
 - Added Python unit, adapter-contract, and WebSocket integration tests.
 - Added Node tests for WAV encoding, downsampling, VAD commit, and barge-in.
 - Added static-shell serving tests.
-- Corrected runtime documentation and example Ollama model configuration.
+- Corrected runtime documentation and provider configuration.
 
 Remaining:
 
@@ -35,7 +35,7 @@ Remaining:
 
 Exit criteria:
 
-- Tests load no OpenVINO model and need no running Ollama instance.
+- Tests load no speech model and make no DeepSeek request.
 - Existing APIs and event ordering are asserted.
 - A real Ubuntu ARM64 smoke test passes before any behavior-sensitive move.
 
@@ -61,7 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap PyAV, selected STT engines, Ollama, and Piper in adapters.
+- Wrap PyAV and selected speech/LLM providers in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.
@@ -69,7 +69,8 @@ Goal: make providers replaceable and adapters independently testable.
 Exit criteria:
 
 - Contract tests use deterministic fakes.
-- Swapping Ollama, STT, or TTS requires no application or API edits.
+- Swapping Pipecat STT, TTS, or the DeepSeek HTTP adapter requires no application
+  or API edits.
 - The existing health payload and startup behavior are preserved.
 
 ## Priority 3: Turn Application Service — Complete
@@ -149,22 +150,33 @@ Goal: improve robustness after boundaries are stable.
 - Local vision provider, live selected-frame observations, and no-fabrication errors.
 - SQLite long-term memory with semantic retrieval, deduplication, expiry, privacy filtering, and CRUD.
 
-## Priority 8: OpenAI-Compatible Providers — Complete
+## Priority 8: DeepSeek Providers — Superseded
 
 - Added standalone text and vision adapters for bearer-authenticated Chat Completions.
 - Parse standard SSE `chat.completion.chunk` content without exposing reasoning fields.
-- Added `LLM_PROVIDER` / `VISION_PROVIDER` configuration with Ollama defaults.
-- Added a documented `deepseek-flash` configuration path.
-- Preserved the same application service, WebSocket contract, memory, and frontend behavior.
+- Added OpenAI-compatible text/vision adapters.
+- Later removed provider switching and all Ollama adapters.
+- `deepseek-flash` is now the only accepted model for text and image calls.
 
 ## Priority 9: Hardware And Release Hardening — Next
 
 - Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
-- Verify configured local/OpenAI-compatible text and vision models with real requests.
+- Verify DeepSeek Flash text and vision requests with real credentials.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
-- Benchmark faster-whisper Base English on the real Cortex-A53 and confirm
-  short-utterance latency and peak memory.
+- Benchmark Pipecat multilingual Whisper small and Base on the real Cortex-A53
+  for English and Vietnamese, then choose the safe quality/memory default.
 - Pin dependencies and add CI for Python/Node suites.
+
+## Priority 10: Pipecat Bilingual Voice Migration — Complete
+
+- Moved local Whisper and Piper execution behind Pipecat services.
+- Replaced the English-only Base model with multilingual Whisper small.
+- Added deterministic English/Vietnamese response and voice routing.
+- Cached both Piper medium voices and enforced one stream sample rate.
+- Removed custom Whisper, OpenVINO, Piper, and Ollama adapters.
+- Preserved `/ws/turn`, event ordering, PCM16 framing, vision, memory, and
+  cancellation contracts.
+- Verified real local English/Vietnamese STT and TTS on the reference machine.
 
 ## Explicitly Deferred
 
@@ -177,6 +189,7 @@ Goal: improve robustness after boundaries are stable.
 
 ## Next Gate
 
-Run the real Ubuntu ARM64 audio + camera + vision smoke test, record latency
-and memory use, then lock dependencies. Apply duration/event limits separately
-so capability changes and hardening remain independently reversible.
+Run the real Ubuntu ARM64 audio + camera + vision smoke test, compare Whisper
+small vs Base memory, verify DeepSeek Flash with real credentials, and lock
+dependencies. Apply duration/event limits separately so capability changes and
+hardening remain independently reversible.

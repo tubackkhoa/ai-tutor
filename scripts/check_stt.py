@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import resource
 import sys
 import time
@@ -24,11 +25,11 @@ def main() -> int:
     adapter.warmup()
     load_seconds = time.perf_counter() - started
     started = time.perf_counter()
-    transcript = adapter.transcribe(args.wav)
+    transcript = asyncio.run(adapter.transcribe(args.wav))
     inference_seconds = time.perf_counter() - started
 
     print(f"model={settings.stt_model}")
-    print(f"engine={settings.stt_engine}")
+    print("engine=pipecat_whisper")
     print(f"language={settings.stt_language}")
     print(f"load_seconds={load_seconds:.3f}")
     print(f"inference_seconds={inference_seconds:.3f}")

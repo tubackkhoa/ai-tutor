@@ -16,8 +16,6 @@ def _settings(tmp_path: Path) -> Settings:
     return Settings.from_env(
         root=Path(__file__).parents[2],
         env={
-            "OLLAMA_URL": "http://ollama",
-            "OLLAMA_MODEL": "fake",
             "STT_MODEL": "fake-stt",
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
@@ -201,7 +199,7 @@ def test_llm_failure_returns_protocol_error_without_hanging(tmp_path: Path) -> N
 
 def test_tts_failure_returns_tts_error_without_hanging(tmp_path: Path) -> None:
     class FailingTTS(FakeTTS):
-        def stream_pcm16(self, text: str):
+        async def stream_pcm16(self, text: str):
             if False:
                 yield b""
             raise RuntimeError("speech failed")

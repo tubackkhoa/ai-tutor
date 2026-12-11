@@ -146,6 +146,7 @@ class VisionResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     ok: bool = True
+    # Deprecated compatibility alias for pre-DeepSeek clients.
     ollama: bool
     llm: bool
     llm_provider: str

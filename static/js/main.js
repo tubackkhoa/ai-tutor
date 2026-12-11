@@ -73,7 +73,7 @@ const turnSocket = new TurnSocketClient({
     view.setTextBusy(false);
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh tự nhiên.',
+        'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
         'listening'
       );
     } else {
@@ -147,7 +147,7 @@ const turnSocket = new TurnSocketClient({
       view.setTtsState('Đã tạo xong audio');
       playback.markStreamFinished();
     } else {
-      view.setTtsState('Không có nội dung tiếng Anh để đọc');
+      view.setTtsState('Không có nội dung phù hợp để đọc');
       onTTSFullyEnded();
     }
   },
@@ -235,7 +235,7 @@ async function checkBackend() {
       view.updatePromptBadge(prompts.isCustom);
     }
 
-    if (!(data.llm ?? data.ollama)) {
+    if (!data.llm) {
       view.setStatus(
         `Chưa kết nối được ${data.llm_provider || 'LLM'} (${data.llm_model || 'unknown model'}).`,
         'error'
@@ -244,14 +244,14 @@ async function checkBackend() {
       view.setStatus(
         data.tts_error
           ? `TTS lỗi: ${data.tts_error}`
-          : 'Thiếu model giọng Piper English/Vietnamese.',
+          : 'Thiếu model giọng Piper tiếng Anh hoặc tiếng Việt.',
         'error'
       );
     } else if (!data.stt_available) {
       view.setStatus(
         data.stt_error
           ? `STT lỗi: ${data.stt_error}`
-          : 'Thiếu hoặc chưa tải model STT OpenVINO.',
+          : 'Thiếu hoặc chưa tải model STT multilingual.',
         'error'
       );
     } else {
@@ -513,7 +513,10 @@ async function startSession() {
     vad.smoothedRms = 0;
     vad.reset();
 
-    view.setStatus('Phiên đang bật. Hãy nói tiếng Anh tự nhiên.', 'listening');
+    view.setStatus(
+      'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+      'listening'
+    );
     refreshSessionUI();
   } catch (error) {
     stopSession();
@@ -594,7 +597,7 @@ function commitUtterance(force = false) {
   if (!wavBuffer) {
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh tự nhiên.',
+        'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
         'listening'
       );
       refreshSessionUI();
@@ -851,7 +854,10 @@ view.pauseMicBtn.addEventListener('click', () => {
   if (micPaused) {
     view.setStatus('Mic đang tạm dừng.');
   } else {
-    view.setStatus('Phiên đang bật. Hãy nói tiếng Anh tự nhiên.', 'listening');
+    view.setStatus(
+      'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+      'listening'
+    );
   }
   refreshSessionUI();
 });
@@ -905,7 +911,7 @@ document.addEventListener('visibilitychange', async () => {
     await capture.resume();
     await playback.resumeIfSuspended();
     view.setStatus(
-      'Đã quay lại phiên. Hãy nói tiếng Anh tự nhiên.',
+      'Đã quay lại phiên. Hãy nói tiếng Anh hoặc tiếng Việt.',
       'listening'
     );
   } catch (_) {

@@ -43,7 +43,7 @@ def create_app(
     )
     behavior_orchestrator = BehaviorOrchestrator(
         modal_orchestrator,
-        response_language=app_settings.companion_language,
+        default_language=app_settings.default_language,
     )
     vision_manager = VisionManager(
         app_providers.vision,

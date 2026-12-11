@@ -19,7 +19,7 @@ python3 -m venv "${project_root}/.venv"
 
 if [[ ! -f "${project_root}/.env" ]]; then
   cp "${project_root}/.env.example" "${project_root}/.env"
-  echo "Created ${project_root}/.env. Add the remote LLM/Vision API key."
+  echo "Created ${project_root}/.env. Add the DeepSeek API key."
 fi
 
 cat <<EOF

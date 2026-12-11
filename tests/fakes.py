@@ -30,7 +30,7 @@ class FakeSTT:
     def warmup(self) -> None:
         self.warmed_up = True
 
-    def transcribe(self, wav_path: Path) -> str:
+    async def transcribe(self, wav_path: Path) -> str:
         return self.transcript
 
 
@@ -73,9 +73,10 @@ class FakeTTS:
     def warmup(self) -> None:
         self.warmed_up = True
 
-    def stream_pcm16(self, text: str):
+    async def stream_pcm16(self, text: str):
         self.texts.append(text)
-        yield from self.chunks
+        for chunk in self.chunks:
+            yield chunk
 
 
 class FakeVision:

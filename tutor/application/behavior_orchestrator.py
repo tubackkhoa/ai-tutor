@@ -14,6 +14,12 @@ from tutor.domain.behavior import (
     BehaviorMode,
     ScreenExpression,
 )
+from tutor.domain.language import (
+    SupportedLanguage,
+    detect_language,
+    language_name,
+    normalize_language,
+)
 
 SAFETY_PATTERNS = (
     re.compile(
@@ -91,10 +97,10 @@ class BehaviorOrchestrator:
         self,
         multimodal: MultimodalInputOrchestrator,
         *,
-        response_language: str = "en",
+        default_language: SupportedLanguage = "en",
     ) -> None:
         self._multimodal = multimodal
-        self._response_language = response_language
+        self._default_language = normalize_language(default_language)
 
     def plan(
         self,
@@ -117,6 +123,7 @@ class BehaviorOrchestrator:
         learning = _matches(text, LEARNING_PATTERNS)
         extension = learning or _matches(text, EXTENSION_PATTERNS)
         perception = bool(attachments) or visual_plan.intent.value != "none"
+        response_language = detect_language(text, default=self._default_language)
 
         capabilities = [BehaviorCapability.SAFETY, BehaviorCapability.SESSION]
         if perception:
@@ -161,7 +168,7 @@ class BehaviorOrchestrator:
             mode=mode,
             primary_capability=primary,
             active_capabilities=tuple(capabilities),
-            response_language=self._response_language,
+            response_language=response_language,
             screen_expression=expression,
             memory_retrieval_allowed=not memory_disabled and not safety,
             memory_storage_allowed=not memory_disabled and not safety,
@@ -182,6 +189,7 @@ class BehaviorOrchestrator:
                 sensitive=sensitive,
                 memory_disabled=memory_disabled,
                 learning=learning,
+                response_language=response_language,
             ),
             reason=reason,
         )
@@ -207,11 +215,16 @@ def _build_guidance(
     sensitive: bool,
     memory_disabled: bool,
     learning: bool,
+    response_language: SupportedLanguage,
 ) -> str:
     instructions = [
         "General Behavior Orchestration plan:",
         f"- Primary behavior: {mode.value}.",
-        "- Respond in English.",
+        f"- Respond in natural {language_name(response_language)}.",
+        (
+            "- The companion supports English and Vietnamese; match the user's "
+            "current dominant language and do not translate unnecessarily."
+        ),
         "- Preserve the child's conversational continuity and established identity.",
         "- Use one coherent response; do not expose internal routing or module names.",
     ]

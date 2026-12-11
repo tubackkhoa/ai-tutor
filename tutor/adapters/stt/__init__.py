@@ -1,4 +1,3 @@
-from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
-from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
+from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
 
-__all__ = ["FasterWhisperSTT", "OpenVINOWhisperSTT"]
+__all__ = ["PipecatWhisperSTT"]

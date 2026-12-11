@@ -5,15 +5,12 @@ import logging
 from dataclasses import dataclass, field
 
 from tutor.adapters.audio.pyav import PyAVAudioProcessor
-from tutor.adapters.llm.ollama import OllamaChatModel
 from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
-from tutor.adapters.stt.faster_whisper import FasterWhisperSTT
-from tutor.adapters.stt.openvino_whisper import OpenVINOWhisperSTT
-from tutor.adapters.tts.piper import PiperTTS
-from tutor.adapters.vision.ollama import OllamaVisionProvider
+from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
+from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
@@ -57,87 +54,42 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
 
 
 def build_stt(settings: Settings) -> SpeechToText:
-    if settings.stt_engine == "faster_whisper":
-        return FasterWhisperSTT(
-            settings.project_root / settings.stt_model,
-            device="cpu",
-            compute_type=settings.stt_compute_type,
-            cpu_threads=settings.stt_cpu_threads,
-            language=settings.stt_language,
-        )
-    return OpenVINOWhisperSTT(
+    return PipecatWhisperSTT(
         settings.stt_model,
-        model_dir=settings.openvino_model_dir,
-        device=settings.openvino_device,
+        device="cpu",
+        compute_type=settings.stt_compute_type,
         language=settings.stt_language,
-        fallback_language=settings.stt_fallback_language,
-        max_new_tokens=settings.stt_max_new_tokens,
     )
 
 
 def _build_tts(settings: Settings) -> StreamingTextToSpeech:
-    return PiperTTS(english_voice=settings.tts_voice_en)
+    return PipecatPiperTTS(
+        voices={
+            "en": settings.tts_voice_en,
+            "vi": settings.tts_voice_vi,
+        }
+    )
 
 
 def _build_llm(settings: Settings) -> StreamingChatModel:
-    if settings.llm_provider == "ollama":
-        return OllamaChatModel(
-            base_url=settings.llm_base_url,
-            model=settings.llm_model,
-            timeout_seconds=settings.llm_timeout_seconds,
-            temperature=settings.llm_temperature,
-            max_tokens=settings.llm_max_tokens,
-            context_size=settings.llm_context_size,
-            keep_alive=settings.llm_keep_alive,
-        )
     return OpenAICompatibleChatModel(
-        base_url=settings.llm_base_url,
-        model=settings.llm_model,
-        api_key=settings.llm_api_key,
+        base_url=settings.deepseek_base_url,
+        model=settings.deepseek_model,
+        api_key=settings.deepseek_api_key,
         timeout_seconds=settings.llm_timeout_seconds,
         temperature=settings.llm_temperature,
         max_tokens=settings.llm_max_tokens,
-        thinking_mode=_thinking_mode(
-            settings.llm_thinking_mode,
-            settings.llm_base_url,
-            settings.llm_model,
-        ),
+        thinking_mode=settings.deepseek_thinking_mode,
     )
 
 
 def _build_vision(settings: Settings) -> StreamingVisionProvider:
-    if settings.vision_provider == "ollama":
-        return OllamaVisionProvider(
-            base_url=settings.vision_base_url,
-            model=settings.vision_model,
-            timeout_seconds=settings.llm_timeout_seconds,
-            temperature=0.35,
-            max_tokens=180,
-            context_size=4096,
-            keep_alive=settings.llm_keep_alive,
-        )
     return OpenAICompatibleVisionProvider(
-        base_url=settings.vision_base_url,
-        model=settings.vision_model,
-        api_key=settings.vision_api_key,
+        base_url=settings.deepseek_base_url,
+        model=settings.deepseek_model,
+        api_key=settings.deepseek_api_key,
         timeout_seconds=settings.llm_timeout_seconds,
         temperature=0.35,
         max_tokens=180,
-        thinking_mode=_thinking_mode(
-            settings.vision_thinking_mode,
-            settings.vision_base_url,
-            settings.vision_model,
-        ),
+        thinking_mode=settings.deepseek_thinking_mode,
     )
-
-
-def _thinking_mode(
-    configured: str,
-    base_url: str,
-    model: str,
-) -> str | None:
-    if configured != "auto":
-        return configured
-    if "deepseek" in base_url.lower() or model.lower().startswith("deepseek"):
-        return "disabled"
-    return None

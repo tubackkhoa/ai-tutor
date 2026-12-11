@@ -10,13 +10,15 @@ from tutor.main import create_app
 def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     english_voice = tmp_path / "en.onnx"
     english_voice.write_bytes(b"fake")
+    vietnamese_voice = tmp_path / "vi.onnx"
+    vietnamese_voice.write_bytes(b"fake")
     stt_model = tmp_path / "faster-whisper"
     stt_model.mkdir()
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
             "TTS_VOICE_EN": str(english_voice),
-            "STT_ENGINE": "faster_whisper",
+            "TTS_VOICE_VI": str(vietnamese_voice),
             "STT_MODEL": str(stt_model),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
@@ -31,7 +33,7 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     assert payload["ok"] is True
     assert payload["ollama"] is True
     assert payload["llm"] is True
-    assert payload["llm_provider"] == "ollama"
+    assert payload["llm_provider"] == "deepseek"
     assert payload["llm_model"] == "fake-llm"
     assert payload["tts_model"] == "fake-tts"
     assert payload["stt_model"] == str(stt_model)

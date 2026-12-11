@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import queue
 import tempfile
-import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -85,9 +83,8 @@ class TurnService:
         | VisualInputRequested
         | TurnError
     ]:
-        cancel_event = threading.Event()
-        sentence_queue: queue.Queue[str | None] = queue.Queue()
-        audio_queue: queue.Queue[bytes | Exception | None] = queue.Queue()
+        cancel_event = asyncio.Event()
+        sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
         tasks: list[asyncio.Task[None]] = []
 
@@ -142,13 +139,6 @@ class TurnService:
                 yield TurnError(str(exc))
                 return
 
-            worker = threading.Thread(
-                target=self._tts_worker,
-                args=(sentence_queue, audio_queue, cancel_event),
-                daemon=True,
-            )
-            worker.start()
-
             tasks = [
                 asyncio.create_task(
                     self._produce_llm_events(
@@ -162,7 +152,7 @@ class TurnService:
                 ),
                 asyncio.create_task(
                     self._consume_tts_events(
-                        audio_queue,
+                        sentence_queue,
                         event_queue,
                         cancel_event,
                         tts_sample_rate,
@@ -184,7 +174,7 @@ class TurnService:
                 yield TurnError(str(exc))
         finally:
             cancel_event.set()
-            sentence_queue.put(None)
+            await sentence_queue.put(None)
             for task in tasks:
                 task.cancel()
             if tasks:
@@ -219,10 +209,7 @@ class TurnService:
                 raise ValueError(
                     "Không đọc được audio. Hãy kiểm tra microphone và định dạng audio."
                 ) from exc
-            transcript = await asyncio.to_thread(
-                self._stt.transcribe,
-                wav_path,
-            )
+            transcript = await self._stt.transcribe(wav_path)
             transcript = normalize_transcript(transcript)
 
         supplemental_text = (config.text or "").strip()
@@ -232,41 +219,14 @@ class TurnService:
             else transcript.strip()
         )
 
-    def _tts_worker(
-        self,
-        sentence_queue: queue.Queue[str | None],
-        audio_queue: queue.Queue[bytes | Exception | None],
-        cancel_event: threading.Event,
-    ) -> None:
-        try:
-            while not cancel_event.is_set():
-                sentence = sentence_queue.get()
-                if sentence is None or cancel_event.is_set():
-                    break
-
-                sentence = clean_for_tts(sentence)
-                if not sentence:
-                    continue
-
-                for chunk in self._tts.stream_pcm16(sentence):
-                    if cancel_event.is_set():
-                        break
-                    if chunk:
-                        audio_queue.put(chunk)
-        except Exception as exc:  # noqa: BLE001 - forward worker failure
-            if not cancel_event.is_set():
-                audio_queue.put(exc)
-        finally:
-            audio_queue.put(None)
-
     async def _produce_llm_events(
         self,
         user_text: str,
         prepared,
         turn_behavior: TurnBehavior,
-        sentence_queue: queue.Queue[str | None],
+        sentence_queue: asyncio.Queue[str | None],
         event_queue: asyncio.Queue[object],
-        cancel_event: threading.Event,
+        cancel_event: asyncio.Event,
     ) -> None:
         splitter = SentenceTTSSplitter()
         reply_parts: list[str] = []
@@ -280,10 +240,10 @@ class TurnService:
                 await event_queue.put(TextDelta(delta))
 
                 for sentence in splitter.feed(delta):
-                    sentence_queue.put(sentence)
+                    await sentence_queue.put(sentence)
 
             for sentence in splitter.flush():
-                sentence_queue.put(sentence)
+                await sentence_queue.put(sentence)
 
             reply = "".join(reply_parts).strip()
             if not reply and prepared.images:
@@ -310,37 +270,45 @@ class TurnService:
         except Exception as exc:  # noqa: BLE001 - provider boundaries vary
             await event_queue.put(TurnError(str(exc)))
         finally:
-            sentence_queue.put(None)
+            await sentence_queue.put(None)
             await event_queue.put(_QUEUE_DONE)
 
     async def _consume_tts_events(
         self,
-        audio_queue: queue.Queue[bytes | Exception | None],
+        sentence_queue: asyncio.Queue[str | None],
         event_queue: asyncio.Queue[object],
-        cancel_event: threading.Event,
+        cancel_event: asyncio.Event,
         sample_rate: int,
     ) -> None:
         started = False
 
         try:
             while not cancel_event.is_set():
-                item = await asyncio.to_thread(audio_queue.get)
-                if item is None or cancel_event.is_set():
+                sentence = await sentence_queue.get()
+                if sentence is None or cancel_event.is_set():
                     break
 
-                if isinstance(item, Exception):
-                    await event_queue.put(TurnError(str(item), kind="tts_error"))
-                    break
+                sentence = clean_for_tts(sentence)
+                if not sentence:
+                    continue
 
-                if not started:
-                    started = True
-                    await event_queue.put(TtsStarted(sample_rate))
+                async for chunk in self._tts.stream_pcm16(sentence):
+                    if cancel_event.is_set():
+                        break
+                    if not chunk:
+                        continue
+                    if not started:
+                        started = True
+                        await event_queue.put(TtsStarted(sample_rate))
+                    await event_queue.put(AudioChunk(chunk))
 
-                await event_queue.put(AudioChunk(item))
+        except Exception as exc:  # noqa: BLE001 - provider boundaries vary
+            if not cancel_event.is_set():
+                await event_queue.put(TurnError(str(exc), kind="tts_error"))
 
+        finally:
             if not cancel_event.is_set():
                 await event_queue.put(TtsDone())
-        finally:
             await event_queue.put(_QUEUE_DONE)
 
 

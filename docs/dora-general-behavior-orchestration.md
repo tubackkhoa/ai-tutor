@@ -49,7 +49,7 @@ not the primary behavior.
 | [CAM] Camera perception | Consent-bound Camera Ready, capture, upload, and Live Vision | Implemented |
 | [DIA] Diagnostics | Image/audio context reaches the multimodal model | Implemented for model-based diagnosis |
 | [DEC] Action decision | Behavior plan chooses visual, memory, learning, or conversational action | Implemented baseline |
-| [LIN] Language and knowledge | Existing prompts, history, provider streaming, and multilingual guidance | Implemented |
+| [LIN] Language and knowledge | Existing prompts, history, provider streaming, and English/Vietnamese dominant-language routing | Implemented bilingual |
 | [MEM] Memory, identity, continuity | SQLite memory, retrieval, deduplication, privacy controls, DORA identity prompt | Implemented |
 | [EMO] Expressive presence | Spoken TTS plus screen expression state in `text_done` | Implemented for screen/voice |
 | [SCR] Screen expression | `behavior_mode` and `screen_expression` drive the UI behavior badge | Implemented baseline |
@@ -113,5 +113,6 @@ UI uses them only for a compact behavior-state indicator.
 - Visual questions select Perception and still request a frame when required.
 - Memory-control language disables retrieval and storage.
 - English-learning requests activate Extension synergy.
-- Non-English requests preserve English-only response guidance.
+- Vietnamese turns select Vietnamese response guidance and voice output.
+- Mixed turns mirror the dominant detected language without unnecessary translation.
 - WebSocket event order and binary PCM framing remain unchanged.

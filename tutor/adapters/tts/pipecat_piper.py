@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import uuid
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+from tutor.domain.language import SupportedLanguage, detect_language
+from tutor.domain.speech_text import clean_for_tts
+from tutor.ports.errors import ProviderUnavailableError
+
+
+class PipecatPiperTTS:
+    """Bilingual local Piper synthesis through Pipecat TTS services."""
+
+    def __init__(
+        self,
+        *,
+        voices: dict[SupportedLanguage, Path],
+        service_factory: Callable[[SupportedLanguage, Path, int], Any] | None = None,
+    ) -> None:
+        self._voices = voices
+        self._service_factory = service_factory
+        self._services: dict[SupportedLanguage, Any] = {}
+        self._load_locks: dict[SupportedLanguage, threading.Lock] = {
+            language: threading.Lock() for language in voices
+        }
+        self._sample_rate = _shared_sample_rate(voices)
+
+    @property
+    def name(self) -> str:
+        return "Pipecat Piper (English + Vietnamese)"
+
+    @property
+    def sample_rate(self) -> int:
+        return self._sample_rate
+
+    def warmup(self) -> None:
+        for language in ("en", "vi"):
+            self._get_service(language)
+
+    async def stream_pcm16(self, text: str) -> AsyncIterator[bytes]:
+        text = clean_for_tts(text)
+        if not text:
+            return
+
+        language = detect_language(text)
+        service = await asyncio.to_thread(self._get_service, language)
+
+        from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame
+
+        async for frame in service.run_tts(text, str(uuid.uuid4())):
+            if isinstance(frame, ErrorFrame):
+                raise ProviderUnavailableError(frame.error)
+            if isinstance(frame, TTSAudioRawFrame) and frame.audio:
+                yield frame.audio
+
+    def _get_service(self, language: SupportedLanguage) -> Any:
+        existing = self._services.get(language)
+        if existing is not None:
+            return existing
+
+        with self._load_locks[language]:
+            existing = self._services.get(language)
+            if existing is None:
+                path = self._voices[language]
+                existing = (
+                    self._service_factory(language, path, self._sample_rate)
+                    if self._service_factory is not None
+                    else self._create_service(language, path, self._sample_rate)
+                )
+                self._services[language] = existing
+        return existing
+
+    def _create_service(
+        self,
+        language: SupportedLanguage,
+        voice_path: Path,
+        sample_rate: int,
+    ) -> Any:
+        if not voice_path.exists():
+            raise RuntimeError(f"Missing Piper voice model: {voice_path}")
+
+        from pipecat.services.piper.tts import PiperTTSService
+        from pipecat.transcriptions.language import Language
+
+        return PiperTTSService(
+            download_dir=voice_path.parent,
+            sample_rate=sample_rate,
+            settings=PiperTTSService.Settings(
+                voice=voice_path.stem,
+                language=Language.EN if language == "en" else Language.VI,
+            ),
+        )
+
+
+def _shared_sample_rate(
+    voices: dict[SupportedLanguage, Path],
+) -> int:
+    sample_rates = {path: _voice_sample_rate(path) for path in voices.values()}
+    unique_rates = set(sample_rates.values())
+    if len(unique_rates) != 1:
+        details = ", ".join(
+            f"{language}={sample_rates[path]} Hz" for language, path in voices.items()
+        )
+        raise ValueError(
+            "Piper voices must share one output sample rate because the "
+            f"WebSocket turn advertises one rate ({details})."
+        )
+    return unique_rates.pop()
+
+
+def _voice_sample_rate(voice_path: Path) -> int:
+    config_path = voice_path.with_suffix(voice_path.suffix + ".json")
+    if not config_path.exists():
+        raise RuntimeError(f"Missing Piper voice config: {config_path}")
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    try:
+        return int(data["audio"]["sample_rate"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid Piper sample rate in {config_path}") from exc

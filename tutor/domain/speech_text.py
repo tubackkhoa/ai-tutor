@@ -3,12 +3,11 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from tutor.domain.language import SupportedLanguage, detect_language
+
 NON_TTS_PREFIXES = ("giải thích:", "explanation:")
-BLOCKED_SPEECH_PATTERN = re.compile(
-    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
-    r"ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩị"
-    r"òóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]",
-    re.IGNORECASE,
+UNSUPPORTED_SPEECH_PATTERN = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]"
 )
 
 
@@ -24,7 +23,7 @@ def normalize_transcript(text: str) -> str:
 
 
 def clean_for_tts(text: str) -> str:
-    """Convert LLM output into text safe for the English TTS voice."""
+    """Convert LLM output into text safe for the configured local voices."""
     if not text:
         return ""
 
@@ -33,11 +32,7 @@ def clean_for_tts(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"[*_`~>#]", "", text)
     text = unicodedata.normalize("NFKC", text)
-    if BLOCKED_SPEECH_PATTERN.search(text):
-        return ""
-    letters = [character for character in text if character.isalpha()]
-    ascii_letters = sum(ord(character) < 128 for character in letters)
-    if letters and ascii_letters / len(letters) < 0.5:
+    if UNSUPPORTED_SPEECH_PATTERN.search(text):
         return ""
     text = "".join(
         character
@@ -67,5 +62,10 @@ def extract_speech_for_tts(text: str) -> str:
 
 
 def extract_english_for_tts(text: str) -> str:
-    """Compatibility alias for the former English-only speech filter."""
+    """Compatibility alias retained for older callers."""
     return extract_speech_for_tts(text)
+
+
+def speech_language(text: str) -> SupportedLanguage:
+    """Select the Piper voice for a completed spoken sentence."""
+    return detect_language(text)

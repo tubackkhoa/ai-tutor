@@ -1,23 +1,24 @@
 # Testing Strategy
 
-Status: Ubuntu ARM64 companion suite implemented, 2026-12-09
+Status: Pipecat bilingual suite implemented, 2026-12-11
 
 ## Objective
 
 Protect the observable voice-turn contract while the implementation is split
 into modules. The highest-value tests cover streaming order, cancellation,
 audio format, provider failures, and Ubuntu ARM64 integration. Most tests must
-run without downloading models or starting Ollama.
+run without downloading models or calling DeepSeek.
 
 ## Current Coverage
 
-The suite covers domain text rules, bounded history, PyAV/libav, text/vision Ollama
-NDJSON adapters, OpenAI-compatible Chat Completions SSE, bearer auth, vision
-data URLs, provider configuration, anonymous WebSocket turns, visual-intent requests, image
-responses, missing-image rejection, health/static responses, WAV/VAD/barge-in,
-camera permission failure, visual-context reuse/expiry, SQLite memory
-deduplication/retrieval/privacy/CRUD, and memory UI API calls. All application
-tests use fake providers and temporary databases.
+The suite covers bilingual language routing, bounded history, PyAV/libav,
+Pipecat STT/TTS frame translation, DeepSeek Chat Completions SSE, bearer auth,
+vision data URLs, provider configuration, anonymous WebSocket turns,
+visual-intent requests, image responses, missing-image rejection,
+health/static responses, WAV/VAD/barge-in, camera permission failure,
+visual-context reuse/expiry, SQLite memory deduplication/retrieval/privacy/CRUD,
+and memory UI API calls. Application tests use fake providers and temporary
+databases.
 
 Still missing: real hardware camera/model smoke tests, dependency locking, and
 measured Ubuntu ARM64 multimodal latency/resource baselines.
@@ -27,10 +28,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Layer | Scope | Runtime | Required for |
 |-------|-------|---------|--------------|
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
-| Adapter contract | PyAV/libav, faster-whisper/OpenVINO configuration, text/vision Ollama, SQLite, Piper against fakes/mocks | Seconds | Provider changes |
+| Adapter contract | PyAV/libav, Pipecat Whisper/Piper frame translation, DeepSeek SSE, SQLite against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
 | Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
-| Hardware smoke | Real faster-whisper/OpenVINO, text/vision models, Piper, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
+| Hardware smoke | Real multilingual Pipecat Whisper/Piper, DeepSeek, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
 
 ## Critical Regression Cases
 
@@ -50,10 +51,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 ### Provider Integration
 
-- Ollama and OpenAI-compatible providers can be selected independently.
-- OpenAI-compatible text streaming uses standard SSE chunks and ignores reasoning-only fields.
-- OpenAI-compatible vision sends base64 images as data-URL content parts.
-- Missing API keys remain valid for local compatible servers; configured keys use bearer auth.
+- Only `deepseek-flash` can be selected for text and vision.
+- DeepSeek text streaming uses standard SSE chunks and ignores reasoning-only fields.
+- DeepSeek vision sends base64 images as data-URL content parts.
+- Configured API keys use bearer auth and are never exposed.
 
 ### General Behavior Orchestration
 
@@ -61,7 +62,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Explicit “do not remember” requests disable both retrieval and storage.
 - Visual intent selects Perception and retains the existing frame-request flow.
 - Learning intent activates Extension synergy with encouraging expression.
-- Vietnamese input still produces English response guidance.
+- Vietnamese input selects Vietnamese response guidance.
+- English input selects English response guidance.
 - `text_done` orchestration metadata contains no private content.
 
 ### Vision And Camera
@@ -107,28 +109,29 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 - A 16 kHz mono PCM16 WAV skips decoding and resampling.
 - Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
-- The STT adapter factory selects the configured engine without importing any
-  model runtime into application modules.
-- faster-whisper Base English is the default and returns text through the
-  `SpeechToText` contract.
-- Configuration rejects unsupported `STT_LANGUAGE` values.
-- Hardware smoke verifies English short-utterance recognition using real
-  microphone recordings.
+- The runtime selects Pipecat models without importing Pipecat or model runtimes
+  into application modules.
+- Pipecat multilingual Faster Whisper small is the default and returns text
+  through the asynchronous `SpeechToText` contract.
+- `STT_LANGUAGE` accepts `auto`, `en`, and `vi`; unsupported values are rejected.
+- Hardware smoke verifies English and Vietnamese recognition using the same
+  local multilingual model.
 - Markdown, URLs, emojis, repeated punctuation, and non-TTS prefixes are
   normalized as currently intended.
 - Sentence splitting flushes on punctuation and final input boundaries.
-- Predominantly Vietnamese/Chinese text is suppressed from the English Piper
-  stream while screen-only explanation prefixes remain excluded.
-- Piper is the only TTS adapter; it must preserve sentence-level streaming,
-  sample-rate propagation, serialized synthesis, and PCM16 framing.
+- Vietnamese speech is routed to the Vietnamese Piper voice; unsupported scripts
+  remain excluded and screen-only explanation prefixes stay out of audio.
+- Pipecat Piper is the only TTS implementation; it must preserve sentence-level
+  streaming, shared sample-rate propagation, and PCM16 framing.
 
 ### Cancellation And Barge-In
 
 - Client stop-audio closes the active turn and stops scheduled playback.
 - Barge-in invalidates the old turn before sending the new turn.
 - Late events from an older turn are ignored by the browser.
-- WebSocket disconnect stops LLM streaming, TTS generation, workers, and queues.
-- A failed provider cannot leave `tts_audio_queue.get` or worker shutdown hung.
+- WebSocket disconnect stops LLM streaming, Pipecat TTS generation, and queued
+  sentences.
+- A failed provider cannot leave an asyncio task or queue shutdown hung.
 
 ### Browser Compatibility
 
@@ -142,14 +145,14 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 - Define fakes for all provider ports after Priority 2.
 - Use FastAPI/Starlette `TestClient.websocket_connect` for protocol tests.
-- Use `httpx.MockTransport` for Ollama NDJSON streaming and failure tests.
+- Use `httpx.MockTransport` for DeepSeek SSE streaming and failure tests.
 - Generate short deterministic WAV data in fixtures instead of committing
   private speech.
 - Export pure browser VAD/WAV helpers as ES modules for Node tests.
 - Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
 - Use Playwright or the Codex browser tooling only for browser integration; use
   unit tests for deterministic state-machine cases.
-- Keep a separate opt-in hardware marker/suite for real STT and OpenVINO providers.
+- Keep a separate opt-in hardware marker/suite for real Pipecat STT/TTS.
 
 ## Tooling
 
@@ -164,7 +167,7 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 ```bash
 python -m pytest -q
 python -m pytest tests/unit/test_speech_text.py
-python -m pytest tests/contract/test_ollama_adapter.py
+python -m pytest tests/contract/test_pipecat_whisper_adapter.py
 python -m pytest tests/integration/test_ws_turn.py
 node --test tests/browser/*.test.js
 ```

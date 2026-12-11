@@ -10,7 +10,6 @@ Group=dora
 WorkingDirectory=/opt/dora/ai_tutor
 EnvironmentFile=/opt/dora/ai_tutor/.env
 Environment=OMP_NUM_THREADS=3
-Environment=OPENVINO_TELEMETRY_DISABLED=1
 ExecStart=/opt/dora/ai_tutor/.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1 --limit-concurrency 2
 Restart=on-failure
 RestartSec=3

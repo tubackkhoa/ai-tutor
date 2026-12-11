@@ -4,10 +4,6 @@ python-multipart
 httpx
 numpy
 av>=14
-faster-whisper>=1.1
-openvino>=2026.0
-openvino-genai>=2026.0
-openvino-tokenizers>=2026.0
-piper-tts>=1.3
+pipecat-ai[whisper,piper]>=1.18,<2
 huggingface-hub>=0.30
 python-dotenv
