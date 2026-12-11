@@ -1,10 +1,17 @@
+// The server accepts at most 20 history messages per turn and only uses the
+// most recent HISTORY_LIMIT of them, so an unbounded history broke every turn
+// after ten exchanges and wasted upload bandwidth on the kiosk.
+export const MAX_HISTORY_MESSAGES = 12;
+
 export class ConversationStore {
   constructor({
     storage = null,
-    key = 'companion_conversation_id'
+    key = 'companion_conversation_id',
+    maxMessages = MAX_HISTORY_MESSAGES
   } = {}) {
     this.storage = storage;
     this.key = key;
+    this.maxMessages = Math.max(2, maxMessages - (maxMessages % 2));
     this.id =
       storage?.getItem(key) ||
       globalThis.crypto?.randomUUID?.() ||
@@ -19,6 +26,9 @@ export class ConversationStore {
       { role: 'user', content: userText },
       { role: 'assistant', content: assistantText }
     );
+    if (this.history.length > this.maxMessages) {
+      this.history.splice(0, this.history.length - this.maxMessages);
+    }
   }
 
   clear() {

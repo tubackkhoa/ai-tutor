@@ -608,6 +608,39 @@ a {
   color: #171614;
 }
 
+/* Waiting for the first token: a state pulse, not a spinner. */
+.message.pending .message-content::after {
+  content: "DORA ĐANG SUY NGHĨ";
+  color: var(--magenta);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  animation: thinkingPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes thinkingPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.message.error {
+  background: linear-gradient(90deg, var(--red-wash), white 38%);
+}
+
+.message.error::before {
+  background: var(--red);
+}
+
+.message.error .message-content {
+  color: #9b1022;
+}
+
 .placeholder {
   margin: auto;
   max-width: 380px;
@@ -999,11 +1032,14 @@ a {
 }
 
 .meter-bar {
-  width: 0;
+  width: 100%;
   height: 100%;
   background: var(--blue);
+  transform: scaleX(0);
+  transform-origin: left center;
+  will-change: transform;
   transition:
-    width 0.06s linear,
+    transform 0.06s linear,
     background 0.12s;
 }
 

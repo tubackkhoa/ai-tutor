@@ -5,6 +5,10 @@ import re
 from tutor.domain.speech_text import NON_TTS_PREFIXES, clean_for_tts
 
 SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
+CLAUSE_END_RE = re.compile(r"[,;:\u2013\u2014]\s")
+# Only the first chunk of a reply may break at a clause: it decides how soon
+# the child hears a voice, while later clauses keep natural sentence prosody.
+FIRST_CLAUSE_MIN_CHARS = 48
 
 
 class SentenceTTSSplitter:
@@ -15,6 +19,7 @@ class SentenceTTSSplitter:
         self.pending_speak = ""
         self.skip_line = False
         self.prefix_checked = False
+        self.first_chunk_emitted = False
 
     def feed(self, delta: str) -> list[str]:
         ready: list[str] = []
@@ -42,12 +47,17 @@ class SentenceTTSSplitter:
                 continue
 
             self.pending_speak += char
-            if len(self.pending_speak) >= 14 and SENTENCE_END_RE.search(
-                self.pending_speak[-2:]
-            ):
-                chunk = clean_for_tts(self.pending_speak)
-                if chunk:
-                    ready.append(chunk)
+            tail = self.pending_speak[-2:]
+            sentence_done = len(self.pending_speak) >= 14 and SENTENCE_END_RE.search(
+                tail
+            )
+            first_clause_done = (
+                not self.first_chunk_emitted
+                and len(self.pending_speak) >= FIRST_CLAUSE_MIN_CHARS
+                and CLAUSE_END_RE.fullmatch(tail)
+            )
+            if sentence_done or first_clause_done:
+                self._emit(self.pending_speak, ready)
                 self.pending_speak = ""
 
         return ready
@@ -61,14 +71,18 @@ class SentenceTTSSplitter:
             if candidate and not any(
                 lower.startswith(prefix) for prefix in NON_TTS_PREFIXES
             ):
-                chunk = clean_for_tts(candidate)
-                if chunk:
-                    ready.append(chunk)
+                self._emit(candidate, ready)
 
         self.line_buf = ""
         self.pending_speak = ""
         self.skip_line = False
         self.prefix_checked = False
+
+    def _emit(self, text: str, ready: list[str]) -> None:
+        chunk = clean_for_tts(text)
+        if chunk:
+            ready.append(chunk)
+            self.first_chunk_emitted = True
 
     def flush(self) -> list[str]:
         ready: list[str] = []

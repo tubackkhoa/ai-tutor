@@ -59,3 +59,25 @@ def test_sentence_splitter_flushes_partial_line() -> None:
 
     assert splitter.feed("A short reply") == []
     assert splitter.flush() == ["A short reply"]
+
+
+def test_sentence_splitter_releases_long_first_clause_early() -> None:
+    splitter = SentenceTTSSplitter()
+
+    ready = splitter.feed(
+        "Paris has around two million people in the city itself, and if you "
+        "count the suburbs, it is more like twelve million. "
+    )
+
+    assert ready == [
+        "Paris has around two million people in the city itself,",
+        "and if you count the suburbs, it is more like twelve million.",
+    ]
+
+
+def test_sentence_splitter_keeps_short_first_clause_whole() -> None:
+    splitter = SentenceTTSSplitter()
+
+    assert splitter.feed("Hi Tu, the capital is Paris. ") == [
+        "Hi Tu, the capital is Paris."
+    ]

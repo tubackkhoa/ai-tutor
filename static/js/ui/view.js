@@ -76,9 +76,17 @@ export class TutorView {
     this.vadBadge.className = type ? `vad-badge ${type}` : 'vad-badge';
   }
 
+  // Microphone frames arrive ~125 times per second; paint at most once per
+  // animation frame so the Cortex-A53 kiosk is not spending CPU on layout.
   setMeter(level, active) {
-    this.meterBar.style.width = `${level}%`;
-    this.meterBar.classList.toggle('active', active);
+    this.pendingMeter = { level, active };
+    if (this.meterFrame) return;
+    this.meterFrame = requestAnimationFrame(() => {
+      this.meterFrame = 0;
+      const { level: latest, active: isActive } = this.pendingMeter;
+      this.meterBar.style.transform = `scaleX(${latest / 100})`;
+      this.meterBar.classList.toggle('active', isActive);
+    });
   }
 
   setActiveModel(modelName) {
@@ -104,17 +112,37 @@ export class TutorView {
     this.ttsProgress.style.width = `${percent}%`;
   }
 
-  scrollConversationToBottom() {
-    this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
+  isConversationNearBottom() {
+    const el = this.conversationEl;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 96;
   }
 
-  appendMessage(role, initialText = '') {
+  // Follow the stream only while the reader is at the bottom, so scrolling up
+  // to reread an earlier answer is not yanked back on every token.
+  scrollConversationToBottom(force = false) {
+    if (force || this.isConversationNearBottom()) {
+      this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
+    }
+  }
+
+  setMessageText(content, text, { error = false } = {}) {
+    if (!content) return;
+    const follow = this.isConversationNearBottom();
+    content.textContent = text;
+    content.removeAttribute('aria-label');
+    const box = content.parentElement;
+    box?.classList.remove('pending');
+    box?.classList.toggle('error', error);
+    if (follow) this.scrollConversationToBottom(true);
+  }
+
+  appendMessage(role, initialText = '', { pending = false } = {}) {
     this.conversationEl.querySelector('#emptyPlaceholder')?.remove();
 
     const box = document.createElement('div');
     box.className = `message ${
       role === 'user' ? 'user-message' : 'ai-message'
-    }`;
+    }${pending ? ' pending' : ''}`;
 
     const heading = document.createElement('div');
     heading.className = 'message-heading';
@@ -125,10 +153,11 @@ export class TutorView {
     const content = document.createElement('div');
     content.className = 'message-content';
     content.textContent = initialText;
+    if (pending) content.setAttribute('aria-label', 'DORA đang suy nghĩ');
 
     box.append(heading, content);
     this.conversationEl.appendChild(box);
-    this.scrollConversationToBottom();
+    this.scrollConversationToBottom(role === 'user');
     return content;
   }
 

@@ -7,6 +7,8 @@ import {
 export const VAD_DEFAULTS = Object.freeze({
   preRollMs: 350,
   minSpeechStartMs: 160,
+  // A cough or speaker echo must not cut the companion off mid-reply.
+  bargeInMinSpeechMs: 320,
   minUtteranceMs: 350,
   maxUtteranceMs: 45000
 });
@@ -101,7 +103,11 @@ export class VadDetector {
       this.speechCandidateMs += chunkMs;
       this.candidateChunks.push(chunk);
 
-      if (this.speechCandidateMs >= this.options.minSpeechStartMs) {
+      const bargingIn = Boolean(options.isAISpeaking && options.allowBargeIn);
+      const minStartMs = bargingIn
+        ? this.options.bargeInMinSpeechMs
+        : this.options.minSpeechStartMs;
+      if (this.speechCandidateMs >= minStartMs) {
         this.state = 'speaking';
         this.utteranceChunks = [
           ...this.preRollChunks,
@@ -118,7 +124,7 @@ export class VadDetector {
           level: this._level(),
           speaking: true,
           speechStarted: true,
-          bargeIn: Boolean(options.isAISpeaking && options.allowBargeIn)
+          bargeIn: bargingIn
         };
       }
     } else {
@@ -148,10 +154,14 @@ export class VadDetector {
       this.silenceDurationMs >= silenceMs ||
       this.totalUtteranceMs >= this.options.maxUtteranceMs
     ) {
+      const utteranceReady = this.commit();
       return {
         level: this._level(),
         speaking: false,
-        utteranceReady: this.commit()
+        utteranceReady,
+        // Speech ended but was too short to send: callers must leave the
+        // "speaking" UI state instead of waiting for a turn that never comes.
+        speechDiscarded: !utteranceReady
       };
     }
 

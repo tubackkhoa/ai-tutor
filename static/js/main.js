@@ -84,15 +84,12 @@ const turnSocket = new TurnSocketClient({
   onTranscript: (text) => {
     currentUserTranscript = text;
     currentUserBubble = view.appendMessage('user', currentUserTranscript);
-    currentAiBubble = view.appendMessage('ai', '...');
+    currentAiBubble = view.appendMessage('ai', '', { pending: true });
     view.setStatus('AI đang suy nghĩ & trả lời...', 'busy');
   },
   onTextDelta: (delta) => {
     currentStreamedText += delta;
-    if (currentAiBubble) {
-      currentAiBubble.textContent = currentStreamedText;
-      view.scrollConversationToBottom();
-    }
+    scheduleReplyRender();
   },
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
@@ -102,10 +99,8 @@ const turnSocket = new TurnSocketClient({
       message.screen_expression,
       message.active_capabilities
     );
-    if (currentAiBubble) {
-      currentAiBubble.textContent = finalReply;
-      view.scrollConversationToBottom();
-    }
+    cancelReplyRender();
+    view.setMessageText(currentAiBubble, finalReply);
 
     conversation.appendTurn(currentUserTranscript, finalReply);
     isProcessingTurn = false;
@@ -162,8 +157,17 @@ const turnSocket = new TurnSocketClient({
     retryAllowed = false;
     view.setTextBusy(false);
     view.hideVisionPrompt();
-    if (currentAiBubble && currentAiBubble.textContent === '...') {
-      currentAiBubble.textContent = `Không thể trả lời: ${message}`;
+    cancelReplyRender();
+    if (currentAiBubble && !currentStreamedText) {
+      view.setMessageText(currentAiBubble, `Không thể trả lời: ${message}`, {
+        error: true
+      });
+    } else if (!currentAiBubble) {
+      view.setMessageText(
+        view.appendMessage('ai', '', { pending: true }),
+        `Không thể trả lời: ${message}`,
+        { error: true }
+      );
     }
     view.setStatus(`Lỗi: ${message}`, 'error');
     refreshSessionUI();
@@ -209,6 +213,23 @@ const turnSocket = new TurnSocketClient({
     refreshSessionUI();
   }
 });
+
+// Streamed tokens can arrive faster than the display refreshes; render the
+// accumulated reply once per animation frame instead of once per token.
+let replyRenderFrame = 0;
+
+function scheduleReplyRender() {
+  if (replyRenderFrame || !currentAiBubble) return;
+  replyRenderFrame = requestAnimationFrame(() => {
+    replyRenderFrame = 0;
+    view.setMessageText(currentAiBubble, currentStreamedText);
+  });
+}
+
+function cancelReplyRender() {
+  cancelAnimationFrame(replyRenderFrame);
+  replyRenderFrame = 0;
+}
 
 function refreshSessionUI() {
   view.refreshSessionUI({
@@ -537,6 +558,7 @@ function stopSession() {
   sessionActive = false;
   micPaused = false;
   abortActiveTurn();
+  interruptPlayback();
   playback.stop(true);
   capture.stop();
   vad.reset();
@@ -583,7 +605,7 @@ function processMicFrame(rawFrame, sampleRate) {
     })
   ) {
     abortActiveTurn();
-    playback.stop(false);
+    interruptPlayback();
   }
 
   if (result.speechStarted) {
@@ -593,6 +615,10 @@ function processMicFrame(rawFrame, sampleRate) {
 
   if (result.utteranceReady) {
     sendTurnStreaming(result.utteranceReady);
+  } else if (result.speechDiscarded) {
+    // Too short to be speech (cough, click, echo tail): go back to listening
+    // visibly instead of showing "listening to you" forever.
+    showIdleStatus();
   }
 }
 
@@ -659,8 +685,9 @@ function beginTurn({
   status
 }) {
   abortActiveTurn();
-  playback.stop(false);
+  interruptPlayback();
 
+  cancelReplyRender();
   currentUserTranscript = '';
   currentStreamedText = '';
   currentUserBubble = null;
@@ -716,19 +743,41 @@ function abortActiveTurn() {
 function onTTSFullyEnded() {
   isAISpeaking = false;
   echoGuardUntil = Date.now() + 180;
+  view.stopAudioBtn.disabled = true;
+  showIdleStatus('Phiên đang bật. Mời bạn nói tiếp.');
+}
 
-  if (sessionActive) {
-    view.setStatus('Phiên đang bật. Mời bạn nói tiếp.', 'listening');
+// Stopping playback early never fires the natural "ended" callback, so the
+// speaking flag must be cleared here. Leaving it set kept the microphone gate
+// closed (barge-in off) after a barge-in, a typed message, or a failed turn,
+// which made the session stop listening after the first exchange.
+function interruptPlayback() {
+  playback.stop(false);
+  if (isAISpeaking) {
+    isAISpeaking = false;
+    view.stopAudioBtn.disabled = true;
+    view.setTtsState('Đã dừng phát');
+  }
+}
+
+function showIdleStatus(listeningText = 'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.') {
+  if (isProcessingTurn) {
+    view.setStatus('AI đang xử lý...', 'busy');
+  } else if (isAISpeaking) {
+    view.setStatus('AI đang trả lời bằng giọng nói...', 'busy');
+  } else if (sessionActive && !micPaused) {
+    view.setStatus(listeningText, 'listening');
+  } else if (sessionActive) {
+    view.setStatus('Mic đang tạm dừng.');
   } else {
-    view.setStatus('Hoàn tất.');
+    view.setStatus('Sẵn sàng. Nhấn micro hoặc nhập tin nhắn.');
   }
   refreshSessionUI();
 }
 
 function stopAudio() {
   abortActiveTurn();
-  playback.stop(false);
-  view.setTtsState('Đã dừng phát');
+  interruptPlayback();
   onTTSFullyEnded();
 }
 
@@ -810,6 +859,14 @@ view.textComposer.addEventListener('submit', (event) => {
   sendTextTurn();
 });
 
+// Enter sends, Shift+Enter adds a line. Skip while an IME (e.g. Vietnamese
+// Telex) is composing so confirming a diacritic never sends a half word.
+view.messageInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  view.textComposer.requestSubmit();
+});
+
 view.memoryBtn.addEventListener('click', async () => {
   view.memoryPanel.classList.toggle('open');
   if (view.memoryPanel.classList.contains('open')) {
@@ -875,7 +932,7 @@ view.stopAudioBtn.addEventListener('click', stopAudio);
 
 view.clearBtn.addEventListener('click', () => {
   abortActiveTurn();
-  playback.stop(false);
+  interruptPlayback();
   conversation.clear();
   visualContext.clear();
   liveVisualContext = null;

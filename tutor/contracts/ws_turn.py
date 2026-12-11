@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -46,13 +46,33 @@ class ImageAttachment(BaseModel):
         return value
 
 
+MAX_HISTORY_MESSAGES = 20
+# Larger payloads are malformed or abusive rather than a long conversation.
+MAX_RAW_HISTORY_MESSAGES = 200
+
+
 class TurnConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("history", mode="before")
+    @classmethod
+    def keep_recent_history(cls, value: Any) -> Any:
+        """Keep the newest messages so a long session never blocks new turns."""
+        if not isinstance(value, list):
+            return value
+        if len(value) > MAX_RAW_HISTORY_MESSAGES:
+            raise ValueError(
+                f"History must contain at most {MAX_RAW_HISTORY_MESSAGES} messages"
+            )
+        return value[-MAX_HISTORY_MESSAGES:]
 
     type: Literal["config"] = "config"
     input_mode: Literal["audio", "text"] = "audio"
     text: str | None = Field(default=None, max_length=16_000)
-    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
+    history: list[HistoryMessage] = Field(
+        default_factory=list,
+        max_length=MAX_HISTORY_MESSAGES,
+    )
     system_prompt: str | None = Field(default=None, max_length=32_000)
     filename: str = Field(default="recording.wav", max_length=255)
     conversation_id: str = Field(default="local-session", max_length=100)

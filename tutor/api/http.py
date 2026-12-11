@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -19,7 +20,11 @@ def home(request: Request) -> FileResponse:
 async def health(request: Request) -> HealthResponse:
     settings = request.app.state.settings
     providers = request.app.state.providers
-    llm_available = await providers.llm.is_available()
+    # Probe both remote endpoints concurrently; the page waits on this call.
+    llm_available, vision_available = await asyncio.gather(
+        providers.llm.is_available(),
+        providers.vision.is_available(),
+    )
     startup_errors = getattr(providers, "startup_errors", {})
     stt_files_present = (
         settings.lid_model.exists()
@@ -35,7 +40,7 @@ async def health(request: Request) -> HealthResponse:
         llm=llm_available,
         llm_provider="deepseek",
         llm_model=providers.llm.name,
-        vision_available=await providers.vision.is_available(),
+        vision_available=vision_available,
         voice_files_present=tts_files_present and "tts" not in startup_errors,
         stt_model=(
             f"{settings.lid_model.name} -> "
