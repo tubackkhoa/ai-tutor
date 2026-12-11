@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-MemoryKind = Literal["preference", "fact", "profile"]
+MemoryKind = Literal["preference", "fact", "profile", "episode", "summary"]
 
 
 class MemoryItemResponse(BaseModel):
@@ -43,3 +43,8 @@ class MemoryCompactResponse(BaseModel):
     deleted_duplicates: int
     deleted_over_limit: int
     remaining: int
+
+
+class MemoryReflectResponse(BaseModel):
+    summary: MemoryItemResponse | None
+    source_count: int

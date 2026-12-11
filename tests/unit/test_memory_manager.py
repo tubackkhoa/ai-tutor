@@ -154,3 +154,21 @@ def test_existing_memory_database_is_migrated_with_name_column(
     with sqlite3.connect(db_path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(memories)")}
     assert "name" in columns
+
+
+def test_preference_extraction_stops_at_clause_break(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+
+    stored = manager.extract_and_store("I love dinosaurs, tell me a story!")
+
+    assert [memory.text for memory in stored] == ["Người dùng thích dinosaurs"]
+
+
+def test_explicit_only_extraction_leaves_preferences_to_the_model(
+    tmp_path: Path,
+) -> None:
+    manager = _manager(tmp_path)
+
+    assert manager.extract_and_store("I love dinosaurs", explicit_only=True) == []
+    stored = manager.extract_and_store("My name is An", explicit_only=True)
+    assert [memory.kind for memory in stored] == ["profile"]

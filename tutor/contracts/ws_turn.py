@@ -189,6 +189,8 @@ class HealthResponse(BaseModel):
     vision_available: bool
     tts_streaming: bool = True
     memory_enabled: bool = True
+    # "llm": Hindsight-style retain/reflect is active; "rules": pattern-only.
+    memory_reasoning: Literal["llm", "rules"] = "rules"
     live_vision_interval_seconds: int
     visual_context_ttl_seconds: int
     default_system_prompt: str

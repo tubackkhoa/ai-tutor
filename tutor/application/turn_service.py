@@ -250,7 +250,13 @@ class TurnService:
                 raise ProviderUnavailableError("The vision model returned no response.")
             await self._conversation.record_turn(
                 user_text,
+                reply,
                 allow_memory=turn_behavior.decision.memory_storage_allowed,
+                # Visual turns never pass the reply on: it may describe the scene.
+                share_reply=(
+                    not prepared.images
+                    and turn_behavior.visual_plan.intent.value == "none"
+                ),
             )
             await event_queue.put(
                 TextDone(

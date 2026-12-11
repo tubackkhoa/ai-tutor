@@ -14,6 +14,7 @@ from tutor.api.vision import router as vision_router
 from tutor.api.ws_turn import router as ws_router
 from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
+from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.turn_service import TurnService
 from tutor.application.vision_orchestrator import (
@@ -38,6 +39,13 @@ def create_app(
         HashingEmbeddingProvider(),
         max_items=app_settings.memory_max_items,
     )
+    memory_consolidator = MemoryConsolidator(
+        memory_manager,
+        getattr(app_providers, "memory_llm", None),
+        reflect_every=app_settings.memory_reflect_every,
+        episode_ttl_days=app_settings.memory_episode_ttl_days,
+        timeout_seconds=app_settings.llm_timeout_seconds,
+    )
     modal_orchestrator = MultimodalInputOrchestrator(
         visual_context_ttl_seconds=app_settings.visual_context_ttl_seconds,
     )
@@ -54,6 +62,7 @@ def create_app(
         vision=app_providers.vision,
         memory=memory_manager,
         history_limit=app_settings.history_limit,
+        consolidator=memory_consolidator,
     )
     turn_service = TurnService(
         audio=app_providers.audio,
@@ -71,12 +80,14 @@ def create_app(
         try:
             yield
         finally:
+            await memory_consolidator.aclose()
             await app_providers.close()
 
     app = FastAPI(title="Local AI Companion", lifespan=lifespan)
     app.state.settings = app_settings
     app.state.providers = app_providers
     app.state.memory_manager = memory_manager
+    app.state.memory_consolidator = memory_consolidator
     app.state.behavior_orchestrator = behavior_orchestrator
     app.state.vision_manager = vision_manager
     app.state.conversation_orchestrator = conversation

@@ -13,6 +13,9 @@ class ProviderSet(Protocol):
     llm: StreamingChatModel
     vision: StreamingVisionProvider
     tts: StreamingTextToSpeech
+    # Optional low-temperature model for memory retain/reflect; None keeps
+    # memory rule-based only.
+    memory_llm: StreamingChatModel | None
 
     async def warmup(self) -> None: ...
 

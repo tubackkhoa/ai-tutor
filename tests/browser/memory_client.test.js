@@ -46,3 +46,23 @@ test('memory client uses inspect, edit, and delete endpoints', async () => {
   ]);
 });
 
+
+test('memory client reflects and surfaces the server reason on failure', async () => {
+  const calls = [];
+  const client = new MemoryClient({
+    fetchImpl: async (url, options = {}) => {
+      calls.push([url, options.method]);
+      if (calls.length === 1) {
+        return { ok: true, json: async () => ({ summary: null, source_count: 0 }) };
+      }
+      return {
+        ok: false,
+        json: async () => ({ detail: 'Model-based memory is off.' })
+      };
+    }
+  });
+
+  assert.deepEqual(await client.reflect(), { summary: null, source_count: 0 });
+  await assert.rejects(client.reflect(), /Model-based memory is off/);
+  assert.deepEqual(calls[0], ['/api/memories/reflect', 'POST']);
+});

@@ -242,11 +242,33 @@ Preserved:
 
 ## Memory
 
-- Browser history is bounded and remains session-local.
-- SQLite stores only permitted long-term preference, fact, and profile items.
-- Hashing embeddings provide local semantic retrieval without model downloads.
-- Sensitive identifiers are rejected.
-- Users can inspect, edit, delete, clear, group, and compact memories.
+- Browser history is bounded (12 messages) and remains session-local; the
+  server keeps the newest 20 and uses `HISTORY_LIMIT` of them.
+- SQLite stores only permitted long-term memories. Kinds follow Hindsight's
+  memory networks, adapted for a child companion: `profile`, `preference`,
+  `fact` (about the user), `episode` (a shared moment or learning progress,
+  expires after `MEMORY_EPISODE_TTL_DAYS`), and one `summary` (reflected
+  profile).
+- **Retain** (`application/memory_consolidator.py`): explicit commands ("remember
+  that", "my name is") are stored by rules before `text_done`. After the turn,
+  a background task sends the exchange plus related known memories to a
+  low-temperature JSON completion through the `StreamingChatModel` port
+  (`ProviderSet.memory_llm`). Candidates pass the same sensitive filter,
+  deduplication, and item limit. One model call runs at a time; excess work is
+  dropped; failures never reach the turn.
+- Visual turns (image or live-camera context) never pass the reply to retain,
+  so scene details cannot enter long-term memory. Memory-control and safety
+  turns skip retain entirely.
+- **Recall**: reciprocal-rank fusion of semantic (hashing embeddings), keyword
+  (BM25), temporal ("last time", "hôm qua" -> recent episodes), and pinned
+  (importance >= 0.9) rankings. The summary is always included as context.
+- **Reflect**: after `MEMORY_REFLECT_EVERY` changed memories, or on
+  `POST /api/memories/reflect`, the memories are consolidated into the single
+  summary. It is editable and deletable like any memory.
+- Prompt policy lives in `domain/memory_prompts.py`; `MEMORY_REASONING=rules`
+  or a missing API key disables model-based memory and keeps the rules.
+- Sensitive identifiers are rejected; `name` is never set automatically.
+- Users can inspect, edit, delete, clear, group, compact, and reflect memories.
 
 ## Decisions
 
@@ -263,6 +285,7 @@ Preserved:
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |
 | Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
 | Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
+| Adopt Hindsight ideas, not the Hindsight service | Retain/recall/reflect improve memory without PostgreSQL, a second server, or extra resident RAM on the 2 GB target |
 
 ## Non-Goals
 

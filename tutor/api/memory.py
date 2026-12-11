@@ -10,8 +10,10 @@ from tutor.contracts.memory import (
     MemoryCreateRequest,
     MemoryItemResponse,
     MemoryListResponse,
+    MemoryReflectResponse,
     MemoryUpdateRequest,
 )
+from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.memory import MemoryRecord
 
 router = APIRouter(prefix="/api")
@@ -83,6 +85,31 @@ async def compact_memories(request: Request) -> MemoryCompactResponse:
         deleted_duplicates=result.deleted_duplicates,
         deleted_over_limit=result.deleted_over_limit,
         remaining=result.remaining,
+    )
+
+
+@router.post("/memories/reflect", response_model=MemoryReflectResponse)
+async def reflect_memories(request: Request) -> MemoryReflectResponse:
+    """Consolidate memories into the profile summary now (Hindsight reflect)."""
+    consolidator = request.app.state.memory_consolidator
+    if not consolidator.enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Model-based memory is off (MEMORY_REASONING=rules or no API key).",
+        )
+    try:
+        summary = await consolidator.reflect()
+    except (ProviderUnavailableError, asyncio.TimeoutError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not reach the AI model to reflect on memories.",
+        ) from exc
+    memories = await asyncio.to_thread(
+        request.app.state.memory_manager.memories_for_reflection
+    )
+    return MemoryReflectResponse(
+        summary=_response(summary) if summary else None,
+        source_count=len(memories),
     )
 
 

@@ -342,3 +342,106 @@ def test_visual_intent_without_frame_does_not_fabricate_answer(
     assert error["type"] == "error"
     assert "Camera is off" in error["message"]
     assert providers.vision.requests == []
+
+
+def _wait_for(predicate, timeout: float = 3.0) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+_RETAIN_REPLY = json.dumps(
+    {
+        "memories": [
+            {"kind": "preference", "text": "The user loves dinosaurs"},
+            {"kind": "episode", "text": "DORA told a dinosaur story"},
+        ]
+    }
+)
+
+
+def test_completed_turn_retains_memories_in_background(tmp_path: Path) -> None:
+    providers = FakeProviders(memory_replies=[_RETAIN_REPLY])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/turn") as websocket:
+            websocket.send_text(
+                json.dumps(
+                    {
+                        "type": "config",
+                        "input_mode": "text",
+                        "text": "I love dinosaurs, tell me a story!",
+                    }
+                )
+            )
+            messages = _receive_until_done(websocket)
+
+        manager = app.state.memory_manager
+        assert _wait_for(lambda: len(manager.list()) == 2)
+
+    types = [m["type"] for m in messages if isinstance(m, dict)]
+    assert types[0] == "transcript" and types[-1] == "tts_done"
+    kinds = sorted(memory.kind for memory in manager.list())
+    assert kinds == ["episode", "preference"]
+    retain_prompt = providers.memory_llm.messages[-1]["content"]
+    assert "I love dinosaurs, tell me a story!" in retain_prompt
+    assert "DORA replied: Hello my friend. How are you today?" in retain_prompt
+
+
+def test_memory_control_turn_skips_model_retain(tmp_path: Path) -> None:
+    providers = FakeProviders(memory_replies=[_RETAIN_REPLY])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "I love dinosaurs. Do not remember this.",
+                }
+            )
+        )
+        _receive_until_done(websocket)
+        _wait_for(lambda: bool(providers.memory_llm.messages), timeout=0.3)
+
+    assert providers.memory_llm.messages == []
+    assert app.state.memory_manager.list() == []
+
+
+def test_image_turn_never_shares_reply_with_retain(tmp_path: Path) -> None:
+    providers = FakeProviders(memory_replies=['{"memories": []}'])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/turn") as websocket:
+            websocket.send_text(
+                json.dumps(
+                    {
+                        "type": "config",
+                        "input_mode": "text",
+                        "text": "What do you think of my drawing here?",
+                        "attachments": [
+                            {
+                                "mime_type": "image/jpeg",
+                                "data": _test_image_data(),
+                                "source": "upload",
+                                "captured_at": 1_700_000_000_000,
+                            }
+                        ],
+                    }
+                )
+            )
+            _receive_until_done(websocket)
+        assert _wait_for(lambda: bool(providers.memory_llm.messages))
+
+    prompt = providers.memory_llm.messages[-1]["content"]
+    assert "What do you think of my drawing here?" in prompt
+    assert "DORA replied" not in prompt
+    assert "test scene" not in prompt

@@ -52,6 +52,17 @@ export class MemoryClient {
     return response.json();
   }
 
+  async reflect() {
+    const response = await this.fetchImpl('/api/memories/reflect', {
+      method: 'POST'
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new Error(detail.detail || 'Không tổng hợp được hồ sơ ký ức.');
+    }
+    return response.json();
+  }
+
   async clear() {
     const response = await this.fetchImpl('/api/memories', {
       method: 'DELETE'

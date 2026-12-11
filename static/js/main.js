@@ -103,6 +103,7 @@ const turnSocket = new TurnSocketClient({
     view.setMessageText(currentAiBubble, finalReply);
 
     conversation.appendTurn(currentUserTranscript, finalReply);
+    scheduleMemoryRefresh();
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -247,6 +248,7 @@ async function checkBackend() {
     const response = await fetch('/api/health');
     if (!response.ok) throw new Error('Backend unavailable');
     const data = await response.json();
+    view.setMemoryMode(data.memory_reasoning);
     if (data.visual_context_ttl_seconds) {
       visualContext.ttlMs = data.visual_context_ttl_seconds * 1000;
     }
@@ -471,6 +473,34 @@ async function loadMemories() {
     });
   } catch (error) {
     view.memoryList.textContent = error.message;
+  }
+}
+
+// Model-based retain finishes a moment after the reply; refresh an open
+// memory panel so newly learned memories appear without a manual reload.
+let memoryRefreshTimer = null;
+
+function scheduleMemoryRefresh() {
+  if (!view.memoryPanel.classList.contains('open')) return;
+  clearTimeout(memoryRefreshTimer);
+  memoryRefreshTimer = setTimeout(loadMemories, 4000);
+}
+
+async function reflectMemories() {
+  view.reflectMemoryBtn.disabled = true;
+  view.setStatus('DORA đang tổng hợp hồ sơ ký ức...', 'busy');
+  try {
+    const result = await memoryClient.reflect();
+    view.setStatus(
+      result.summary
+        ? `Đã tổng hợp hồ sơ từ ${result.source_count} ký ức.`
+        : 'Chưa có ký ức nào để tổng hợp.'
+    );
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  } finally {
+    view.reflectMemoryBtn.disabled = false;
   }
 }
 
@@ -887,6 +917,7 @@ view.compactMemoryBtn.addEventListener('click', async () => {
     view.setStatus(error.message, 'error');
   }
 });
+view.reflectMemoryBtn.addEventListener('click', reflectMemories);
 view.memoryForm.addEventListener('submit', saveMemory);
 
 view.clearMemoryBtn.addEventListener('click', async () => {

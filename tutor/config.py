@@ -44,6 +44,9 @@ class Settings:
     vision_request_timeout_seconds: float = 30.0
     live_vision_interval_seconds: int = 8
     max_attachment_bytes: int = 4_000_000
+    memory_reasoning: str = "llm"
+    memory_reflect_every: int = 6
+    memory_episode_ttl_days: int = 30
 
     @classmethod
     def from_env(
@@ -172,6 +175,17 @@ class Settings:
                 source.get("LIVE_VISION_INTERVAL_SECONDS", "8")
             ),
             max_attachment_bytes=int(source.get("MAX_ATTACHMENT_BYTES", "4000000")),
+            memory_reasoning=_normalize_memory_reasoning(
+                source.get("MEMORY_REASONING", "llm")
+            ),
+            memory_reflect_every=_normalize_positive_int(
+                source.get("MEMORY_REFLECT_EVERY", "6"),
+                "MEMORY_REFLECT_EVERY",
+            ),
+            memory_episode_ttl_days=_normalize_positive_int(
+                source.get("MEMORY_EPISODE_TTL_DAYS", "30"),
+                "MEMORY_EPISODE_TTL_DAYS",
+            ),
         )
 
     def ensure_runtime_dirs(self) -> None:
@@ -222,6 +236,15 @@ def _normalize_stt_engine(value: str) -> str:
         raise ValueError(
             "STT engines must be 'pipecat_whisper' or 'sherpa_zipformer' "
             f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_memory_reasoning(value: str) -> str:
+    normalized = value.strip().lower()
+    if normalized not in {"llm", "rules"}:
+        raise ValueError(
+            "MEMORY_REASONING must be 'llm' or 'rules' " f"(received {value!r})"
         )
     return normalized
 

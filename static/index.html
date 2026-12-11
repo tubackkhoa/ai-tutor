@@ -334,6 +334,9 @@
                 <button class="text-control" id="compactMemoryBtn">
                   COMPACT
                 </button>
+                <button class="text-control" id="reflectMemoryBtn" hidden>
+                  REFLECT
+                </button>
                 <button class="text-control danger-text" id="clearMemoryBtn">
                   CLEAR
                 </button>
@@ -342,6 +345,7 @@
             <div class="memory-privacy">
               SQLite cục bộ. Chỉ lưu ký ức dài hạn có chọn lọc. Ảnh không được
               lưu vào bộ nhớ.
+              <span id="memoryModeNote"></span>
             </div>
             <form class="memory-form" id="memoryForm">
               <label>
@@ -366,6 +370,7 @@
                   <option value="fact">fact</option>
                   <option value="preference">preference</option>
                   <option value="profile">profile</option>
+                  <option value="episode">episode</option>
                 </select>
                 <button class="primary-sm" id="saveMemoryBtn" type="submit">
                   LƯU

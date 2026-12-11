@@ -111,12 +111,16 @@ class FakeProviders:
             "Hello my friend. ",
             "How are you today?",
         ),
+        memory_replies: Sequence[str] | None = None,
     ) -> None:
         self.audio = FakeAudioProcessor()
         self.stt = FakeSTT(transcript)
         self.llm = FakeLLM(deltas)
         self.tts = FakeTTS()
         self.vision = FakeVision()
+        self.memory_llm = (
+            FakeLLM(memory_replies) if memory_replies is not None else None
+        )
         self.closed = False
 
     async def warmup(self) -> None:

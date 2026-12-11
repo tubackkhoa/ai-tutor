@@ -35,6 +35,8 @@ export class TutorView {
     this.memoryList = query('#memoryList');
     this.refreshMemoryBtn = query('#refreshMemoryBtn');
     this.compactMemoryBtn = query('#compactMemoryBtn');
+    this.reflectMemoryBtn = query('#reflectMemoryBtn');
+    this.memoryModeNote = query('#memoryModeNote');
     this.clearMemoryBtn = query('#clearMemoryBtn');
     this.memoryForm = query('#memoryForm');
     this.memoryNameInput = query('#memoryNameInput');
@@ -227,19 +229,22 @@ export class TutorView {
       return;
     }
 
-    for (const item of items) {
+    // The reflected summary is pinned first; everything else keeps the
+    // server's importance/recency order.
+    const ordered = [
+      ...items.filter((item) => item.kind === 'summary'),
+      ...items.filter((item) => item.kind !== 'summary')
+    ];
+    for (const item of ordered) {
       const row = document.createElement('div');
-      row.className = 'memory-item';
+      row.className = `memory-item memory-${item.kind}`;
       const body = document.createElement('div');
       const text = document.createElement('div');
       text.className = 'memory-text';
       text.textContent = item.text;
       const meta = document.createElement('div');
       meta.className = 'memory-meta';
-      const nameLabel = item.name ? `${item.name} · ` : '';
-      meta.textContent = `${nameLabel}${item.kind} · importance ${Math.round(
-        item.importance * 100
-      )}%`;
+      meta.textContent = memoryMetaLabel(item);
       body.append(text, meta);
 
       const actions = document.createElement('div');
@@ -264,6 +269,14 @@ export class TutorView {
       row.append(body, actions);
       this.memoryList.appendChild(row);
     }
+  }
+
+  setMemoryMode(mode) {
+    const modelMemory = mode === 'llm';
+    this.reflectMemoryBtn.hidden = !modelMemory;
+    this.memoryModeNote.textContent = modelMemory
+      ? 'AI rút ký ức từ lượt nói đã hoàn tất (không dùng ảnh) và định kỳ tổng hợp hồ sơ.'
+      : '';
   }
 
   refreshSessionUI(state) {
@@ -345,4 +358,33 @@ export class TutorView {
       this.setVadBadge('Đang lắng nghe', 'listening');
     }
   }
+}
+
+const KIND_LABELS = {
+  summary: 'HỒ SƠ TỔNG HỢP',
+  profile: 'profile',
+  preference: 'preference',
+  fact: 'fact',
+  episode: 'episode'
+};
+
+const SOURCE_LABELS = {
+  manual: 'thủ công',
+  conversation: 'hội thoại',
+  retain: 'AI rút ra',
+  reflection: 'AI tổng hợp'
+};
+
+export function memoryMetaLabel(item) {
+  const parts = [];
+  if (item.name) parts.push(item.name);
+  parts.push(KIND_LABELS[item.kind] || item.kind);
+  parts.push(SOURCE_LABELS[item.source] || item.source);
+  if (item.kind === 'episode' && item.created_at) {
+    parts.push(item.created_at.slice(0, 10));
+  }
+  if (item.kind !== 'summary') {
+    parts.push(`importance ${Math.round(item.importance * 100)}%`);
+  }
+  return parts.join(' · ');
 }

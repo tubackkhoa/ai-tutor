@@ -98,6 +98,11 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Search ranks only active, unexpired relevant memories.
 - User can list, edit, delete, and clear memories.
 - Raw short-term conversation and camera images are not persisted in SQLite.
+- Retain parses only valid JSON candidates, caps importance, never sets `name`,
+  and filters sensitive text; provider failure or timeout never breaks a turn.
+- Visual turns never pass the reply to retain; memory-control turns skip it.
+- Recall fuses semantic, keyword, temporal, and pinned rankings; the reflected
+  summary is unique and always present in context.
 
 ### History And Configuration
 

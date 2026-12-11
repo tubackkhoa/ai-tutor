@@ -31,6 +31,7 @@ class LocalProviderSet:
     llm: StreamingChatModel
     vision: StreamingVisionProvider
     tts: StreamingTextToSpeech
+    memory_llm: StreamingChatModel | None = None
     startup_errors: dict[str, str] = field(default_factory=dict)
 
     async def warmup(self) -> None:
@@ -45,6 +46,8 @@ class LocalProviderSet:
     async def close(self) -> None:
         await self.llm.close()
         await self.vision.close()
+        if self.memory_llm is not None:
+            await self.memory_llm.close()
 
 
 def build_local_providers(settings: Settings) -> LocalProviderSet:
@@ -54,6 +57,7 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
         llm=_build_llm(settings),
         vision=_build_vision(settings),
         tts=_build_tts(settings),
+        memory_llm=_build_memory_llm(settings),
     )
 
 
@@ -120,6 +124,21 @@ def _build_llm(settings: Settings) -> StreamingChatModel:
         timeout_seconds=settings.llm_timeout_seconds,
         temperature=settings.llm_temperature,
         max_tokens=settings.llm_max_tokens,
+        thinking_mode=settings.deepseek_thinking_mode,
+    )
+
+
+def _build_memory_llm(settings: Settings) -> StreamingChatModel | None:
+    """Deterministic, JSON-sized completions for memory retain and reflect."""
+    if settings.memory_reasoning != "llm" or not settings.deepseek_api_key:
+        return None
+    return OpenAICompatibleChatModel(
+        base_url=settings.deepseek_base_url,
+        model=settings.deepseek_model,
+        api_key=settings.deepseek_api_key,
+        timeout_seconds=settings.llm_timeout_seconds,
+        temperature=0.1,
+        max_tokens=400,
         thinking_mode=settings.deepseek_thinking_mode,
     )
 

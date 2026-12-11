@@ -58,6 +58,9 @@ async def health(request: Request) -> HealthResponse:
         vision_model=providers.vision.name,
         live_vision_interval_seconds=settings.live_vision_interval_seconds,
         visual_context_ttl_seconds=settings.visual_context_ttl_seconds,
+        memory_reasoning=(
+            "llm" if request.app.state.memory_consolidator.enabled else "rules"
+        ),
         default_system_prompt=SYSTEM_PROMPT,
     )
 
