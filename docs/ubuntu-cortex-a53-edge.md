@@ -56,9 +56,13 @@ STT_COMPUTE_TYPE=int8
 SHERPA_NUM_THREADS=2
 ```
 
-Only detected English and Vietnamese proceed to STT. Other languages or
-low-confidence results stop with `empty_transcript`, so the LLM and TTS do not
-run.
+Whisper Tiny scores 99 languages, but only English and Vietnamese are compared:
+Vietnamese evidence also includes the tonal/East Asian labels Tiny confuses it
+with on short clips (`zh`, `th`, `km`, `ja`, `ko`, ...). `LID_MIN_CONFIDENCE` is the
+winner's share of that en/vi evidence. Below it, or with no en/vi evidence at
+all, the turn goes to the `COMPANION_LANGUAGE` engine (English for `auto`)
+instead of being dropped; English Whisper's no-speech filter still turns noise
+into `empty_transcript`, with no DeepSeek call.
 
 English Base is fast for English. The Vietnamese Zipformer model is only about
 32 MB of weights and is specialized for Vietnamese. Only the language actually

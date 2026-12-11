@@ -84,6 +84,7 @@ def build_stt(settings: Settings) -> SpeechToText:
             ),
         },
         min_confidence=settings.lid_min_confidence,
+        fallback_language=settings.default_language,
     )
 
 

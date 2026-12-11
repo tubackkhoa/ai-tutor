@@ -24,7 +24,8 @@ Browser text / microphone / image / Camera Ready / Live Vision
        -> Whisper Tiny language identification
        -> en: Pipecat Whisper base.en
        -> vi: Sherpa Zipformer VI 30M INT8
-       -> unsupported/low confidence: empty transcript, no LLM
+       -> en vs vi only (vi pools zh/th/km/... confusions)
+       -> unsure: COMPANION_LANGUAGE engine; no speech: empty transcript, no LLM
   -> normalize transcript
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
@@ -296,7 +297,7 @@ TTS, or history is produced:
 | Decision | Rationale |
 |----------|-----------|
 | Use Pipecat local Whisper/Piper services | Removes duplicate speech runtimes while retaining a provider-neutral application boundary |
-| Run Tiny Whisper LID before STT | Avoids running one multilingual model for every language and rejects unsupported speech early |
+| Run Tiny Whisper LID before STT | Avoids running one multilingual model for every language; comparing only en/vi keeps short child phrases from being dropped |
 | Use English Base + Vietnamese Sherpa Zipformer | Faster English decoding and a compact Vietnamese-specialized model |
 | Keep routed STT models lazy | Avoids loading both language models unless both languages are used |
 | Keep browser VAD instead of adding server-side Silero VAD | Audio is already segmented before `/ws/turn`; a second VAD adds work without a streaming transport |
