@@ -171,6 +171,8 @@ Goal: improve robustness after boundaries are stable.
 
 - Moved local Whisper and Piper execution behind Pipecat services.
 - Replaced the English-only Base model with multilingual Whisper small.
+- Added Whisper Tiny LID with lazy English Base and Vietnamese Sherpa
+  Zipformer routing.
 - Added deterministic English/Vietnamese response and voice routing.
 - Cached English high and Vietnamese medium Piper voices and enforced one
   stream sample rate.

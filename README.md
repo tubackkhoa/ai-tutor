@@ -9,8 +9,10 @@ DeepSeek Flash is the only text and image model.
 ```text
 Browser microphone
   -> browser VAD + 16 kHz PCM16 WAV
-  -> Pipecat WhisperSTTService
-     -> multilingual Faster Whisper small INT8
+  -> Whisper Tiny language identification
+     -> en: English Base STT
+     -> vi: Sherpa Zipformer VI
+     -> anything else or low confidence: stop with empty transcript
   -> DORA behavior, visual intent, memory, and conversation orchestration
   -> DeepSeek Flash text or image completion
   -> sentence splitter
@@ -31,11 +33,12 @@ optional binary audio, then `transcript`, `text_delta`, `tts_start`, binary PCM,
 - Ubuntu 22.04+ ARM64 for the intended Cortex-A53 deployment
 - Chromium for the browser and kiosk interface
 - A DeepSeek API key for text and vision
-- About 650 MB of local speech model storage
+- About 450 MB of local speech model storage
 
-The default is multilingual Whisper `small` with INT8 CPU computation. It
-supports English and Vietnamese while fitting substantially better than the
-removed large-v3 profiles.
+The default runs a small local language-ID model first. English then uses the
+faster English-only Base model; Vietnamese uses the 30M Zipformer trained on
+Vietnamese speech. Each STT model loads lazily, so only languages actually used
+occupy RAM.
 
 ## Install
 
@@ -50,7 +53,9 @@ python scripts/setup_edge_models.py
 
 `setup_edge_models.py` downloads:
 
-- `Systran/faster-whisper-small`
+- `Systran/faster-whisper-tiny`
+- `Systran/faster-whisper-base.en`
+- Sherpa Vietnamese Zipformer 30M INT8
 - `en_US-lessac-high`
 - `vi_VN-vais1000-medium`
 
@@ -65,17 +70,25 @@ DEEPSEEK_API_KEY=your_deepseek_api_key
 DEEPSEEK_THINKING_MODE=disabled
 
 COMPANION_LANGUAGE=auto
-STT_MODEL=models/faster-whisper/small
+
+LID_MODEL=models/faster-whisper/tiny
+LID_COMPUTE_TYPE=int8
+LID_MIN_CONFIDENCE=0.55
+
+STT_ENGINE_EN=pipecat_whisper
+STT_ENGINE_VI=sherpa_zipformer
+STT_MODEL_EN=models/faster-whisper/base.en
+STT_MODEL_VI=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09
 STT_COMPUTE_TYPE=int8
-STT_LANGUAGE=auto
+SHERPA_NUM_THREADS=2
 
 TTS_VOICE_EN=models/piper/en_US-lessac-high.onnx
 TTS_VOICE_VI=models/piper/vi_VN-vais1000-medium.onnx
 ```
 
-`COMPANION_LANGUAGE=auto` keeps English as the fallback for ambiguous short
-utterances while allowing every turn to follow the user's detected dominant
-language. `STT_LANGUAGE` accepts `auto`, `en`, or `vi`.
+`LID_MIN_CONFIDENCE` controls how certain local language identification must be
+before any STT runs. Only `en` and `vi` are accepted; other languages and
+low-confidence detections produce `empty_transcript`, with no DeepSeek call.
 
 `AUDIO_INPUT_MODE` was not a real setting in this application. Audio is still
 captured and segmented by the browser VAD before being sent to the local STT
@@ -142,8 +155,9 @@ python scripts/check_stt.py /tmp/speech.wav
 
 The suite uses fake providers and never downloads a model or calls DeepSeek.
 The real local check transcribed both English and Vietnamese generated clips
-with `faster-whisper-small` and synthesized the English high and Vietnamese
-medium Piper voices at 22.05 kHz.
+through the Tiny LID router. English used `base.en`; Vietnamese used Sherpa
+Zipformer VI. Both Piper voices synthesized at 22.05 kHz. First routed-turn
+latency was about 0.81 seconds for English and 0.59 seconds for Vietnamese.
 
 Before release, run the camera, microphone, speaker, barge-in, and kiosk tests
 on the target Cortex-A53. Record first-transcript, first-text, first-audio,

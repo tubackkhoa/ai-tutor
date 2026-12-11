@@ -28,10 +28,14 @@ def main() -> int:
     transcript = asyncio.run(adapter.transcribe(args.wav))
     inference_seconds = time.perf_counter() - started
 
-    print(f"model={settings.stt_model}")
-    print("engine=pipecat_whisper")
-    print(f"compute_type={settings.stt_compute_type}")
-    print(f"language={settings.stt_language}")
+    print(f"lid_model={settings.lid_model}")
+    print(f"lid_min_confidence={settings.lid_min_confidence}")
+    print(f"stt_engine_en={settings.stt_engine_en}")
+    print(f"stt_engine_vi={settings.stt_engine_vi}")
+    print(f"stt_model_en={settings.stt_model_en}")
+    print(f"stt_model_vi={settings.stt_model_vi}")
+    print(f"stt_compute_type={settings.stt_compute_type}")
+    print(f"sherpa_num_threads={settings.sherpa_num_threads}")
     print(f"load_seconds={load_seconds:.3f}")
     print(f"inference_seconds={inference_seconds:.3f}")
     print(f"max_rss_mb={_peak_rss_mb():.1f}")

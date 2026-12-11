@@ -6,7 +6,7 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleChatModel,
     OpenAICompatibleVisionProvider,
 )
-from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
+from tutor.adapters.stt.routed import LanguageRoutedSTT
 from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
@@ -20,15 +20,24 @@ def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
 
     providers = build_local_providers(settings)
 
-    assert settings.stt_model == (
-        Path(__file__).parents[2] / "models/faster-whisper/small"
+    assert settings.lid_model == (
+        Path(__file__).parents[2] / "models/faster-whisper/tiny"
     )
+    assert settings.stt_model_en == (
+        Path(__file__).parents[2] / "models/faster-whisper/base.en"
+    )
+    assert settings.stt_model_vi == (
+        Path(__file__).parents[2]
+        / "models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"
+    )
+    assert settings.stt_engine_en == "pipecat_whisper"
+    assert settings.stt_engine_vi == "sherpa_zipformer"
     assert settings.stt_compute_type == "int8"
+    assert settings.lid_min_confidence == 0.55
     assert settings.default_language == "en"
-    assert settings.stt_language == "auto"
     assert settings.tts_voice_en.name == "en_US-lessac-high.onnx"
     assert settings.tts_voice_vi.name == "vi_VN-vais1000-medium.onnx"
-    assert isinstance(providers.stt, PipecatWhisperSTT)
+    assert isinstance(providers.stt, LanguageRoutedSTT)
     assert isinstance(providers.tts, PipecatPiperTTS)
 
 
@@ -58,20 +67,11 @@ def test_non_deepseek_model_is_rejected() -> None:
         )
 
 
-def test_stt_auto_english_and_vietnamese_are_supported() -> None:
-    for language in ("auto", "en", "vi"):
-        settings = Settings.from_env(
-            root=Path(__file__).parents[2],
-            env={"STT_LANGUAGE": language},
-        )
-        assert settings.stt_language == language
-
-
-def test_unsupported_stt_language_is_rejected() -> None:
-    with pytest.raises(ValueError, match="STT_LANGUAGE"):
+def test_lid_confidence_is_validated() -> None:
+    with pytest.raises(ValueError, match="LID_MIN_CONFIDENCE"):
         Settings.from_env(
             root=Path(__file__).parents[2],
-            env={"STT_LANGUAGE": "th"},
+            env={"LID_MIN_CONFIDENCE": "1.5"},
         )
 
 
@@ -80,6 +80,14 @@ def test_stt_compute_type_is_validated() -> None:
         Settings.from_env(
             root=Path(__file__).parents[2],
             env={"STT_COMPUTE_TYPE": "float16"},
+        )
+
+
+def test_stt_engine_is_validated() -> None:
+    with pytest.raises(ValueError, match="STT engines"):
+        Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"STT_ENGINE_VI": "unknown"},
         )
 
 

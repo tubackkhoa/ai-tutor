@@ -19,7 +19,9 @@ Local:
 
 - FastAPI and one Uvicorn worker;
 - Chromium browser VAD, microphone capture, and PCM playback;
-- Pipecat `WhisperSTTService` with multilingual Faster Whisper small INT8;
+- Whisper Tiny language identification;
+- English Faster Whisper Base through Pipecat;
+- Vietnamese Sherpa Zipformer 30M INT8;
 - Pipecat `PiperTTSService` with cached English and Vietnamese voices;
 - PyAV/libav for non-contract audio normalization;
 - SQLite long-term memory.
@@ -32,39 +34,49 @@ The device does not run a local reasoning or vision model.
 
 ## Speech Models
 
-Default recognition model:
+Default routed speech stack:
 
 ```text
-Systran/faster-whisper-small
-models/faster-whisper/small
+Systran/faster-whisper-tiny       -> language identification
+Systran/faster-whisper-base.en    -> English STT
+sherpa zipformer vi 30M int8      -> Vietnamese STT
 ```
 
 Configuration:
 
 ```dotenv
-STT_MODEL=models/faster-whisper/small
+LID_MODEL=models/faster-whisper/tiny
+LID_COMPUTE_TYPE=int8
+LID_MIN_CONFIDENCE=0.55
+STT_ENGINE_EN=pipecat_whisper
+STT_ENGINE_VI=sherpa_zipformer
+STT_MODEL_EN=models/faster-whisper/base.en
+STT_MODEL_VI=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09
 STT_COMPUTE_TYPE=int8
-STT_LANGUAGE=auto
+SHERPA_NUM_THREADS=2
 ```
 
-This is multilingual and supports both English and Vietnamese. English-only
-`.en` models must not be used for the bilingual build.
+Only detected English and Vietnamese proceed to STT. Other languages or
+low-confidence results stop with `empty_transcript`, so the LLM and TTS do not
+run.
 
-The `small` model is the default bilingual profile. If the device cannot
-sustain memory and latency, download and benchmark the multilingual Base model:
+English Base is fast for English. The Vietnamese Zipformer model is only about
+32 MB of weights and is specialized for Vietnamese. Only the language actually
+spoken is loaded into RAM, and both STT models stay cached after first use.
+
+To switch Vietnamese back to Faster Whisper for comparison:
 
 ```bash
-hf download Systran/faster-whisper-base \
-  --local-dir models/faster-whisper/base
+hf download Systran/faster-whisper-small \
+  --local-dir models/faster-whisper/small
 ```
 
 Then set:
 
 ```dotenv
-STT_MODEL=models/faster-whisper/base
+STT_ENGINE_VI=pipecat_whisper
+STT_MODEL_VI=models/faster-whisper/small
 ```
-
-Keep `STT_LANGUAGE=auto`; provider selection and application code do not change.
 
 ## Voices
 
@@ -89,24 +101,25 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | Ubuntu and services | 350-500 MB |
 | Chromium kiosk | 300-500 MB |
 | Python API | 120-220 MB |
-| multilingual Whisper small INT8 | 500-900 MB |
+| Whisper Tiny LID | 80-160 MB |
+| English Base | 300-500 MB |
+| Vietnamese Sherpa Zipformer INT8 | 100-200 MB |
 | English high + Vietnamese medium Piper | 120-220 MB |
 | SQLite and buffers | 20-80 MB |
 
-Use the multilingual Base fallback if measurement shows Chromium or the OS
-approaching memory pressure. Run one Uvicorn worker and keep Live Vision off
-when memory is tight.
+Run one Uvicorn worker and keep Live Vision off when memory is tight.
 
 ## Language Policy
 
 ```dotenv
 COMPANION_LANGUAGE=auto
-STT_LANGUAGE=auto
+LID_MIN_CONFIDENCE=0.55
 ```
 
-The model detects speech language per turn. DORA mirrors the dominant language
-of the user's text in English or Vietnamese. `COMPANION_LANGUAGE=en` or `vi`
-changes only the fallback for ambiguous input, not the languages accepted.
+Tiny Whisper detects speech language per turn. DORA mirrors the dominant
+language of the transcribed text in English or Vietnamese.
+`COMPANION_LANGUAGE=en` or `vi` changes only the fallback for ambiguous text,
+not the languages accepted by the router.
 
 ## DeepSeek Configuration
 

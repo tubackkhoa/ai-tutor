@@ -115,6 +115,22 @@ def test_empty_audio_returns_empty_transcript(tmp_path: Path) -> None:
     assert payload == {"type": "empty_transcript"}
 
 
+def test_unsupported_language_transcript_stops_before_llm(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders(transcript="")
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text('{"type":"config","filename":"speech.wav"}')
+        websocket.send_bytes(b"fake-wav")
+        payload = websocket.receive_json()
+
+    assert payload == {"type": "empty_transcript"}
+    assert providers.llm.messages == []
+    assert providers.tts.texts == []
+
+
 def test_looping_stt_transcript_is_normalized_before_conversation(
     tmp_path: Path,
 ) -> None:

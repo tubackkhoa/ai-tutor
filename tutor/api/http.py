@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 
@@ -19,7 +21,11 @@ async def health(request: Request) -> HealthResponse:
     providers = request.app.state.providers
     llm_available = await providers.llm.is_available()
     startup_errors = getattr(providers, "startup_errors", {})
-    stt_files_present = settings.stt_model.exists()
+    stt_files_present = (
+        settings.lid_model.exists()
+        and settings.stt_model_en.exists()
+        and _stt_model_present(settings.stt_engine_vi, settings.stt_model_vi)
+    )
     tts_files_present = (
         settings.tts_voice_en.exists() and settings.tts_voice_vi.exists()
     )
@@ -31,7 +37,15 @@ async def health(request: Request) -> HealthResponse:
         llm_model=providers.llm.name,
         vision_available=await providers.vision.is_available(),
         voice_files_present=tts_files_present and "tts" not in startup_errors,
-        stt_model=str(settings.stt_model),
+        stt_model=(
+            f"{settings.lid_model.name} -> "
+            f"{settings.stt_model_en.name} / {settings.stt_model_vi.name}"
+        ),
+        lid_model=str(settings.lid_model),
+        stt_model_en=str(settings.stt_model_en),
+        stt_model_vi=str(settings.stt_model_vi),
+        stt_engine_en=settings.stt_engine_en,
+        stt_engine_vi=settings.stt_engine_vi,
         stt_available=stt_files_present and "stt" not in startup_errors,
         stt_error=startup_errors.get("stt"),
         tts_model=providers.tts.name,
@@ -41,3 +55,17 @@ async def health(request: Request) -> HealthResponse:
         visual_context_ttl_seconds=settings.visual_context_ttl_seconds,
         default_system_prompt=SYSTEM_PROMPT,
     )
+
+
+def _stt_model_present(engine: str, path: Path) -> bool:
+    if engine == "sherpa_zipformer":
+        return all(
+            (path / filename).exists()
+            for filename in (
+                "encoder.int8.onnx",
+                "decoder.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt",
+            )
+        )
+    return path.exists()

@@ -153,6 +153,14 @@ class HealthResponse(BaseModel):
     llm_model: str
     voice_files_present: bool
     stt_model: str
+    lid_model: str
+    stt_model_en: str
+    stt_model_vi: str
+    stt_engine_en: str
+    stt_engine_vi: str
+    supported_languages: list[str] = Field(
+        default_factory=lambda: ["en", "vi"],
+    )
     stt_available: bool
     stt_error: str | None = None
     tts_model: str

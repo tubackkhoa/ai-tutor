@@ -22,9 +22,15 @@ class Settings:
     deepseek_api_key: str
     deepseek_thinking_mode: str
     default_language: str
-    stt_model: Path
+    lid_model: Path
+    lid_compute_type: str
+    lid_min_confidence: float
+    stt_engine_en: str
+    stt_engine_vi: str
+    stt_model_en: Path
+    stt_model_vi: Path
     stt_compute_type: str
-    stt_language: str
+    sherpa_num_threads: int
     tts_voice_en: Path
     tts_voice_vi: Path
     data_dir: Path
@@ -55,6 +61,25 @@ class Settings:
 
         data_dir = root / source.get("DATA_DIR", "data")
         models_dir = _resolve_path(root, source.get("MODELS_DIR", "models"))
+        lid_model = _resolve_path(
+            root,
+            source.get("LID_MODEL", "models/faster-whisper/tiny"),
+        )
+        stt_model_en = _resolve_path(
+            root,
+            source.get("STT_MODEL_EN", "models/faster-whisper/base.en"),
+        )
+        stt_model_vi = _resolve_path(
+            root,
+            source.get(
+                "STT_MODEL_VI",
+                source.get(
+                    "STT_MODEL",
+                    "models/sherpa-onnx/"
+                    "sherpa-onnx-zipformer-vi-30M-int8-2026-02-09",
+                ),
+            ),
+        )
         tts_voice_en = _resolve_path(
             root,
             source.get(
@@ -106,17 +131,28 @@ class Settings:
             default_language=_normalize_default_language(
                 source.get("COMPANION_LANGUAGE", "auto")
             ),
-            stt_model=_resolve_path(
-                root,
-                source.get(
-                    "STT_MODEL",
-                    "models/faster-whisper/small",
-                ),
+            lid_model=lid_model,
+            lid_compute_type=_normalize_compute_type(
+                source.get("LID_COMPUTE_TYPE", "int8")
             ),
+            lid_min_confidence=_normalize_confidence(
+                source.get("LID_MIN_CONFIDENCE", "0.55")
+            ),
+            stt_engine_en=_normalize_stt_engine(
+                source.get("STT_ENGINE_EN", "pipecat_whisper")
+            ),
+            stt_engine_vi=_normalize_stt_engine(
+                source.get("STT_ENGINE_VI", "sherpa_zipformer")
+            ),
+            stt_model_en=stt_model_en,
+            stt_model_vi=stt_model_vi,
             stt_compute_type=_normalize_compute_type(
                 source.get("STT_COMPUTE_TYPE", "int8")
             ),
-            stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
+            sherpa_num_threads=_normalize_positive_int(
+                source.get("SHERPA_NUM_THREADS", "2"),
+                "SHERPA_NUM_THREADS",
+            ),
             tts_voice_en=tts_voice_en,
             tts_voice_vi=tts_voice_vi,
             data_dir=data_dir,
@@ -142,6 +178,9 @@ class Settings:
         self.outputs_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.lid_model.parent.mkdir(parents=True, exist_ok=True)
+        self.stt_model_en.parent.mkdir(parents=True, exist_ok=True)
+        self.stt_model_vi.parent.mkdir(parents=True, exist_ok=True)
         self.tts_voice_en.parent.mkdir(parents=True, exist_ok=True)
         self.tts_voice_vi.parent.mkdir(parents=True, exist_ok=True)
         with suppress(OSError):
@@ -167,19 +206,6 @@ def _normalize_thinking_mode(value: str) -> str:
     return normalized
 
 
-def _normalize_stt_language(value: str) -> str:
-    normalized = value.strip().lower().replace("_", "-")
-    if normalized == "auto":
-        return normalized
-    if normalized in {"en", "en-us", "en-gb"}:
-        return "en"
-    if normalized in {"vi", "vi-vn"}:
-        return "vi"
-    raise ValueError(
-        "STT_LANGUAGE must be 'auto', 'en', or 'vi' " f"(received {value!r})"
-    )
-
-
 def _normalize_compute_type(value: str) -> str:
     normalized = value.strip().lower()
     if normalized not in {"float32", "int8_float32", "int8"}:
@@ -188,6 +214,32 @@ def _normalize_compute_type(value: str) -> str:
             f"(received {value!r})"
         )
     return normalized
+
+
+def _normalize_stt_engine(value: str) -> str:
+    normalized = value.strip().lower().replace("-", "_")
+    if normalized not in {"pipecat_whisper", "sherpa_zipformer"}:
+        raise ValueError(
+            "STT engines must be 'pipecat_whisper' or 'sherpa_zipformer' "
+            f"(received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_positive_int(value: str, name: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise ValueError(f"{name} must be at least 1 (received {value!r})")
+    return number
+
+
+def _normalize_confidence(value: str) -> float:
+    confidence = float(value)
+    if not 0.0 <= confidence <= 1.0:
+        raise ValueError(
+            "LID_MIN_CONFIDENCE must be between 0 and 1 " f"(received {value!r})"
+        )
+    return confidence
 
 
 def _normalize_default_language(value: str) -> str:

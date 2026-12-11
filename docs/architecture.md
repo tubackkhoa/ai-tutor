@@ -5,13 +5,14 @@ Status: Pipecat bilingual local voice runtime implemented, 2026-12-11
 ## Summary
 
 DORA remains a modular monolith behind a small FastAPI entrypoint. Pipecat owns
-the local STT/TTS service implementations, while DORA keeps provider-neutral
+the language-specific STT and TTS services, while a dedicated local language-ID
+adapter routes audio first. DORA keeps provider-neutral
 ports for deterministic tests, turn orchestration, camera/memory policy, and
 the stable browser protocol.
 
 Text and image completion have one backend: DeepSeek Flash through the
 OpenAI-compatible HTTP/SSE adapter. Ollama, alternate provider selection,
-custom Whisper adapters, OpenVINO STT, and the custom Piper wrapper are removed.
+OpenVINO STT, and the custom Piper wrapper are removed.
 
 ## Runtime Flow
 
@@ -19,9 +20,11 @@ custom Whisper adapters, OpenVINO STT, and the custom Piper wrapper are removed.
 Browser text / microphone / image / Camera Ready / Live Vision
   -> bounded browser conversation history
   -> /ws/turn validated config and optional 16 kHz mono PCM16 WAV
-  -> PipecatWhisperSTT
-       -> Pipecat WhisperSTTService
-       -> multilingual Faster Whisper small INT8, local CPU
+  -> LanguageRoutedSTT
+       -> Whisper Tiny language identification
+       -> en: Pipecat Whisper base.en
+       -> vi: Sherpa Zipformer VI 30M INT8
+       -> unsupported/low confidence: empty transcript, no LLM
   -> normalize transcript
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
@@ -103,6 +106,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   └── speech_text.py
 │   ├── ports/
 │   │   ├── audio.py
+│   │   ├── language_id.py
 │   │   ├── llm.py
 │   │   ├── memory.py
 │   │   ├── providers.py
@@ -111,7 +115,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   └── vision.py
 │   ├── adapters/
 │   │   ├── audio/pyav.py
-│   │   ├── stt/pipecat_whisper.py
+│   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
 │   │   ├── tts/pipecat_piper.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   └── memory/{hashing,sqlite}.py
@@ -151,14 +155,17 @@ audio from escaping the turn.
 
 ### STT
 
-- `PipecatWhisperSTT` lazily constructs `WhisperSTTService`.
-- The model directory must be a multilingual CTranslate2 model. English-only
-  `.en` models are invalid for Vietnamese.
-- Default: `models/faster-whisper/small`, `int8`.
-- `float32` and `int8_float32` remain valid accuracy experiments but are not
-  downloaded or selected by default.
+- `WhisperLanguageIdentifier` uses `models/faster-whisper/tiny` and
+  `detect_language` before any STT model runs.
+- `LanguageRoutedSTT` accepts only `en` and `vi` above the configured minimum
+  confidence. Unsupported languages return an empty transcript without calling
+  an STT provider, DeepSeek, memory, or TTS.
+- English uses `models/faster-whisper/base.en`.
+- Vietnamese uses the local Sherpa Zipformer 30M INT8 transducer trained on
+  Vietnamese speech.
+- Both language providers are lazy and cached independently, so only languages
+  actually used consume model RAM.
 - Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.
-- `STT_LANGUAGE=auto` lets Whisper detect English/Vietnamese per turn.
 - Pipecat `ErrorFrame` values become provider-neutral errors.
 - The optional MLX import is bypassed on headless macOS so Faster Whisper can
   still run on CPU; Ubuntu ARM64 does not take that path.
@@ -246,8 +253,11 @@ Preserved:
 | Decision | Rationale |
 |----------|-----------|
 | Use Pipecat local Whisper/Piper services | Removes duplicate speech runtimes while retaining a provider-neutral application boundary |
-| Use multilingual Whisper small with INT8 by default | Balanced local English/Vietnamese accuracy and resource use |
-| Keep larger precision profiles opt-in | Avoids multi-gigabyte downloads and RAM pressure by default |
+| Run Tiny Whisper LID before STT | Avoids running one multilingual model for every language and rejects unsupported speech early |
+| Use English Base + Vietnamese Sherpa Zipformer | Faster English decoding and a compact Vietnamese-specialized model |
+| Keep routed STT models lazy | Avoids loading both language models unless both languages are used |
+| Keep browser VAD instead of adding server-side Silero VAD | Audio is already segmented before `/ws/turn`; a second VAD adds work without a streaming transport |
+| Keep Whisper Tiny LID instead of ECAPA-TDNN | Avoids PyTorch runtime overhead and ECAPA's documented weakness on children's speech |
 | Use English high + Vietnamese medium Piper | High English quality and the best available official Vietnamese Piper voice |
 | Cache one Piper service per language | Removes voice-switch load stalls without duplicating models per request |
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |

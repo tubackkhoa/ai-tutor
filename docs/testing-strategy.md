@@ -11,8 +11,10 @@ run without downloading models or calling DeepSeek.
 
 ## Current Coverage
 
-The suite covers bilingual language routing, bounded history, PyAV/libav,
-Pipecat STT/TTS frame translation, DeepSeek Chat Completions SSE, bearer auth,
+The suite covers Whisper language identification, English/Vietnamese STT
+routing, Sherpa Zipformer frame translation, unsupported-language no-op
+behavior, bounded history, PyAV/libav, Pipecat STT/TTS frame translation,
+DeepSeek Chat Completions SSE, bearer auth,
 vision data URLs, provider configuration, anonymous WebSocket turns,
 visual-intent requests, image responses, missing-image rejection,
 health/static responses, WAV/VAD/barge-in, camera permission failure,
@@ -111,11 +113,11 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
 - The runtime selects Pipecat models without importing Pipecat or model runtimes
   into application modules.
-- Pipecat multilingual Faster Whisper small with INT8 is the default and returns text
-  through the asynchronous `SpeechToText` contract.
-- `STT_LANGUAGE` accepts `auto`, `en`, and `vi`; unsupported values are rejected.
-- Hardware smoke verifies English and Vietnamese recognition using the same
-  local multilingual model.
+- Whisper Tiny identifies language before any STT model is loaded for a turn.
+- English routes to Pipecat `base.en`; Vietnamese routes to Sherpa Zipformer.
+- Unsupported languages and detections below `LID_MIN_CONFIDENCE` return an
+  empty transcript without invoking STT, DeepSeek, memory, or TTS.
+- STT providers load lazily per language and remain cached after first use.
 - Markdown, URLs, emojis, repeated punctuation, and non-TTS prefixes are
   normalized as currently intended.
 - Sentence splitting flushes on punctuation and final input boundaries.

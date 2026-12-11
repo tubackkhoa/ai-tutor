@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from tutor.adapters.audio.pyav import PyAVAudioProcessor
 from tutor.adapters.openai_compatible import (
@@ -10,6 +11,9 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleVisionProvider,
 )
 from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
+from tutor.adapters.stt.routed import LanguageRoutedSTT
+from tutor.adapters.stt.sherpa_zipformer import SherpaZipformerSTT
+from tutor.adapters.stt.whisper_language_id import WhisperLanguageIdentifier
 from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
@@ -54,11 +58,48 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
 
 
 def build_stt(settings: Settings) -> SpeechToText:
+    identifier = WhisperLanguageIdentifier(
+        settings.lid_model,
+        device="cpu",
+        compute_type=settings.lid_compute_type,
+    )
+    return LanguageRoutedSTT(
+        identifier=identifier,
+        providers={
+            "en": _build_stt_provider(
+                settings.stt_engine_en,
+                settings.stt_model_en,
+                language="en",
+                settings=settings,
+            ),
+            "vi": _build_stt_provider(
+                settings.stt_engine_vi,
+                settings.stt_model_vi,
+                language="vi",
+                settings=settings,
+            ),
+        },
+        min_confidence=settings.lid_min_confidence,
+    )
+
+
+def _build_stt_provider(
+    engine: str,
+    model_path: Path,
+    *,
+    language: str,
+    settings: Settings,
+) -> SpeechToText:
+    if engine == "sherpa_zipformer":
+        return SherpaZipformerSTT(
+            model_path,
+            num_threads=settings.sherpa_num_threads,
+        )
     return PipecatWhisperSTT(
-        settings.stt_model,
+        model_path,
         device="cpu",
         compute_type=settings.stt_compute_type,
-        language=settings.stt_language,
+        language=language,
     )
 
 
