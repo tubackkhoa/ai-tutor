@@ -110,11 +110,11 @@ class Settings:
                 root,
                 source.get(
                     "STT_MODEL",
-                    "models/faster-whisper/large-v3",
+                    "models/faster-whisper/small",
                 ),
             ),
             stt_compute_type=_normalize_compute_type(
-                source.get("STT_COMPUTE_TYPE", "float32")
+                source.get("STT_COMPUTE_TYPE", "int8")
             ),
             stt_language=_normalize_stt_language(source.get("STT_LANGUAGE", "auto")),
             tts_voice_en=tts_voice_en,

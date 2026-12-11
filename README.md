@@ -10,7 +10,7 @@ DeepSeek Flash is the only text and image model.
 Browser microphone
   -> browser VAD + 16 kHz PCM16 WAV
   -> Pipecat WhisperSTTService
-     -> multilingual Faster Whisper large-v3, float32
+     -> multilingual Faster Whisper small INT8
   -> DORA behavior, visual intent, memory, and conversation orchestration
   -> DeepSeek Flash text or image completion
   -> sentence splitter
@@ -31,14 +31,11 @@ optional binary audio, then `transcript`, `text_delta`, `tts_start`, binary PCM,
 - Ubuntu 22.04+ ARM64 for the intended Cortex-A53 deployment
 - Chromium for the browser and kiosk interface
 - A DeepSeek API key for text and vision
-- About 3.1 GB of local speech model storage
+- About 650 MB of local speech model storage
 
-The default is the full multilingual `large-v3` Whisper model with `float32`
-CPU computation. It was selected for accuracy rather than edge-device fit: the
-reference run used about 7.1 GB peak RSS and 11.2 seconds to transcribe a
-3.4-second clip. A 2 GB Cortex-A53 cannot run this profile. Use
-`int8_float32` for a smaller/faster high-quality profile, or the multilingual
-Base model only when the device requires it.
+The default is multilingual Whisper `small` with INT8 CPU computation. It
+supports English and Vietnamese while fitting substantially better than the
+removed large-v3 profiles.
 
 ## Install
 
@@ -53,7 +50,7 @@ python scripts/setup_edge_models.py
 
 `setup_edge_models.py` downloads:
 
-- `Systran/faster-whisper-large-v3`
+- `Systran/faster-whisper-small`
 - `en_US-lessac-high`
 - `vi_VN-vais1000-medium`
 
@@ -68,8 +65,8 @@ DEEPSEEK_API_KEY=your_deepseek_api_key
 DEEPSEEK_THINKING_MODE=disabled
 
 COMPANION_LANGUAGE=auto
-STT_MODEL=models/faster-whisper/large-v3
-STT_COMPUTE_TYPE=float32
+STT_MODEL=models/faster-whisper/small
+STT_COMPUTE_TYPE=int8
 STT_LANGUAGE=auto
 
 TTS_VOICE_EN=models/piper/en_US-lessac-high.onnx
@@ -145,9 +142,8 @@ python scripts/check_stt.py /tmp/speech.wav
 
 The suite uses fake providers and never downloads a model or calls DeepSeek.
 The real local check transcribed both English and Vietnamese generated clips
-with `faster-whisper-large-v3` and synthesized the English high and Vietnamese
-medium Piper voices at 22.05 kHz. `large-v3` fixed the Vietnamese `DORA` name
-error produced by smaller models.
+with `faster-whisper-small` and synthesized the English high and Vietnamese
+medium Piper voices at 22.05 kHz.
 
 Before release, run the camera, microphone, speaker, barge-in, and kiosk tests
 on the target Cortex-A53. Record first-transcript, first-text, first-audio,

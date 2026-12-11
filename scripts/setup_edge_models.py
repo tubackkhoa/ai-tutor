@@ -9,7 +9,7 @@ from huggingface_hub import snapshot_download
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = PROJECT_ROOT / "models"
-FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "large-v3"
+FASTER_WHISPER_DIR = MODELS_DIR / "faster-whisper" / "small"
 PIPER_DIR = MODELS_DIR / "piper"
 
 
@@ -21,7 +21,7 @@ def main() -> int:
     PIPER_DIR.mkdir(parents=True, exist_ok=True)
 
     snapshot_download(
-        repo_id="Systran/faster-whisper-large-v3",
+        repo_id="Systran/faster-whisper-small",
         local_dir=FASTER_WHISPER_DIR,
     )
     for voice in ("en_US-lessac-high", "vi_VN-vais1000-medium"):

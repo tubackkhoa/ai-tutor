@@ -111,7 +111,7 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Non-16 kHz or non-WAV input uses the in-process PyAV adapter.
 - The runtime selects Pipecat models without importing Pipecat or model runtimes
   into application modules.
-- Pipecat multilingual Faster Whisper large-v3 with float32 is the default and returns text
+- Pipecat multilingual Faster Whisper small with INT8 is the default and returns text
   through the asynchronous `SpeechToText` contract.
 - `STT_LANGUAGE` accepts `auto`, `en`, and `vi`; unsupported values are rejected.
 - Hardware smoke verifies English and Vietnamese recognition using the same

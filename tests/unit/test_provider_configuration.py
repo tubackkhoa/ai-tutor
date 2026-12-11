@@ -21,9 +21,9 @@ def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
     providers = build_local_providers(settings)
 
     assert settings.stt_model == (
-        Path(__file__).parents[2] / "models/faster-whisper/large-v3"
+        Path(__file__).parents[2] / "models/faster-whisper/small"
     )
-    assert settings.stt_compute_type == "float32"
+    assert settings.stt_compute_type == "int8"
     assert settings.default_language == "en"
     assert settings.stt_language == "auto"
     assert settings.tts_voice_en.name == "en_US-lessac-high.onnx"

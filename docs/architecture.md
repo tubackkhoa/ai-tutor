@@ -21,7 +21,7 @@ Browser text / microphone / image / Camera Ready / Live Vision
   -> /ws/turn validated config and optional 16 kHz mono PCM16 WAV
   -> PipecatWhisperSTT
        -> Pipecat WhisperSTTService
-       -> multilingual Faster Whisper large-v3 float32, local CPU
+       -> multilingual Faster Whisper small INT8, local CPU
   -> normalize transcript
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
@@ -154,9 +154,9 @@ audio from escaping the turn.
 - `PipecatWhisperSTT` lazily constructs `WhisperSTTService`.
 - The model directory must be a multilingual CTranslate2 model. English-only
   `.en` models are invalid for Vietnamese.
-- Default: `models/faster-whisper/large-v3`, `float32`.
-- `int8_float32` is the practical high-quality fallback; `int8` trades more
-  accuracy for lower memory and latency.
+- Default: `models/faster-whisper/small`, `int8`.
+- `float32` and `int8_float32` remain valid accuracy experiments but are not
+  downloaded or selected by default.
 - Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.
 - `STT_LANGUAGE=auto` lets Whisper detect English/Vietnamese per turn.
 - Pipecat `ErrorFrame` values become provider-neutral errors.
@@ -246,8 +246,8 @@ Preserved:
 | Decision | Rationale |
 |----------|-----------|
 | Use Pipecat local Whisper/Piper services | Removes duplicate speech runtimes while retaining a provider-neutral application boundary |
-| Use multilingual Whisper large-v3 with float32 by default | Maximizes English/Vietnamese transcription accuracy |
-| Keep int8_float32 and Base as documented fallbacks | Allows measured memory/latency tradeoff when full precision is impractical |
+| Use multilingual Whisper small with INT8 by default | Balanced local English/Vietnamese accuracy and resource use |
+| Keep larger precision profiles opt-in | Avoids multi-gigabyte downloads and RAM pressure by default |
 | Use English high + Vietnamese medium Piper | High English quality and the best available official Vietnamese Piper voice |
 | Cache one Piper service per language | Removes voice-switch load stalls without duplicating models per request |
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |

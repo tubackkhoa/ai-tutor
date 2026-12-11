@@ -163,14 +163,14 @@ Goal: improve robustness after boundaries are stable.
 - Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
 - Verify DeepSeek Flash text and vision requests with real credentials.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
-- Benchmark Pipecat multilingual Whisper large-v3, int8_float32, and Base on the real Cortex-A53
+- Benchmark Pipecat multilingual Whisper small and Base on the real Cortex-A53
   for English and Vietnamese, then choose the safe quality/memory default.
 - Pin dependencies and add CI for Python/Node suites.
 
 ## Priority 10: Pipecat Bilingual Voice Migration — Complete
 
 - Moved local Whisper and Piper execution behind Pipecat services.
-- Replaced the English-only Base model with multilingual Whisper large-v3.
+- Replaced the English-only Base model with multilingual Whisper small.
 - Added deterministic English/Vietnamese response and voice routing.
 - Cached English high and Vietnamese medium Piper voices and enforced one
   stream sample rate.
@@ -191,6 +191,6 @@ Goal: improve robustness after boundaries are stable.
 ## Next Gate
 
 Run the real Ubuntu ARM64 audio + camera + vision smoke test, compare Whisper
-large-v3 precision profiles vs Base memory, verify DeepSeek Flash with real credentials, and lock
+small vs Base memory, verify DeepSeek Flash with real credentials, and lock
 dependencies. Apply duration/event limits separately so capability changes and
 hardening remain independently reversible.

@@ -24,7 +24,7 @@ class PipecatWhisperSTT:
         model_path: Path,
         *,
         device: str = "cpu",
-        compute_type: str = "float32",
+        compute_type: str = "int8",
         language: str = "auto",
         service_factory: Callable[[], Any] | None = None,
     ) -> None:

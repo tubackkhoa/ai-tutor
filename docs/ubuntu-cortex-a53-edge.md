@@ -19,7 +19,7 @@ Local:
 
 - FastAPI and one Uvicorn worker;
 - Chromium browser VAD, microphone capture, and PCM playback;
-- Pipecat `WhisperSTTService` with multilingual Faster Whisper large-v3;
+- Pipecat `WhisperSTTService` with multilingual Faster Whisper small INT8;
 - Pipecat `PiperTTSService` with cached English and Vietnamese voices;
 - PyAV/libav for non-contract audio normalization;
 - SQLite long-term memory.
@@ -35,32 +35,22 @@ The device does not run a local reasoning or vision model.
 Default recognition model:
 
 ```text
-Systran/faster-whisper-large-v3
-models/faster-whisper/large-v3
+Systran/faster-whisper-small
+models/faster-whisper/small
 ```
 
 Configuration:
 
 ```dotenv
-STT_MODEL=models/faster-whisper/large-v3
-STT_COMPUTE_TYPE=float32
+STT_MODEL=models/faster-whisper/small
+STT_COMPUTE_TYPE=int8
 STT_LANGUAGE=auto
 ```
 
 This is multilingual and supports both English and Vietnamese. English-only
 `.en` models must not be used for the bilingual build.
 
-The full `large-v3` model with `float32` is the accuracy-first reference
-profile, not an edge profile. The reference Mac used about 7.1 GB peak RSS and
-11.2 seconds for a 3.4-second clip. A 2 GB Cortex-A53 cannot run it.
-
-For a practical high-quality device profile, use:
-
-```dotenv
-STT_COMPUTE_TYPE=int8_float32
-```
-
-This used about 3.5 GB RSS on the reference machine. If the device still cannot
+The `small` model is the default bilingual profile. If the device cannot
 sustain memory and latency, download and benchmark the multilingual Base model:
 
 ```bash
@@ -99,14 +89,13 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | Ubuntu and services | 350-500 MB |
 | Chromium kiosk | 300-500 MB |
 | Python API | 120-220 MB |
-| multilingual Whisper large-v3 float32 | about 7 GB reference |
-| large-v3 int8_float32 | about 3.5 GB reference |
+| multilingual Whisper small INT8 | 500-900 MB |
 | English high + Vietnamese medium Piper | 120-220 MB |
 | SQLite and buffers | 20-80 MB |
 
-The accuracy-first profile is not viable on 2 GB hardware. Use
-`int8_float32`, then multilingual Base, according to measured memory and
-latency. Run one Uvicorn worker and keep Live Vision off when memory is tight.
+Use the multilingual Base fallback if measurement shows Chromium or the OS
+approaching memory pressure. Run one Uvicorn worker and keep Live Vision off
+when memory is tight.
 
 ## Language Policy
 
