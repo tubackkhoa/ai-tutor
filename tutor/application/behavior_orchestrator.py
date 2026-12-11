@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from tutor.application.vision_orchestrator import (
     MultimodalInputOrchestrator,
     VisualInputPlan,
+    VisualIntent,
 )
 from tutor.contracts.ws_turn import ImageAttachment
 from tutor.domain.behavior import (
@@ -102,6 +103,10 @@ class BehaviorOrchestrator:
         self._multimodal = multimodal
         self._default_language = normalize_language(default_language)
 
+    @property
+    def multimodal(self) -> MultimodalInputOrchestrator:
+        return self._multimodal
+
     def plan(
         self,
         text: str,
@@ -109,12 +114,14 @@ class BehaviorOrchestrator:
         attachments: list[ImageAttachment],
         camera_mode: str,
         has_live_context: bool,
+        recent_visual_age_ms: int | None = None,
     ) -> TurnBehavior:
         visual_plan = self._multimodal.plan(
             text,
             attachments=attachments,
             camera_mode=camera_mode,
             has_live_context=has_live_context,
+            recent_visual_age_ms=recent_visual_age_ms,
         )
         safety = _matches(text, SAFETY_PATTERNS)
         sensitive = _matches(text, SENSITIVE_PATTERNS)
@@ -194,6 +201,18 @@ class BehaviorOrchestrator:
             reason=reason,
         )
         return TurnBehavior(decision=decision, visual_plan=visual_plan)
+
+
+def model_visual_plan(
+    orchestrator: BehaviorOrchestrator,
+    camera_mode: str,
+) -> VisualInputPlan:
+    """Fresh-frame plan used when the language model asks to look."""
+    return orchestrator.multimodal.request_plan(
+        VisualIntent.CURRENT_OBJECT,
+        camera_mode=camera_mode,
+        reason="DORA muốn nhìn để trả lời chính xác.",
+    )
 
 
 def _matches(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:

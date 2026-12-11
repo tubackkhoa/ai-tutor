@@ -72,6 +72,7 @@ def create_app(
         behavior_orchestrator=behavior_orchestrator,
         visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
         max_attachment_bytes=app_settings.max_attachment_bytes,
+        model_visual_requests=app_settings.model_visual_requests,
     )
 
     @asynccontextmanager

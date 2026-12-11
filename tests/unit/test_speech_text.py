@@ -1,4 +1,4 @@
-from tutor.application.text_stream import SentenceTTSSplitter
+from tutor.application.text_stream import LookRequestFilter, SentenceTTSSplitter
 from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
@@ -81,3 +81,39 @@ def test_sentence_splitter_keeps_short_first_clause_whole() -> None:
     assert splitter.feed("Hi Tu, the capital is Paris. ") == [
         "Hi Tu, the capital is Paris."
     ]
+
+
+def _run(deltas: list[str], *, enabled: bool = True) -> tuple[bool, str]:
+    look = LookRequestFilter(enabled=enabled)
+    text = ""
+    requested = False
+    for delta in deltas:
+        result = look.feed(delta)
+        requested = requested or result.requested
+        text += result.text
+    return requested, text + look.flush()
+
+
+def test_look_marker_at_start_requests_a_photo_and_emits_nothing() -> None:
+    assert _run(["[[LO", "OK]]"]) == (True, "")
+    assert _run(["  [[LOOK]]\n"]) == (True, "")
+
+
+def test_ordinary_reply_passes_through_unchanged() -> None:
+    assert _run(["Hello ", "my friend."]) == (False, "Hello my friend.")
+    assert _run(["[1] is ", "a list."]) == (False, "[1] is a list.")
+
+
+def test_marker_later_in_a_reply_is_stripped_not_obeyed() -> None:
+    assert _run(["Sure! ", "[[LO", "OK]] Here it is."]) == (False, "Sure!  Here it is.")
+
+
+def test_disabled_filter_still_strips_stray_markers() -> None:
+    assert _run(["[[LOOK]] hi"], enabled=False) == (False, " hi")
+
+
+def test_look_decision_is_reported_once_decided() -> None:
+    look = LookRequestFilter(enabled=True)
+    assert look.feed("[[").decided is False
+    assert look.feed("LOOK]]").decided is True
+    assert LookRequestFilter(enabled=True).feed("Hi").decided is True

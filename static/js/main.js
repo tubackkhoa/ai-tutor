@@ -742,8 +742,16 @@ function beginTurn({
     attachments,
     cameraMode: camera.mode,
     liveVisualContext: currentLiveContext?.text || null,
-    liveVisualUpdatedAt: currentLiveContext?.timestamp || null
+    liveVisualUpdatedAt: currentLiveContext?.timestamp || null,
+    // Lets "what color is it?" reuse a photo taken moments ago, while the
+    // same words without a recent photo stay a general-knowledge question.
+    recentVisualAgeMs: recentVisualAgeMs()
   });
+}
+
+function recentVisualAgeMs() {
+  const latest = visualContext.latest();
+  return latest ? Math.max(0, Date.now() - latest.captured_at) : null;
 }
 
 function freshLiveVisualContext() {

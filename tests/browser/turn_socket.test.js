@@ -63,3 +63,29 @@ test('socket close waits for pending message handlers before finalizing turn sta
     globalThis.WebSocket = originalWebSocket;
   }
 });
+
+test('turn config reports the age of the newest cached frame', () => {
+  const originalWindowLocation = globalThis.location;
+  const originalWebSocket = globalThis.WebSocket;
+  const sent = [];
+  globalThis.location = { protocol: 'http:', host: 'test.local' };
+  globalThis.WebSocket = class extends FakeWebSocket {
+    send(payload) {
+      sent.push(payload);
+    }
+  };
+
+  try {
+    const client = new TurnSocketClient({});
+    client.start({ inputMode: 'text', text: 'What color is it?', recentVisualAgeMs: 4200 });
+    FakeWebSocket.instance.onopen();
+    client.start({ inputMode: 'text', text: 'Hello' });
+    FakeWebSocket.instance.onopen();
+
+    assert.equal(JSON.parse(sent[0]).recent_visual_age_ms, 4200);
+    assert.equal(JSON.parse(sent[1]).recent_visual_age_ms, null);
+  } finally {
+    globalThis.location = originalWindowLocation;
+    globalThis.WebSocket = originalWebSocket;
+  }
+});

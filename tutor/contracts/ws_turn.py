@@ -80,6 +80,9 @@ class TurnConfig(BaseModel):
     camera_mode: Literal["off", "ready", "live"] = "off"
     live_visual_context: str | None = Field(default=None, max_length=8_000)
     live_visual_updated_at: float | None = Field(default=None, gt=0)
+    # Age of the browser's newest cached frame; lets follow-ups ("what color is
+    # it?") reuse a photo without treating general questions as visual.
+    recent_visual_age_ms: int | None = Field(default=None, ge=0, le=86_400_000)
 
     @field_validator("filename")
     @classmethod

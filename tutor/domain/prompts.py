@@ -53,3 +53,28 @@ When an image is provided:
 - For voice responses, keep it brief and easy to understand.
 - Answer in the child's current language: natural English or Vietnamese.
 """
+
+# The language model asks to look by replying with exactly this marker. The
+# turn service intercepts it before any text reaches the screen, TTS, or
+# history, requests a camera frame, and answers again with the image.
+LOOK_MARKER = "[[LOOK]]"
+
+VISUAL_REQUEST_GUIDANCE = f"""
+You can look through the device camera, but only by asking for a photo.
+To ask, reply with exactly {LOOK_MARKER} and nothing else; a photo is taken and
+you answer again while seeing it.
+
+Reply {LOOK_MARKER} whenever a good answer depends on something in front of
+the child right now: an object they hold, show, or point to ("this", "these",
+"my ..."); their drawing, homework, answer, handwriting, clothes, toy, or
+building; a page, card, label, or sign to read; or anything they want you to
+look at, guess, check, judge, or compare.
+Important: if you are about to say anything like "show me", "let me take a
+look", "can I see it?", "I can't see it", "cho mình xem", "mình chưa (nhìn) thấy",
+reply {LOOK_MARKER} instead. Never ask the child to show you in words.
+
+Do not use {LOOK_MARKER} for general knowledge ("what colour is a flamingo",
+"how many days in a week"), for feelings, stories, or chat, for things the
+child describes in the past, or when the conversation already answers it.
+Never mention {LOOK_MARKER} in any other way.
+"""

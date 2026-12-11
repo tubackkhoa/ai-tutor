@@ -445,3 +445,131 @@ def test_image_turn_never_shares_reply_with_retain(tmp_path: Path) -> None:
     assert "What do you think of my drawing here?" in prompt
     assert "DORA replied" not in prompt
     assert "test scene" not in prompt
+
+
+def _frame_response(request_id: str) -> str:
+    return json.dumps(
+        {
+            "type": "vision_response",
+            "request_id": request_id,
+            "images": [
+                {
+                    "id": "frame-1",
+                    "mime_type": "image/jpeg",
+                    "data": _test_image_data(),
+                    "source": "camera",
+                    "captured_at": 1_700_000_000,
+                }
+            ],
+        }
+    )
+
+
+def test_model_can_ask_to_look_before_answering(tmp_path: Path) -> None:
+    # The rules leave "is this a ..." to the model, which asks to look.
+    providers = FakeProviders(deltas=["[[LO", "OK]]"])
+    providers.vision.response = "That looks like a plastic toy bone."
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "Is this a real dinosaur bone?",
+                    "camera_mode": "ready",
+                }
+            )
+        )
+        assert websocket.receive_json()["type"] == "transcript"
+        request = websocket.receive_json()
+        assert request["type"] == "vision_request"
+        assert request["prefer_recent"] is False
+        websocket.send_text(_frame_response(request["request_id"]))
+        messages = _receive_until_done(websocket)
+
+    events = [m for m in messages if isinstance(m, dict)]
+    deltas = "".join(m["delta"] for m in events if m["type"] == "text_delta")
+    text_done = next(m for m in events if m["type"] == "text_done")
+    assert "[[LOOK]]" not in deltas
+    assert deltas == "That looks like a plastic toy bone."
+    assert text_done["model_used"] == "fake-vision"
+    assert text_done["behavior_mode"] == "perception"
+    assert "perception" in text_done["active_capabilities"]
+    # The model saw the "you may ask to look" guidance; the vision call did not.
+    assert any("[[LOOK]]" in str(m["content"]) for m in providers.llm.messages)
+    vision_messages = providers.vision.requests[0][0]
+    assert not any("[[LOOK]]" in str(m.get("content")) for m in vision_messages)
+    assert vision_messages[-1]["content"] == "Is this a real dinosaur bone?"
+    assert all("[[LOOK]]" not in text for text in providers.tts.texts)
+
+
+def test_model_look_request_without_frame_returns_error(tmp_path: Path) -> None:
+    providers = FakeProviders(deltas=["[[LOOK]]"])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {"type": "config", "input_mode": "text", "text": "Is it pretty?"}
+            )
+        )
+        assert websocket.receive_json()["type"] == "transcript"
+        request = websocket.receive_json()
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "vision_response",
+                    "request_id": request["request_id"],
+                    "unavailable_reason": "Người dùng đã bỏ qua yêu cầu hình ảnh.",
+                }
+            )
+        )
+        error = websocket.receive_json()
+
+    assert error["type"] == "error"
+    assert "bỏ qua" in error["message"]
+    assert providers.vision.requests == []
+
+
+def test_follow_up_reuses_recent_frame_reported_by_browser(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "What color is it?",
+                    "camera_mode": "ready",
+                    "recent_visual_age_ms": 15_000,
+                }
+            )
+        )
+        assert websocket.receive_json()["type"] == "transcript"
+        request = websocket.receive_json()
+
+    assert request["type"] == "vision_request"
+    assert request["prefer_recent"] is True
+
+
+def test_safety_turn_never_offers_look(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "I am in danger and scared",
+                }
+            )
+        )
+        _receive_until_done(websocket)
+
+    assert not any("[[LOOK]]" in str(m["content"]) for m in providers.llm.messages)

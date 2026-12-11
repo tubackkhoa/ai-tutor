@@ -4,11 +4,13 @@ import asyncio
 import tempfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from tutor.application.behavior_orchestrator import (
     BehaviorOrchestrator,
     TurnBehavior,
+    model_visual_plan,
 )
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.events import (
@@ -22,12 +24,14 @@ from tutor.application.events import (
     TurnError,
     VisualInputRequested,
 )
-from tutor.application.text_stream import SentenceTTSSplitter
+from tutor.application.text_stream import LookRequestFilter, SentenceTTSSplitter
 from tutor.application.vision_orchestrator import (
+    VisualInputPlan,
     VisualInputResolution,
     resolve_visual_images,
 )
 from tutor.contracts.ws_turn import TurnConfig
+from tutor.domain.behavior import BehaviorCapability, BehaviorMode
 from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
@@ -58,6 +62,7 @@ class TurnService:
         behavior_orchestrator: BehaviorOrchestrator,
         visual_request_timeout_seconds: float = 30.0,
         max_attachment_bytes: int = 4_000_000,
+        model_visual_requests: bool = True,
     ) -> None:
         self._audio = audio
         self._stt = stt
@@ -66,6 +71,7 @@ class TurnService:
         self._behavior_orchestrator = behavior_orchestrator
         self._visual_request_timeout_seconds = visual_request_timeout_seconds
         self._max_attachment_bytes = max_attachment_bytes
+        self._model_visual_requests = model_visual_requests
 
     async def stream(
         self,
@@ -87,6 +93,7 @@ class TurnService:
         sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
         tasks: list[asyncio.Task[None]] = []
+        llm_stream: _DeltaStream | None = None
 
         try:
             user_text = await self._read_user_text(config, audio_bytes)
@@ -101,37 +108,68 @@ class TurnService:
                 attachments=config.attachments,
                 camera_mode=config.camera_mode,
                 has_live_context=bool(config.live_visual_context),
+                recent_visual_age_ms=config.recent_visual_age_ms,
             )
             self._validate_attachment_size(config)
             visual_plan = turn_behavior.visual_plan
             images = tuple(config.attachments[: visual_plan.max_images])
-            if visual_plan.needs_input:
-                request = VisualInputRequested(
-                    request_id=str(uuid.uuid4()),
-                    reason=visual_plan.reason,
-                    prefer_recent=visual_plan.prefer_recent,
-                    max_age_ms=visual_plan.max_age_ms,
-                    max_images=visual_plan.max_images,
-                    timeout_seconds=self._visual_request_timeout_seconds,
-                )
-                yield request
-                resolution = await visual_resolver(request)
-                images = resolve_visual_images(visual_plan, resolution)
-                if not images:
-                    yield TurnError(
-                        resolution.unavailable_reason
-                        or "Không có hình ảnh nên tôi không thể mô tả chắc chắn."
-                    )
-                    return
-
-            prepared = await self._conversation.prepare(
-                user_text,
-                config,
-                images,
-                include_live_context=visual_plan.intent.value != "none",
-                behavior_guidance=turn_behavior.decision.guidance,
-                allow_memory=turn_behavior.decision.memory_retrieval_allowed,
+            # Rules request a frame up front for clear "look now" language.
+            # Otherwise the model may ask by replying with LOOK_MARKER.
+            pending_plan: VisualInputPlan | None = (
+                visual_plan if visual_plan.needs_input else None
             )
+            can_ask = (
+                self._model_visual_requests
+                and not images
+                and pending_plan is None
+                and turn_behavior.decision.mode is not BehaviorMode.SAFETY
+            )
+            model_requested = False
+
+            while True:
+                if pending_plan is not None:
+                    request = self._visual_request(pending_plan)
+                    yield request
+                    resolution = await visual_resolver(request)
+                    images = resolve_visual_images(pending_plan, resolution)
+                    if not images:
+                        yield TurnError(
+                            resolution.unavailable_reason
+                            or "Không có hình ảnh nên tôi không thể mô tả chắc chắn."
+                        )
+                        return
+                    can_ask = False
+
+                prepared = await self._conversation.prepare(
+                    user_text,
+                    config,
+                    images,
+                    include_live_context=(
+                        visual_plan.intent.value != "none" or model_requested
+                    ),
+                    behavior_guidance=turn_behavior.decision.guidance,
+                    allow_memory=turn_behavior.decision.memory_retrieval_allowed,
+                    allow_visual_request=can_ask,
+                )
+                llm_stream = _DeltaStream(self._conversation.stream(prepared))
+                look = LookRequestFilter(enabled=can_ask)
+                opening = ""
+                if not can_ask:
+                    break
+                try:
+                    opening, requested = await _probe_for_look(llm_stream, look)
+                except Exception:  # noqa: BLE001 - the producer reports it
+                    # The stream keeps the failure, so the producer emits the
+                    # usual error followed by tts_done, as for any LLM failure.
+                    break
+                if not requested:
+                    break
+                await llm_stream.aclose()
+                pending_plan = model_visual_plan(
+                    self._behavior_orchestrator,
+                    config.camera_mode,
+                )
+                model_requested = True
 
             try:
                 tts_sample_rate = await asyncio.to_thread(lambda: self._tts.sample_rate)
@@ -145,6 +183,12 @@ class TurnService:
                         user_text,
                         prepared,
                         turn_behavior,
+                        _LlmReply(
+                            stream=llm_stream,
+                            look=look,
+                            opening=opening,
+                            model_requested_visual=model_requested,
+                        ),
                         sentence_queue,
                         event_queue,
                         cancel_event,
@@ -179,6 +223,18 @@ class TurnService:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            if llm_stream is not None:
+                await llm_stream.aclose()
+
+    def _visual_request(self, plan: VisualInputPlan) -> VisualInputRequested:
+        return VisualInputRequested(
+            request_id=str(uuid.uuid4()),
+            reason=plan.reason,
+            prefer_recent=plan.prefer_recent,
+            max_age_ms=plan.max_age_ms,
+            max_images=plan.max_images,
+            timeout_seconds=self._visual_request_timeout_seconds,
+        )
 
     def _validate_attachment_size(self, config: TurnConfig) -> None:
         total = sum(_base64_size(image.data) for image in config.attachments)
@@ -224,6 +280,7 @@ class TurnService:
         user_text: str,
         prepared,
         turn_behavior: TurnBehavior,
+        llm_reply: _LlmReply,
         sentence_queue: asyncio.Queue[str | None],
         event_queue: asyncio.Queue[object],
         cancel_event: asyncio.Event,
@@ -231,16 +288,21 @@ class TurnService:
         splitter = SentenceTTSSplitter()
         reply_parts: list[str] = []
 
+        async def emit(text: str) -> None:
+            if not text:
+                return
+            reply_parts.append(text)
+            await event_queue.put(TextDelta(text))
+            for sentence in splitter.feed(text):
+                await sentence_queue.put(sentence)
+
         try:
-            async for delta in self._conversation.stream(prepared):
+            await emit(llm_reply.opening)
+            async for delta in llm_reply.stream:
                 if cancel_event.is_set():
                     break
-
-                reply_parts.append(delta)
-                await event_queue.put(TextDelta(delta))
-
-                for sentence in splitter.feed(delta):
-                    await sentence_queue.put(sentence)
+                await emit(llm_reply.look.feed(delta).text)
+            await emit(llm_reply.look.flush())
 
             for sentence in splitter.flush():
                 await sentence_queue.put(sentence)
@@ -263,11 +325,15 @@ class TurnService:
                     reply=reply,
                     speech_text=extract_speech_for_tts(reply),
                     model_used=prepared.model_name,
-                    behavior_mode=turn_behavior.decision.mode.value,
+                    behavior_mode=(
+                        BehaviorMode.PERCEPTION.value
+                        if llm_reply.model_requested_visual
+                        else turn_behavior.decision.mode.value
+                    ),
                     screen_expression=turn_behavior.decision.screen_expression.value,
-                    active_capabilities=tuple(
-                        capability.value
-                        for capability in turn_behavior.decision.active_capabilities
+                    active_capabilities=_capabilities(
+                        turn_behavior,
+                        perception=llm_reply.model_requested_visual,
                     ),
                 )
             )
@@ -316,6 +382,92 @@ class TurnService:
             if not cancel_event.is_set():
                 await event_queue.put(TtsDone())
             await event_queue.put(_QUEUE_DONE)
+
+
+_STREAM_END = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _StreamFailure:
+    error: Exception
+
+
+class _DeltaStream:
+    """Run one model stream in its own task so any task can read it.
+
+    The look probe reads the opening in the turn task and the producer task
+    reads the rest; the provider's HTTP stream is still opened, iterated, and
+    closed by a single task.
+    """
+
+    def __init__(self, source: AsyncIterator[str]) -> None:
+        self._queue: asyncio.Queue[object] = asyncio.Queue()
+        self._done = False
+        self._failure: Exception | None = None
+        self._task = asyncio.create_task(self._pump(source))
+
+    async def _pump(self, source: AsyncIterator[str]) -> None:
+        try:
+            async for delta in source:
+                await self._queue.put(delta)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - re-raised to the reader
+            await self._queue.put(_StreamFailure(exc))
+            return
+        await self._queue.put(_STREAM_END)
+
+    def __aiter__(self) -> _DeltaStream:
+        return self
+
+    async def __anext__(self) -> str:
+        if self._failure is not None:
+            raise self._failure
+        if self._done:
+            raise StopAsyncIteration
+        item = await self._queue.get()
+        if item is _STREAM_END:
+            self._done = True
+            raise StopAsyncIteration
+        if isinstance(item, _StreamFailure):
+            # Kept, so a later reader sees the same failure as the first one.
+            self._failure = item.error
+            raise item.error
+        return str(item)
+
+    async def aclose(self) -> None:
+        self._done = True
+        self._task.cancel()
+        await asyncio.gather(self._task, return_exceptions=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _LlmReply:
+    stream: _DeltaStream
+    look: LookRequestFilter
+    opening: str
+    model_requested_visual: bool
+
+
+async def _probe_for_look(
+    stream: _DeltaStream,
+    look: LookRequestFilter,
+) -> tuple[str, bool]:
+    """Read just enough of the reply to know whether the model asked to look."""
+    async for delta in stream:
+        result = look.feed(delta)
+        if result.decided:
+            return result.text, result.requested
+    return look.flush(), False
+
+
+def _capabilities(turn_behavior: TurnBehavior, *, perception: bool) -> tuple[str, ...]:
+    values = [
+        capability.value for capability in turn_behavior.decision.active_capabilities
+    ]
+    if perception and BehaviorCapability.PERCEPTION.value not in values:
+        values.insert(2, BehaviorCapability.PERCEPTION.value)
+    return tuple(values)
 
 
 def _base64_size(value: str) -> int:

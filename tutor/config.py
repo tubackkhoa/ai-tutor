@@ -47,6 +47,7 @@ class Settings:
     memory_reasoning: str = "llm"
     memory_reflect_every: int = 6
     memory_episode_ttl_days: int = 30
+    model_visual_requests: bool = True
 
     @classmethod
     def from_env(
@@ -186,6 +187,10 @@ class Settings:
                 source.get("MEMORY_EPISODE_TTL_DAYS", "30"),
                 "MEMORY_EPISODE_TTL_DAYS",
             ),
+            model_visual_requests=_normalize_bool(
+                source.get("MODEL_VISUAL_REQUESTS", "true"),
+                "MODEL_VISUAL_REQUESTS",
+            ),
         )
 
     def ensure_runtime_dirs(self) -> None:
@@ -238,6 +243,15 @@ def _normalize_stt_engine(value: str) -> str:
             f"(received {value!r})"
         )
     return normalized
+
+
+def _normalize_bool(value: str, name: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be true or false (received {value!r})")
 
 
 def _normalize_memory_reasoning(value: str) -> str:

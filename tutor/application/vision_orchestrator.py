@@ -34,85 +34,146 @@ class VisualInputResolution:
     unavailable_reason: str | None = None
 
 
+# Rules are the precise fast path: they request a frame immediately only for
+# unmistakable "look now" language. Ambiguous questions are left to the
+# language model, which may ask to look by replying with LOOK_MARKER.
+_I = re.IGNORECASE
+_SHOWABLE = (
+    r"(?:drawing|picture|painting|homework|handwriting|worksheet|writing|work|"
+    r"answer|answers|outfit|shirt|dress|hat|hair|toy|lego|building|card|"
+    r"tranh|bức tranh|hình|ảnh|bài|chữ|áo|váy|đồ chơi)"
+)
+
 CURRENT_SCENE_PATTERNS = (
-    re.compile(r"\bwhat (?:do|can) you see\b", re.IGNORECASE),
-    re.compile(r"\bdescribe (?:the|this) (?:scene|room|view)\b", re.IGNORECASE),
-    re.compile(r"\blook (?:at|around|there)\b", re.IGNORECASE),
-    re.compile(r"\bcan you see\b", re.IGNORECASE),
-    re.compile(
-        r"\b(?:take|snap|capture) (?:a |an )?(?:photo|picture|image)\b", re.IGNORECASE
-    ),
-    re.compile(r"\b(?:use|open) the camera\b", re.IGNORECASE),
-    re.compile(r"\b(?:bạn )?(?:có )?(?:nhìn |trông )?thấy gì\b", re.IGNORECASE),
-    re.compile(
-        r"\b(?:hãy |giúp tôi )?chụp (?:một )?(?:tấm )?(?:ảnh|hình)\b", re.IGNORECASE
-    ),
-    re.compile(r"\b(?:nhìn|quan sát) (?:xem|giúp|cái này|thử)\b", re.IGNORECASE),
+    re.compile(r"\bwhat (?:do|can) you see\b", _I),
+    re.compile(r"\bdescribe (?:the|this|my) (?:scene|room|view|picture|drawing)\b", _I),
+    re.compile(r"\blook (?:at (?:this|that|me|my|these|it)|around|here)\b", _I),
+    re.compile(r"\bcan you see (?:me|this|that|it|my|what)\b", _I),
+    re.compile(r"\bhow do i look\b", _I),
+    re.compile(r"\bwhat(?:'s| is) on my \w+", _I),
+    re.compile(r"\b(?:take|snap|capture) (?:a |an )?(?:photo|picture|image)\b", _I),
+    re.compile(r"\b(?:use|open) the camera\b", _I),
+    re.compile(r"\b(?:bạn )?(?:có )?(?:nhìn |trông )?thấy gì\b", _I),
+    re.compile(r"\b(?:hãy |giúp tôi )?chụp (?:một )?(?:tấm )?(?:ảnh|hình)\b", _I),
+    re.compile(r"\b(?:nhìn|quan sát) (?:xem|giúp|cái này|thử|nè|này|đi)\b", _I),
+    re.compile(r"\b(?:đưa|cho) (?:bạn|dora|cậu) xem\b", _I),
+    re.compile(rf"\bxem (?:giúp |hộ )?(?:mình |tôi |em )?(?:{_SHOWABLE})\b", _I),
 )
 
 CURRENT_OBJECT_PATTERNS = (
-    re.compile(r"\bwhat is (?:this|that)\b", re.IGNORECASE),
-    re.compile(r"\bidentify (?:this|that|the object)\b", re.IGNORECASE),
-    re.compile(r"\bwhat(?:'s| is) in (?:my|the) hand\b", re.IGNORECASE),
-    re.compile(r"\b(?:cái|vật|đồ vật) này là gì\b", re.IGNORECASE),
-    re.compile(r"\bđây là (?:cái gì|gì)\b", re.IGNORECASE),
-    re.compile(r"\bnhận diện (?:giúp )?(?:vật|đồ vật|cái này)\b", re.IGNORECASE),
+    # "what is this?" but not "what is this word in Vietnamese" / "that song"
+    re.compile(
+        r"\bwhat(?:'s| is) (?:this|that)\b(?!\s+(?:word|song|sound|called|mean|"
+        r"means|in\b|about|for\b|like\b|thing you said))",
+        _I,
+    ),
+    re.compile(
+        r"\bwhat (?:animal|thing|object|toy|bug|insect|plant|flower|bird|fruit|"
+        r"shape|letter|number|kind of \w+) is (?:this|that)\b",
+        _I,
+    ),
+    re.compile(r"\bidentify (?:this|that|the object)\b", _I),
+    re.compile(r"\bwhat(?:'s| is) in (?:my|the) hand\b", _I),
+    re.compile(
+        r"\b(?:what am i|guess what i(?:'m| am)) "
+        r"(?:holding|wearing|showing|pointing at|carrying)\b",
+        _I,
+    ),
+    re.compile(r"\bwhat do i have (?:in my hand|here)\b", _I),
+    re.compile(
+        rf"\b(?:do you like|how is|how's|is|check|rate|look at) (?:my|this) "
+        rf"{_SHOWABLE}s?\b",
+        _I,
+    ),
+    re.compile(r"\b(?:cái|vật|đồ vật) này là gì\b", _I),
+    re.compile(r"\bđây là (?:(?:cái|con|vật|chữ|số|hình) )?gì\b", _I),
+    re.compile(r"\bnhận diện (?:giúp )?(?:vật|đồ vật|cái này)\b", _I),
+    re.compile(r"\b(?:mình|tôi|em) (?:đang )?cầm (?:cái |con )?gì\b", _I),
+    re.compile(r"\btrong tay (?:mình|tôi|em) (?:có )?(?:cái )?gì\b", _I),
+    re.compile(rf"\b{_SHOWABLE} (?:của )?(?:mình|tôi|em) (?:đẹp|đúng|sao|thế nào)", _I),
 )
 
 READ_PATTERNS = (
-    re.compile(r"\bcan you read (?:this|that|it)\b", re.IGNORECASE),
-    re.compile(r"\bwhat does (?:this|that|it) say\b", re.IGNORECASE),
-    re.compile(r"\bextract (?:the )?text\b", re.IGNORECASE),
-    re.compile(r"\bđọc (?:giúp |hộ )?(?:dòng chữ|chữ|nội dung) này\b", re.IGNORECASE),
-    re.compile(r"\b(?:trong|trên) (?:ảnh|hình) (?:có )?ghi gì\b", re.IGNORECASE),
+    re.compile(r"\bcan you read (?:this|that|it|my)\b", _I),
+    re.compile(r"\bwhat does (?:it|(?:this|that|the|my)(?: \w+)?) say\b", _I),
+    re.compile(
+        r"\bread (?:this|that|my) (?:page|sign|word|words|book|label|card|"
+        r"letter|note|paragraph|sentence|story)\b",
+        _I,
+    ),
+    re.compile(r"\bextract (?:the )?text\b", _I),
+    re.compile(
+        r"\b(?:this|that) (?:math |maths )?(?:problem|question|exercise|sum)\b"
+        r".*\b(?:paper|page|worksheet|book|notebook)\b",
+        _I,
+    ),
+    re.compile(
+        r"\bđọc (?:giúp |hộ )?(?:mình |tôi |em )?(?:dòng chữ|chữ|nội dung|trang|"
+        r"bài|câu|tờ|biển)\b.*\b(?:này|kia|đó|nè)\b",
+        _I,
+    ),
+    re.compile(r"\b(?:trong|trên) (?:ảnh|hình|giấy|biển) (?:có )?ghi gì\b", _I),
 )
 
+# Follow-ups only mean "look again" right after a photo; on their own they
+# are general knowledge ("what color is the sky?", "how many planets?").
 COMPARE_PATTERNS = (
-    re.compile(r"\bcompare\b", re.IGNORECASE),
-    re.compile(r"\bprevious (?:one|image|picture)\b", re.IGNORECASE),
-    re.compile(r"\bbefore (?:and|vs|versus)\b", re.IGNORECASE),
-    re.compile(r"\bdifference between\b", re.IGNORECASE),
-    re.compile(r"\bso sánh\b", re.IGNORECASE),
-    re.compile(r"\b(?:cái|ảnh|hình) trước\b", re.IGNORECASE),
+    re.compile(r"\bcompare (?:this|that|it|them)\b", _I),
+    re.compile(r"\bprevious (?:one|image|picture|photo)\b", _I),
+    re.compile(r"\bbefore (?:and|vs|versus)\b", _I),
+    re.compile(r"\bso sánh (?:với )?(?:cái|ảnh|hình) (?:trước|này)\b", _I),
+    re.compile(r"\b(?:cái|ảnh|hình) trước\b", _I),
 )
 
 REUSE_PATTERNS = (
-    re.compile(r"\bwhat colou?r (?:is|are)\b", re.IGNORECASE),
-    re.compile(r"\bwhat (?:is|'s) the colou?r of\b", re.IGNORECASE),
-    re.compile(r"\bcolou?r of (?:my|the|this|that)\b", re.IGNORECASE),
+    re.compile(r"\bwhat colou?r (?:is|are)\b", _I),
+    re.compile(r"\bwhat (?:is|'s) the colou?r of\b", _I),
+    re.compile(r"\bcolou?r of (?:my|the|this|that)\b", _I),
     re.compile(
         r"\b(?:shirt|t-shirt|top|jacket|dress|pants|hat|glasses)\b"
         r".*\bcolou?r\b|\bcolou?r\b.*\b(?:shirt|t-shirt|top|jacket|dress|pants|hat|glasses)\b",
-        re.IGNORECASE,
+        _I,
     ),
-    re.compile(
-        r"\bmàu (?:áo|quần|váy|mũ|kính)\b.*\b(?:gì|nào)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\bon the (?:left|right|middle)\b", re.IGNORECASE),
-    re.compile(r"\bhow many (?:are there|objects)\b", re.IGNORECASE),
-    re.compile(r"\bwhat about (?:that|this|it)\b", re.IGNORECASE),
-    re.compile(r"\b(?:this|that) (?:object|thing|item|picture|image)\b", re.IGNORECASE),
-    re.compile(r"\bmàu gì\b", re.IGNORECASE),
-    re.compile(r"\bbên (?:trái|phải|giữa)\b", re.IGNORECASE),
-    re.compile(r"\bcó bao nhiêu\b", re.IGNORECASE),
+    re.compile(r"\bmàu (?:áo|quần|váy|mũ|kính)\b.*\b(?:gì|nào)\b", _I),
+    re.compile(r"\b(?:on|in) the (?:left|right|middle|back|front)\b", _I),
+    re.compile(r"\bhow many (?:are there|objects|of them)\b", _I),
+    re.compile(r"\bwhat about (?:that|this|it|the one)\b", _I),
+    re.compile(r"\b(?:this|that) (?:object|thing|item|picture|image)\b", _I),
+    re.compile(r"\bmàu gì\b", _I),
+    re.compile(r"\bbên (?:trái|phải|giữa)\b", _I),
+    re.compile(r"\bcó bao nhiêu\b", _I),
 )
+
+FRESH_FRAME_MAX_AGE_MS = 8_000
+
+_INTENT_REASONS = {
+    VisualIntent.CURRENT_SCENE: "DORA cần nhìn khung cảnh trước camera để trả lời.",
+    VisualIntent.CURRENT_OBJECT: "DORA cần nhìn thứ bạn đang cho xem để trả lời.",
+    VisualIntent.READ_TEXT: "DORA cần nhìn rõ chữ để đọc giúp bạn.",
+    VisualIntent.REUSE_CONTEXT: "DORA cần xem lại hình vừa chụp.",
+    VisualIntent.COMPARE_CONTEXT: "DORA cần các hình gần đây để so sánh.",
+}
 
 
 class MultimodalInputOrchestrator:
     def __init__(self, *, visual_context_ttl_seconds: int = 90) -> None:
         self._ttl_ms = max(1, visual_context_ttl_seconds) * 1000
 
-    def classify(self, text: str) -> VisualIntent:
-        if any(pattern.search(text) for pattern in COMPARE_PATTERNS):
+    def classify(
+        self,
+        text: str,
+        *,
+        has_recent_visual: bool = False,
+    ) -> VisualIntent:
+        if has_recent_visual and _matches(text, COMPARE_PATTERNS):
             return VisualIntent.COMPARE_CONTEXT
-        if any(pattern.search(text) for pattern in READ_PATTERNS):
+        if _matches(text, READ_PATTERNS):
             return VisualIntent.READ_TEXT
-        if any(pattern.search(text) for pattern in CURRENT_SCENE_PATTERNS):
+        if _matches(text, CURRENT_SCENE_PATTERNS):
             return VisualIntent.CURRENT_SCENE
-        if any(pattern.search(text) for pattern in CURRENT_OBJECT_PATTERNS):
+        if _matches(text, CURRENT_OBJECT_PATTERNS):
             return VisualIntent.CURRENT_OBJECT
-        if any(pattern.search(text) for pattern in REUSE_PATTERNS):
+        if has_recent_visual and _matches(text, REUSE_PATTERNS):
             return VisualIntent.REUSE_CONTEXT
         return VisualIntent.NONE
 
@@ -123,6 +184,7 @@ class MultimodalInputOrchestrator:
         attachments: list[ImageAttachment],
         camera_mode: str,
         has_live_context: bool,
+        recent_visual_age_ms: int | None = None,
     ) -> VisualInputPlan:
         if attachments:
             return VisualInputPlan(
@@ -131,10 +193,18 @@ class MultimodalInputOrchestrator:
                 prefer_recent=False,
                 max_age_ms=self._ttl_ms,
                 max_images=min(4, len(attachments)),
-                reason="User provided an image attachment.",
+                reason="Bạn đã gửi kèm hình ảnh.",
             )
 
-        intent = self.classify(text)
+        has_recent_visual = (
+            has_live_context
+            or camera_mode == "live"
+            or (
+                recent_visual_age_ms is not None
+                and recent_visual_age_ms <= self._ttl_ms
+            )
+        )
+        intent = self.classify(text, has_recent_visual=has_recent_visual)
         if intent is VisualIntent.NONE:
             return VisualInputPlan(
                 intent=intent,
@@ -145,28 +215,44 @@ class MultimodalInputOrchestrator:
                 reason="No visual intent detected.",
             )
 
-        prefer_recent = intent is not VisualIntent.CURRENT_SCENE
-        max_images = 2 if intent is VisualIntent.COMPARE_CONTEXT else 1
-        max_age_ms = self._ttl_ms if prefer_recent else 8_000
-        camera_note = (
-            " Camera Ready can supply a fresh local frame."
-            if camera_mode in {"ready", "live"}
-            else " Camera is off; enable it or upload an image."
+        follow_up = intent in {
+            VisualIntent.REUSE_CONTEXT,
+            VisualIntent.COMPARE_CONTEXT,
+        }
+        return self.request_plan(
+            intent,
+            camera_mode=camera_mode,
+            prefer_recent=follow_up,
+            max_images=2 if intent is VisualIntent.COMPARE_CONTEXT else 1,
         )
-        live_note = (
-            " A live observation exists but a still image is required for "
-            "reliable visual reasoning."
-            if has_live_context
-            else ""
+
+    def request_plan(
+        self,
+        intent: VisualIntent,
+        *,
+        camera_mode: str,
+        prefer_recent: bool = False,
+        max_images: int = 1,
+        reason: str | None = None,
+    ) -> VisualInputPlan:
+        """Plan a frame request; fresh frames unless a follow-up may reuse one."""
+        camera_note = (
+            " Camera đang bật, DORA sẽ tự chụp một khung hình."
+            if camera_mode in {"ready", "live"}
+            else " Hãy bật Camera Ready hoặc tải một ảnh lên."
         )
         return VisualInputPlan(
             intent=intent,
             needs_input=True,
             prefer_recent=prefer_recent,
-            max_age_ms=max_age_ms,
+            max_age_ms=self._ttl_ms if prefer_recent else FRESH_FRAME_MAX_AGE_MS,
             max_images=max_images,
-            reason=f"Visual intent detected: {intent.value}.{camera_note}{live_note}",
+            reason=(reason or _INTENT_REASONS[intent]) + camera_note,
         )
+
+
+def _matches(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
+    return any(pattern.search(text) for pattern in patterns)
 
 
 class VisionManager:

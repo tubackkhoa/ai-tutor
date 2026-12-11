@@ -240,6 +240,27 @@ Preserved:
 - Text-only turns do not call the image model.
 - Image-bearing turns use DeepSeek Flash with the original user question.
 
+### Deciding when to take a photo
+
+Two layers decide whether a turn needs a camera frame, both before any text,
+TTS, or history is produced:
+
+1. **Rules** (`application/vision_orchestrator.py`): English and Vietnamese
+   patterns for "take a photo", "what is this", "read this", and showing
+   phrases ("look at my drawing", "xem cái này"). Compare/reuse follow-ups
+   ("which one is bigger", "nó màu gì") fire only when the browser reports a
+   recent frame via `TurnConfig.recent_visual_age_ms` (within the visual TTL)
+   or Live Vision is on, so ordinary chat never triggers a capture.
+2. **Model** (`MODEL_VISUAL_REQUESTS=true`): when the rules do not ask and the
+   turn has no image and is not a safety turn, the prompt adds
+   `VISUAL_REQUEST_GUIDANCE`. The model may answer with exactly `[[LOOK]]`.
+   `TurnService` reads the opening of the stream through `LookRequestFilter`;
+   on the marker it closes that stream, emits one `vision_request`
+   (Perception mode), and re-prepares the turn with the returned image. The
+   marker is stripped from any other position and never reaches the user,
+   TTS, or history. If no frame arrives, the turn ends with the usual typed
+   error.
+
 ## Memory
 
 - Browser history is bounded (12 messages) and remains session-local; the

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
+from tutor.domain.prompts import LOOK_MARKER
 from tutor.domain.speech_text import NON_TTS_PREFIXES, clean_for_tts
 
 SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
@@ -88,3 +90,55 @@ class SentenceTTSSplitter:
         ready: list[str] = []
         self._finalize_line(ready)
         return ready
+
+
+@dataclass(frozen=True, slots=True)
+class LookResult:
+    text: str
+    requested: bool = False
+    decided: bool = True
+
+
+class LookRequestFilter:
+    """Detect the model's "[[LOOK]]" request at the start of a streamed reply.
+
+    While the opening could still become the marker, text is held back (at most
+    len(LOOK_MARKER) characters, usually only when the reply starts with "[").
+    A marker anywhere later is stripped and ignored, so it can never reach the
+    screen, TTS, or history.
+    """
+
+    def __init__(self, *, enabled: bool) -> None:
+        self._probing = enabled
+        self._held = ""
+
+    def feed(self, delta: str) -> LookResult:
+        self._held += delta
+        if self._probing:
+            opening = self._held.lstrip()
+            if not opening or (
+                LOOK_MARKER.startswith(opening) and opening != LOOK_MARKER
+            ):
+                return LookResult(text="", decided=False)
+            self._probing = False
+            if opening.startswith(LOOK_MARKER):
+                self._held = ""
+                return LookResult(text="", requested=True)
+        return LookResult(text=self._release())
+
+    def flush(self) -> str:
+        self._probing = False
+        text = self._held.replace(LOOK_MARKER, "")
+        self._held = ""
+        return text
+
+    def _release(self) -> str:
+        text = self._held.replace(LOOK_MARKER, "")
+        # Keep a trailing partial marker until the next delta completes it.
+        keep = 0
+        for size in range(min(len(LOOK_MARKER) - 1, len(text)), 0, -1):
+            if LOOK_MARKER.startswith(text[-size:]):
+                keep = size
+                break
+        self._held = text[len(text) - keep :] if keep else ""
+        return text[: len(text) - keep] if keep else text

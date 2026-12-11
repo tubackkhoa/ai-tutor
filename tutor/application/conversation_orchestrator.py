@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 
@@ -8,7 +9,10 @@ from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.messages import build_messages
-from tutor.domain.prompts import VISION_RESPONSE_GUIDANCE
+from tutor.domain.prompts import (
+    VISION_RESPONSE_GUIDANCE,
+    VISUAL_REQUEST_GUIDANCE,
+)
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.vision import StreamingVisionProvider, VisionImage
 
@@ -45,6 +49,7 @@ class ConversationOrchestrator:
         include_live_context: bool,
         behavior_guidance: str | None = None,
         allow_memory: bool = True,
+        allow_visual_request: bool = False,
     ) -> PreparedConversation:
         history = [
             message.model_dump() for message in config.history[-self._history_limit :]
@@ -71,6 +76,10 @@ class ConversationOrchestrator:
             context_messages.append(
                 {"role": "system", "content": VISION_RESPONSE_GUIDANCE}
             )
+        elif allow_visual_request:
+            context_messages.append(
+                {"role": "system", "content": VISUAL_REQUEST_GUIDANCE}
+            )
         if memory_context:
             context_messages.append({"role": "system", "content": memory_context})
 
@@ -96,14 +105,12 @@ class ConversationOrchestrator:
             model_name=self._vision.name if images else self._llm.name,
         )
 
-    async def stream(self, prepared: PreparedConversation):
-        stream = (
+    def stream(self, prepared: PreparedConversation) -> AsyncIterator[str]:
+        return (
             self._vision.stream(prepared.messages, prepared.images)
             if prepared.images
             else self._llm.stream(prepared.messages)
         )
-        async for delta in stream:
-            yield delta
 
     async def record_turn(
         self,

@@ -82,7 +82,10 @@ export class TurnSocketClient {
           attachments: turn.attachments || [],
           camera_mode: turn.cameraMode || 'off',
           live_visual_context: turn.liveVisualContext || null,
-          live_visual_updated_at: turn.liveVisualUpdatedAt || null
+          live_visual_updated_at: turn.liveVisualUpdatedAt || null,
+          recent_visual_age_ms: Number.isFinite(turn.recentVisualAgeMs)
+            ? Math.max(0, Math.round(turn.recentVisualAgeMs))
+            : null
         })
       );
       if (turn.audio) socket.send(turn.audio);

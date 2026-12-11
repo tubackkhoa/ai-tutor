@@ -50,6 +50,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Text-only ordinary conversation never emits `vision_request`.
 - Visual intent emits one request and uses the returned image with the original text.
 - Missing image emits an explicit error and never calls the vision model.
+- A model reply of exactly `[[LOOK]]` emits one `vision_request`, streams the
+  vision answer, and never leaks the marker; safety turns never offer it.
+- A follow-up reuses a frame when the browser reports a fresh
+  `recent_visual_age_ms`; stale or missing ages do not trigger reuse.
 
 ### Provider Integration
 
@@ -71,6 +75,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 ### Vision And Camera
 
 - English and Vietnamese photo-capture/scene/object/follow-up prompts classify as visual intent.
+- Non-visual chat (general knowledge, feelings, stories) never classifies as visual intent.
+- Prompt changes to `VISUAL_REQUEST_GUIDANCE` need a live check against a
+  held-out set of "needs a photo" / "does not" phrases in both languages;
+  record the score in the change description.
 - Camera remains off until an explicit user action.
 - Permission denial leaves camera mode off and reports an upload fallback.
 - Camera Ready captures only for visual turns.
