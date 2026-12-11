@@ -125,10 +125,14 @@ export class TurnSocketClient {
         return;
       }
 
-      this.handlers.onClose?.({
+      const closeInfo = {
         wasClean: event.wasClean,
         opened,
         turnHadStarted
+      };
+      this.messageChain.then(() => {
+        if (generation !== this.generation) return;
+        this.handlers.onClose?.(closeInfo);
       });
     };
   }

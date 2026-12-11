@@ -134,6 +134,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - WebSocket disconnect stops LLM streaming, Pipecat TTS generation, and queued
   sentences.
 - A failed provider cannot leave an asyncio task or queue shutdown hung.
+- Socket close finalization waits for pending async message handlers.
+- A missed Web Audio `onended` callback cannot leave the microphone blocked.
 
 ### Browser Compatibility
 

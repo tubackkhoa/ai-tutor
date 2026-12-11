@@ -188,7 +188,11 @@ const turnSocket = new TurnSocketClient({
     retryAllowed = false;
     view.setTextBusy(false);
     clearPendingVisionRequest();
-    if (!currentTtsInitialized && isAISpeaking) {
+    if (
+      isAISpeaking &&
+      (!currentTtsInitialized || !playback.isPlaying)
+    ) {
+      playback.stop(false);
       onTTSFullyEnded();
     }
     if (

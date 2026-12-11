@@ -12,6 +12,7 @@ export class PcmPlayback {
     this.finished = false;
     this.completionNotified = false;
     this.started = false;
+    this.completionTimer = null;
   }
 
   unlockFromGesture() {
@@ -98,6 +99,7 @@ export class PcmPlayback {
   markStreamFinished() {
     this.finished = true;
     this._checkComplete();
+    this._armCompletionFallback();
   }
 
   stop(closeContext = false, notify = false) {
@@ -109,6 +111,8 @@ export class PcmPlayback {
     this.activeSources.clear();
     this.finished = false;
     this.started = false;
+    clearTimeout(this.completionTimer);
+    this.completionTimer = null;
     this.totalDuration = 0;
     this.playedDuration = 0;
     this.onProgress(0);
@@ -157,6 +161,23 @@ export class PcmPlayback {
     this.completionNotified = true;
     this.onProgress(100);
     this.onEnded();
+  }
+
+  _armCompletionFallback() {
+    clearTimeout(this.completionTimer);
+    if (!this.context || this.completionNotified) return;
+    const remainingMs = Math.max(
+      500,
+      (this.nextStartTime - this.context.currentTime) * 1000 + 250
+    );
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = null;
+      if (this.finished && !this.completionNotified) {
+        this.activeSources.clear();
+        this.playedDuration = this.totalDuration;
+        this._checkComplete();
+      }
+    }, remainingMs);
   }
 }
 
