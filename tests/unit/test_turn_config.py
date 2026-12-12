@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from tutor.contracts.ws_turn import (
+    MAX_HISTORY_CONTENT_CHARS,
     MAX_HISTORY_MESSAGES,
     MAX_RAW_HISTORY_MESSAGES,
     TurnConfig,
@@ -34,3 +35,19 @@ def test_oversized_history_payload_is_rejected() -> None:
                 "history": _history(MAX_RAW_HISTORY_MESSAGES + 1),
             }
         )
+
+
+def test_very_long_past_reply_is_trimmed_not_rejected() -> None:
+    long_reply = "Once upon a time. " * 2_000
+    config = TurnConfig.model_validate(
+        {
+            "input_mode": "text",
+            "text": "And then?",
+            "history": [
+                {"role": "user", "content": "Tell me a long story"},
+                {"role": "assistant", "content": long_reply},
+            ],
+        }
+    )
+
+    assert config.history[-1].content == long_reply[:MAX_HISTORY_CONTENT_CHARS]

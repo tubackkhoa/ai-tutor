@@ -37,7 +37,7 @@ class Settings:
     memory_db: Path
     history_limit: int = 6
     llm_temperature: float = 0.55
-    llm_max_tokens: int = 320
+    llm_max_tokens: int | None = None
     llm_timeout_seconds: float = 120.0
     memory_max_items: int = 500
     visual_context_ttl_seconds: int = 90
@@ -163,7 +163,7 @@ class Settings:
             memory_db=memory_db,
             history_limit=int(source.get("HISTORY_LIMIT", "4")),
             llm_temperature=float(source.get("LLM_TEMPERATURE", "0.5")),
-            llm_max_tokens=int(source.get("LLM_MAX_TOKENS", "320")),
+            llm_max_tokens=_optional_token_limit(source.get("LLM_MAX_TOKENS", "")),
             llm_timeout_seconds=float(source.get("LLM_TIMEOUT_SECONDS", "60")),
             memory_max_items=int(source.get("MEMORY_MAX_ITEMS", "500")),
             visual_context_ttl_seconds=int(
@@ -297,3 +297,14 @@ def _normalize_default_language(value: str) -> str:
 def _resolve_path(root: Path, value: str) -> Path:
     path = Path(value).expanduser()
     return path if path.is_absolute() else root / path
+
+
+def _optional_token_limit(value: str) -> int | None:
+    """Empty or 0 means no cap: replies end on their own; barge-in stops them."""
+    stripped = value.strip()
+    if not stripped:
+        return None
+    limit = int(stripped)
+    if limit < 0:
+        raise ValueError(f"LLM_MAX_TOKENS must be 0 or positive (received {value!r})")
+    return limit or None

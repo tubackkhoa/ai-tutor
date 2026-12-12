@@ -16,7 +16,7 @@ class OpenAICompatibleChatModel(OpenAICompatibleBase):
         api_key: str,
         timeout_seconds: float,
         temperature: float,
-        max_tokens: int,
+        max_tokens: int | None = None,
         thinking_mode: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -40,8 +40,9 @@ class OpenAICompatibleChatModel(OpenAICompatibleBase):
             "messages": list(messages),
             "stream": True,
             "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
         }
+        if self._max_tokens is not None:
+            payload["max_tokens"] = self._max_tokens
         if self._thinking_mode:
             payload["thinking"] = {"type": self._thinking_mode}
 

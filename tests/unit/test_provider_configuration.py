@@ -98,3 +98,23 @@ def test_companion_default_language_supports_bilingual_mode() -> None:
             env={"COMPANION_LANGUAGE": configured},
         )
         assert settings.default_language == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", None), ("0", None), (" 600 ", 600)]
+)
+def test_reply_token_cap_is_optional(value: str, expected: int | None) -> None:
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={"LLM_MAX_TOKENS": value},
+    )
+
+    assert settings.llm_max_tokens == expected
+
+
+def test_negative_reply_token_cap_is_rejected() -> None:
+    with pytest.raises(ValueError, match="LLM_MAX_TOKENS"):
+        Settings.from_env(
+            root=Path(__file__).parents[2],
+            env={"LLM_MAX_TOKENS": "-1"},
+        )

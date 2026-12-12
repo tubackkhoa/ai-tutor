@@ -117,7 +117,7 @@ async def _iter_sse_content(
             if choice.get("finish_reason") == "length":
                 # The reply hit max_tokens and ends mid-sentence.
                 logger.warning(
-                    "Model reply was cut off by max_tokens; raise LLM_MAX_TOKENS."
+                    "Model reply was cut off by max_tokens; raise or unset LLM_MAX_TOKENS."
                 )
             delta = choice.get("delta", {})
             content = delta.get("content") if isinstance(delta, dict) else None

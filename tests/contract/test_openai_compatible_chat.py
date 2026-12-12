@@ -95,3 +95,35 @@ def test_reply_cut_off_by_max_tokens_is_logged(caplog) -> None:
 
     assert "LLM_MAX_TOKENS" in caplog.text
     assert "test-secret" not in caplog.text
+
+
+def test_no_token_cap_omits_max_tokens() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n',
+        )
+
+    async def collect() -> list[str]:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = OpenAICompatibleChatModel(
+            base_url="https://api.deepseek.com",
+            model="deepseek-flash",
+            api_key="",
+            timeout_seconds=5,
+            temperature=0.5,
+            client=client,
+        )
+        try:
+            return [
+                c async for c in provider.stream([{"role": "user", "content": "Hi"}])
+            ]
+        finally:
+            await client.aclose()
+
+    assert asyncio.run(collect()) == ["Hi"]
+    assert "max_tokens" not in captured["payload"]

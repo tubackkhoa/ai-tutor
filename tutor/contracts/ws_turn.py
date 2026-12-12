@@ -13,12 +13,23 @@ from pydantic import (
     model_validator,
 )
 
+MAX_HISTORY_CONTENT_CHARS = 16_000
+
 
 class HistoryMessage(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     role: Literal["user", "assistant"]
-    content: str = Field(max_length=16_000)
+    content: str = Field(max_length=MAX_HISTORY_CONTENT_CHARS)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _trim_long_content(cls, value: object) -> object:
+        # Replies are uncapped, so an old long reply is trimmed for context
+        # instead of rejecting the next turn.
+        if isinstance(value, str) and len(value) > MAX_HISTORY_CONTENT_CHARS:
+            return value[:MAX_HISTORY_CONTENT_CHARS]
+        return value
 
 
 class ImageAttachment(BaseModel):
