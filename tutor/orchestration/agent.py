@@ -13,19 +13,17 @@ results never reach the screen, TTS, or history.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 
+from tutor.orchestration.loop import RoundPlan, run_tool_loop
 from tutor.orchestration.workflow import ToolBox, Workflow
 from tutor.orchestration.workflows.mcp_tool import MCPToolWorkflow
 from tutor.orchestration.workflows.web_search import (
     WebSearchWorkflow,
     find_search_tool,
 )
-from tutor.ports.errors import ToolUnavailableError
-from tutor.ports.tools import ToolCall, ToolCallingChatModel
+from tutor.ports.tools import ToolCallingChatModel
 
 logger = logging.getLogger(__name__)
 
@@ -80,80 +78,20 @@ class ToolAgent:
         language: str,
         trace: list[str],
     ) -> AsyncIterator[str]:
-        conversation: list[Mapping[str, object]] = list(messages)
-        specs = [workflow.spec for workflow in self._workflows.values()]
-        spoken = ""
-
-        for round_index in range(self._max_rounds + 1):
-            # The last round may not call tools, so every turn ends in an answer.
-            final_round = round_index == self._max_rounds
-            calls: list[ToolCall] = []
-            round_text: list[str] = []
-            async for item in self._llm.stream_with_tools(
-                conversation,
-                specs,
-                tool_choice="none" if final_round else "auto",
-            ):
-                if isinstance(item, ToolCall):
-                    calls.append(item)
-                elif item:
-                    round_text.append(item)
-                    spoken += item
-                    yield item
-            if not calls or final_round:
-                return
-
-            calls = calls[:MAX_CALLS_PER_ROUND]
-            if not spoken.strip():
-                announcement = self._announcement(calls, language)
-                spoken += announcement
-                yield announcement
-            if spoken and not spoken[-1].isspace():
-                # Keep the answer from gluing onto "Let me look that up."
-                spoken += " "
-                yield " "
-
-            results = await asyncio.gather(*(self._run(call) for call in calls))
-            trace.extend(call.name for call in calls)
-            conversation.append(
-                {
-                    "role": "assistant",
-                    "content": "".join(round_text),
-                    "tool_calls": [_tool_call_message(call) for call in calls],
-                }
-            )
-            conversation.extend(
-                {"role": "tool", "tool_call_id": call.id, "content": result}
-                for call, result in zip(calls, results, strict=True)
-            )
-
-    def _announcement(self, calls: Sequence[ToolCall], language: str) -> str:
-        workflow = self._workflows.get(calls[0].name)
-        return workflow.announcement(language) if workflow else ""
-
-    async def _run(self, call: ToolCall) -> str:
-        workflow = self._workflows.get(call.name)
-        if workflow is None:
-            return f"Unknown tool {call.name!r}. Answer without it."
-        try:
-            arguments = json.loads(call.arguments or "{}")
-            if not isinstance(arguments, dict):
-                raise TypeError("arguments must be a JSON object")
-        except (TypeError, ValueError) as exc:
-            return f"The {call.name} call had invalid arguments ({exc})."
-        try:
-            result = await asyncio.wait_for(
-                workflow.run(arguments),
-                timeout=self._workflow_timeout_seconds,
-            )
-        except (ToolUnavailableError, TimeoutError) as exc:
-            logger.warning("Workflow %s failed: %s", call.name, exc)
-            return (
-                f"The {call.name} tool is unavailable right now. Tell the child "
-                "briefly that you could not check, and answer what you can."
-            )
-        logger.info("Workflow %s ran (%d chars)", call.name, len(result))
-        return result
+        async for item in run_tool_loop(
+            self._llm,
+            messages,
+            plan=lambda: RoundPlan(self._workflows),
+            language=language,
+            max_rounds=self._max_rounds,
+            timeout_seconds=self._workflow_timeout_seconds,
+            trace=trace,
+            max_calls_per_round=MAX_CALLS_PER_ROUND,
+            concurrent=True,
+            unavailable_note=_child_unavailable_note,
+        ):
+            if isinstance(item, str):
+                yield item
 
     def _build_workflows(self) -> list[Workflow]:
         workflows: list[Workflow] = []
@@ -176,9 +114,8 @@ class ToolAgent:
         return workflows
 
 
-def _tool_call_message(call: ToolCall) -> dict[str, object]:
-    return {
-        "id": call.id,
-        "type": "function",
-        "function": {"name": call.name, "arguments": call.arguments},
-    }
+def _child_unavailable_note(tool: str) -> str:
+    return (
+        f"The {tool} tool is unavailable right now. Tell the child briefly that "
+        "you could not check, and answer what you can."
+    )

@@ -89,3 +89,46 @@ test('turn config reports the age of the newest cached frame', () => {
     globalThis.WebSocket = originalWebSocket;
   }
 });
+
+test('turn config names the agent and agent_step events reach the handler', async () => {
+  const originalWindowLocation = globalThis.location;
+  const originalWebSocket = globalThis.WebSocket;
+  const sent = [];
+  const steps = [];
+  globalThis.location = { protocol: 'http:', host: 'test.local' };
+  globalThis.WebSocket = class extends FakeWebSocket {
+    send(payload) {
+      sent.push(payload);
+    }
+  };
+
+  try {
+    const client = new TurnSocketClient({ onAgentStep: (step) => steps.push(step) });
+    client.start({ inputMode: 'greeting', agentId: 'telecom-4g-fault' });
+    const socket = FakeWebSocket.instance;
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.onopen();
+    const config = JSON.parse(sent[0]);
+    assert.equal(config.agent_id, 'telecom-4g-fault');
+    assert.equal(config.input_mode, 'greeting');
+
+    const step = {
+      type: 'agent_step',
+      tool: 'tiep_nhan.classify',
+      status: 'ok',
+      summary: 'Đã phân loại',
+      stage: 'intake'
+    };
+    socket.onmessage({ data: JSON.stringify(step) });
+    await client.messageChain;
+    assert.deepEqual(steps, [step]);
+
+    client.start({ inputMode: 'text', text: 'hi' });
+    FakeWebSocket.instance.readyState = FakeWebSocket.OPEN;
+    FakeWebSocket.instance.onopen();
+    assert.equal(JSON.parse(sent[1]).agent_id, 'dora');
+  } finally {
+    globalThis.location = originalWindowLocation;
+    globalThis.WebSocket = originalWebSocket;
+  }
+});

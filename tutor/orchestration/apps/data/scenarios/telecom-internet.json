@@ -1,0 +1,60 @@
+{
+  "id": "telecom-internet",
+  "mode": "assistant",
+  "category_label": "Viễn thông",
+  "title": "Đóng tiền mạng",
+  "summary": "Thanh toán cước mạng bằng ví, thiếu thì dùng ngân hàng, rồi nhắn tin báo người nhà.",
+  "customer_id": "0961234502",
+  "user": {
+    "name": "Anh Nam",
+    "home_address": "25 Láng Hạ, Đống Đa, Hà Nội",
+    "work_address": "Tòa nhà Kim Cương, Nam Từ Liêm, Hà Nội",
+    "city": "Hà Nội",
+    "phone_number": "0961234502"
+  },
+  "current_time": "2026-11-25T11:10:00+07:00",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "apps": ["bill_payment", "ewallet", "banking", "contacts", "sms", "alarm", "ride_hailing", "food_delivery", "medication", "calendar", "gold_price", "weather", "music", "reminders", "tv", "phone"],
+  "suggestions": [
+    "Đóng tiền mạng bằng ví điện tử giúp anh, ví không đủ thì lấy từ ngân hàng, xong nhắn SMS cho Lan báo là đã đóng rồi nha.",
+    "Ví điện tử của tôi còn bao nhiêu tiền?",
+    "Tháng này tôi còn hoá đơn nào chưa thanh toán?"
+  ],
+  "data": {
+    "contacts": [
+      {"id": "ct_lan", "name": "Lan", "relationship": "vợ", "phone": "0987654321"},
+      {"id": "ct_bo", "name": "Bố", "relationship": "bố", "phone": "0913222333"},
+      {"id": "ct_hung", "name": "Anh Hùng", "relationship": "hàng xóm", "phone": "0904555666"}
+    ],
+    "ewallet": {"balance": 180000, "transactions": []},
+    "bank": {
+      "accounts": [
+        {"id": "acc_main", "name": "Tài khoản thanh toán đuôi 6789", "balance": 12450000}
+      ],
+      "beneficiaries": [
+        {"id": "bn_lan", "name": "Lan", "bank": "Tài khoản đuôi 1122"},
+        {"id": "bn_bo", "name": "Bố", "bank": "Tài khoản đuôi 3344"}
+      ],
+      "transactions": [
+        {"id": "bk_00", "account_id": "acc_main", "detail": "Lương tháng 11", "amount": 18500000, "date": "2026-11-05"},
+        {"id": "bk_01", "account_id": "acc_main", "detail": "Chuyển cho Lan tiền chợ", "amount": -3000000, "date": "2026-11-06"}
+      ],
+      "savings_rates": {"1": 3.2, "3": 3.8, "6": 4.9, "12": 5.6, "24": 5.8}
+    },
+    "bills": [
+      {"id": "bill_net_11", "type": "Internet", "provider": "Viettel cáp quang", "period": "tháng 11/2026", "amount": 245000, "due_date": "2026-11-28", "status": "unpaid"},
+      {"id": "bill_dien_11", "type": "Tiền điện", "provider": "Điện lực Hà Nội", "period": "tháng 11/2026", "amount": 612000, "due_date": "2026-11-30", "status": "unpaid"},
+      {"id": "bill_tv_11", "type": "Truyền hình", "provider": "Truyền hình số", "period": "tháng 11/2026", "amount": 90000, "due_date": "2026-11-20", "status": "paid"}
+    ],
+    "events": [
+      {"id": "ev_01", "title": "Họp phòng", "start": "2026-11-25T14:00", "end": "2026-11-25T15:00", "location": "Tòa nhà Kim Cương"},
+      {"id": "ev_02", "title": "Đón con ở trường", "start": "2026-11-25T17:00", "location": "Trường tiểu học Thành Công"}
+    ],
+    "places": [
+      {"id": "pl_home", "name": "Nhà", "type": "nhà riêng", "address": "25 Láng Hạ, Đống Đa, Hà Nội", "distance_km": 0.0},
+      {"id": "pl_work", "name": "Công ty", "type": "văn phòng", "address": "Tòa nhà Kim Cương, Nam Từ Liêm", "distance_km": 9.0},
+      {"id": "pl_noibai", "name": "Sân bay Nội Bài", "type": "sân bay", "address": "Sóc Sơn, Hà Nội", "distance_km": 28.0},
+      {"id": "pl_hoankiem", "name": "Hồ Hoàn Kiếm", "type": "điểm tham quan", "address": "Hoàn Kiếm, Hà Nội", "distance_km": 4.5}
+    ]
+  }
+}

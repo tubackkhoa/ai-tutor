@@ -7,7 +7,14 @@ import {
   attachmentDataUrl,
   imageFileToAttachment
 } from './camera/upload.js';
+import { AgentClient } from './agents/client.js';
 import { MemoryClient } from './memory/client.js';
+import {
+  AgentSelection,
+  DEFAULT_AGENT_ID,
+  isScenarioAgent,
+  pickAgent
+} from './state/agent_state.js';
 import { ConversationStore, PromptStore } from './state/store.js';
 import {
   microphoneGate,
@@ -15,6 +22,7 @@ import {
 } from './state/turn_control.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
 import { observeLiveFrame } from './transport/vision_api.js';
+import { AgentPanelView } from './ui/agent_panel.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
@@ -23,6 +31,11 @@ const prompts = new PromptStore();
 const vad = new VadDetector();
 const memoryClient = new MemoryClient();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
+const agentView = new AgentPanelView();
+const agentClient = new AgentClient();
+const agentSelection = new AgentSelection({ storage: window.localStorage });
+let agents = [];
+let activeAgent = null;
 
 let sessionActive = false;
 let micPaused = false;
@@ -88,8 +101,15 @@ const turnSocket = new TurnSocketClient({
     view.setStatus('AI đang suy nghĩ & trả lời...', 'busy');
   },
   onTextDelta: (delta) => {
+    // A scenario agent's greeting streams without a transcript first.
+    if (!currentAiBubble) {
+      currentAiBubble = view.appendMessage('ai', '', { pending: true });
+    }
     currentStreamedText += delta;
     scheduleReplyRender();
+  },
+  onAgentStep: (step) => {
+    agentView.addStep(step);
   },
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
@@ -100,10 +120,22 @@ const turnSocket = new TurnSocketClient({
       message.active_capabilities
     );
     cancelReplyRender();
+    if (!currentAiBubble && finalReply) {
+      currentAiBubble = view.appendMessage('ai', '', { pending: true });
+    }
     view.setMessageText(currentAiBubble, finalReply);
 
-    conversation.appendTurn(currentUserTranscript, finalReply);
-    scheduleMemoryRefresh();
+    if (currentUserTranscript) {
+      conversation.appendTurn(currentUserTranscript, finalReply);
+    } else {
+      conversation.appendAssistant(finalReply);
+    }
+    if (isScenarioAgent(activeAgent)) {
+      if (message.agent_stage) agentView.setStage(message.agent_stage);
+      loadTickets();
+    } else {
+      scheduleMemoryRefresh();
+    }
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -736,6 +768,7 @@ function beginTurn({
     text,
     history: conversation.history,
     systemPrompt: prompts.requestPrompt,
+    agentId: activeAgent?.id || DEFAULT_AGENT_ID,
     audio,
     filename,
     conversationId: conversation.id,
@@ -811,6 +844,79 @@ function showIdleStatus(listeningText = 'Phiên đang bật. Hãy nói tiếng A
     view.setStatus('Sẵn sàng. Nhấn micro hoặc nhập tin nhắn.');
   }
   refreshSessionUI();
+}
+
+async function loadAgents() {
+  try {
+    const data = await agentClient.list();
+    agents = Array.isArray(data.agents) ? data.agents : [];
+  } catch (error) {
+    console.warn(error);
+    agents = [];
+  }
+  if (!agents.length) return;
+  const agent = pickAgent(agents, agentSelection.id);
+  agentView.renderOptions(agents, agent.id);
+  applyAgent(agent);
+}
+
+function applyAgent(agent) {
+  activeAgent = agent;
+  agentSelection.select(agent.id);
+  const scenario = isScenarioAgent(agent);
+  view.setAssistant(
+    scenario ? (agent.mode === 'hotline' ? 'Tổng đài' : 'Trợ lý') : 'DORA',
+    scenario
+      ? agent.mode === 'hotline'
+        ? 'Bấm GỌI LẠI để nghe lời chào của tổng đài, rồi nói hoặc nhập yêu cầu.'
+        : 'Nói hoặc nhập yêu cầu, hoặc chọn một câu gợi ý bên dưới.'
+      : null
+  );
+  agentView.renderAgent(agent, { onSuggestion: sendSuggestion });
+  if (scenario) loadTickets();
+}
+
+// Switching agent or restarting starts a new conversation (and on the server
+// a new session and ticket); the hotline answers with its greeting.
+function startAgentConversation({ greet }) {
+  abortActiveTurn();
+  interruptPlayback();
+  conversation.renew();
+  view.clearConversation();
+  agentView.clearActivity();
+  if (greet && isScenarioAgent(activeAgent) && activeAgent.greeting) {
+    playback.unlockFromGesture();
+    beginTurn({
+      inputMode: 'greeting',
+      text: null,
+      audio: null,
+      attachments: [],
+      status: 'Đang kết nối...'
+    });
+  } else {
+    showIdleStatus();
+  }
+}
+
+function sendSuggestion(text) {
+  if (isProcessingTurn && !pendingVision) return;
+  playback.unlockFromGesture();
+  beginTurn({
+    inputMode: 'text',
+    text,
+    audio: null,
+    attachments: [],
+    status: 'Đang xử lý yêu cầu...'
+  });
+}
+
+async function loadTickets() {
+  if (!isScenarioAgent(activeAgent)) return;
+  try {
+    agentView.renderTickets(await agentClient.tickets(activeAgent.id));
+  } catch (error) {
+    console.warn(error);
+  }
 }
 
 function stopAudio() {
@@ -969,7 +1075,24 @@ view.sendNowBtn.addEventListener('click', () => {
 
 view.stopAudioBtn.addEventListener('click', stopAudio);
 
+agentView.select.addEventListener('change', () => {
+  const agent = pickAgent(agents, agentView.select.value);
+  if (!agent) return;
+  applyAgent(agent);
+  startAgentConversation({ greet: true });
+});
+
+agentView.restartBtn.addEventListener('click', () => {
+  startAgentConversation({ greet: true });
+});
+
+agentView.refreshTicketsBtn.addEventListener('click', loadTickets);
+
 view.clearBtn.addEventListener('click', () => {
+  if (isScenarioAgent(activeAgent)) {
+    startAgentConversation({ greet: false });
+    return;
+  }
   abortActiveTurn();
   interruptPlayback();
   conversation.clear();
@@ -1044,3 +1167,4 @@ window.addEventListener('beforeunload', () => {
 refreshSessionUI();
 view.setCameraState('off', 'Camera đang tắt. Không có khung hình nào được gửi.');
 checkBackend();
+loadAgents();

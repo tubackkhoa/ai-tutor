@@ -181,3 +181,22 @@ def test_whisper_language_identifier_delegates_to_tiny_model(
     assert captured["shape"] == (160,)
     assert captured["options"] == {"vad_filter": False}
     assert captured["model"] == (model_path, "cpu", "int8")
+
+
+def test_known_language_skips_identification(tmp_path: Path) -> None:
+    wav_path = tmp_path / "speech.wav"
+    _write_wav(wav_path)
+    identifier = FakeIdentifier("en")
+    english = FakeSTT("Hello.")
+    vietnamese = FakeSTT("Xin chào.")
+    routed = LanguageRoutedSTT(
+        identifier=identifier,
+        providers={"en": english, "vi": vietnamese},
+    )
+
+    assert asyncio.run(routed.transcribe_as(wav_path, "vi")) == "Xin chào."
+    assert identifier.calls == 0
+    assert (english.calls, vietnamese.calls) == (0, 1)
+    # An unsupported hint falls back to normal identification.
+    assert asyncio.run(routed.transcribe_as(wav_path, "fr")) == "Hello."
+    assert identifier.calls == 1

@@ -1585,3 +1585,263 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* --- Voice agents (scenario workflows) ------------------------------------ */
+
+.agent-bar {
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-select-label {
+  color: var(--magenta);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+}
+
+.agent-picker select {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--navy);
+  border-radius: 0;
+  background: white;
+  color: var(--navy);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.agent-info {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.agent-info[hidden],
+.agent-suggestions[hidden],
+.agent-panel[hidden] {
+  display: none;
+}
+
+.agent-simulated {
+  padding: 7px 10px;
+  border-left: 4px solid var(--amber);
+  background: var(--amber-wash);
+  color: #6b4800;
+  font-size: 11px;
+}
+
+.agent-info p {
+  margin: 8px 0 6px;
+}
+
+.agent-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.agent-meta div,
+.agent-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-meta dt,
+.agent-apps span:first-child {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.45px;
+}
+
+.agent-meta dd {
+  margin: 0;
+  color: var(--navy);
+  font-weight: 600;
+}
+
+.agent-apps {
+  margin-top: 6px;
+  color: var(--navy);
+}
+
+.agent-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.suggestion-chip {
+  padding: 6px 10px;
+  border: 1px solid var(--blue);
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.suggestion-chip:hover {
+  background: var(--blue);
+  color: white;
+}
+
+.agent-stage {
+  margin: 4px 0 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--navy);
+  color: var(--navy);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+}
+
+.agent-stage[data-stage="closed"],
+.agent-stage[data-stage="must_transfer"] {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.agent-steps {
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0 6px 10px;
+  border-left: 3px solid var(--blue);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.agent-step.error {
+  border-left-color: var(--red);
+}
+
+.agent-step-tool {
+  color: var(--magenta);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ticket-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--navy);
+  color: var(--navy);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ticket-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.ticket-empty {
+  padding: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ticket-card {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.ticket-card summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  cursor: pointer;
+}
+
+.ticket-id {
+  color: var(--navy);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ticket-status {
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ticket-card.escalated .ticket-status {
+  color: var(--red);
+}
+
+.ticket-card.resolved .ticket-status {
+  color: #1f7a3a;
+}
+
+.ticket-template {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ticket-fields {
+  margin: 6px 0 0;
+}
+
+.ticket-fields div {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.ticket-fields dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ticket-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ticket-calls {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--navy);
+}
+
+.ticket-calls li.error {
+  color: var(--red);
+}
+
+.ticket-warning {
+  margin-top: 4px;
+  color: var(--red);
+  font-size: 11px;
+}

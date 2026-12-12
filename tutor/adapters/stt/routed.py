@@ -50,3 +50,9 @@ class LanguageRoutedSTT:
             language,
         )
         return await self._providers[language].transcribe(wav_path)
+
+    async def transcribe_as(self, wav_path: Path, language: str) -> str:
+        """Transcribe in a known language (a Vietnamese-only agent, say)."""
+        if language not in self._providers:
+            return await self.transcribe(wav_path)
+        return await self._providers[language].transcribe(wav_path)

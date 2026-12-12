@@ -91,7 +91,7 @@ def test_tool_failure_still_produces_an_answer() -> None:
     ("call", "expected"),
     [
         (ToolCall("c1", "web_search", "{not json"), "invalid arguments"),
-        (ToolCall("c1", "delete_files", "{}"), "Unknown tool"),
+        (ToolCall("c1", "delete_files", "{}"), "Unknown or unavailable tool"),
         (
             ToolCall("c1", "web_search", '{"query": "call me at +84 912 345 678"}'),
             "personal or sensitive",
@@ -152,3 +152,68 @@ def test_one_broken_server_does_not_hide_the_others() -> None:
 
     assert [tool.ref for tool in toolbox.tools] == ["good.search"]
     assert agent.enabled is True
+
+
+def test_round_plan_controls_tools_choice_and_stage_instructions() -> None:
+    from tutor.orchestration.loop import RoundPlan, ToolActivity, run_tool_loop
+    from tutor.orchestration.workflow import WorkflowInputError
+    from tutor.ports.tools import ToolSpec
+
+    class Step:
+        def __init__(self, name: str, result: str = "Done.\n{}", fail: bool = False):
+            self.spec = ToolSpec(name, name)
+            self.result = result
+            self.fail = fail
+
+        def announcement(self, language: str) -> str:
+            return ""
+
+        async def run(self, arguments):
+            if self.fail:
+                raise WorkflowInputError("Refused: ask again.")
+            return self.result
+
+    state = {"stage": "a"}
+    a, b = Step("a_tool", 'Moved to b.\n{"x": 1}'), Step("b_tool", fail=True)
+
+    def plan() -> RoundPlan:
+        if state["stage"] == "a":
+            state["stage"] = "b"
+            return RoundPlan({"a_tool": a}, "STAGE A")
+        return RoundPlan({"b_tool": b}, "STAGE B", tool_choice="required")
+
+    llm = FakeToolLLM(
+        [
+            [ToolCall("1", "a_tool", "{}")],
+            [ToolCall("2", "b_tool", "{}")],
+            ["Final."],
+        ]
+    )
+
+    async def collect():
+        return [
+            item
+            async for item in run_tool_loop(
+                llm,
+                [
+                    {"role": "system", "content": "persona"},
+                    {"role": "user", "content": "hi"},
+                ],
+                plan=plan,
+                language="en",
+                max_rounds=2,
+                timeout_seconds=1,
+            )
+        ]
+
+    items = asyncio.run(collect())
+    assert [call["tool_choice"] for call in llm.calls] == ["auto", "required", "none"]
+    assert [call["tools"] for call in llm.calls] == [["a_tool"], ["b_tool"], ["b_tool"]]
+    # Stage instructions sit right after the persona prompt.
+    assert llm.calls[0]["messages"][1] == {"role": "system", "content": "STAGE A"}
+    activities = [item for item in items if isinstance(item, ToolActivity)]
+    assert [(x.tool, x.status, x.summary) for x in activities] == [
+        ("a_tool", "ok", "Moved to b."),
+        ("b_tool", "error", "Refused: ask again."),
+    ]
+    assert items[-1] == "Final."

@@ -74,6 +74,7 @@ export class TurnSocketClient {
         JSON.stringify({
           type: 'config',
           input_mode: turn.inputMode || 'audio',
+          agent_id: turn.agentId || 'dora',
           text: turn.text || null,
           history: turn.history || [],
           system_prompt: turn.systemPrompt || null,
@@ -183,6 +184,9 @@ export class TurnSocketClient {
         break;
       case 'tts_error':
         this.handlers.onError?.('tts_error', message.message);
+        break;
+      case 'agent_step':
+        this.handlers.onAgentStep?.(message);
         break;
       case 'vision_request':
         await this.handlers.onVisionRequest?.(message);

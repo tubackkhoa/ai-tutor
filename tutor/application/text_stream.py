@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from tutor.domain.prompts import LOOK_MARKER
 from tutor.domain.speech_text import NON_TTS_PREFIXES, clean_for_tts
 
 SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
+# "4." may be the start of "4.950.000" or "1.5": wait for the next character.
+NUMBER_DOT_RE = re.compile(r"\d\.")
 CLAUSE_END_RE = re.compile(r"[,;:\u2013\u2014]\s")
 # Only the first chunk of a reply may break at a clause: it decides how soon
 # the child hears a voice, while later clauses keep natural sentence prosody.
@@ -16,7 +19,10 @@ FIRST_CLAUSE_MIN_CHARS = 48
 class SentenceTTSSplitter:
     """Incrementally extract speakable sentences from streamed LLM text."""
 
-    def __init__(self) -> None:
+    def __init__(self, normalize: Callable[[str], str] | None = None) -> None:
+        # Optional rewrite before cleaning, e.g. numbers to Vietnamese words;
+        # it must see "*098#" and "đ/tháng" before symbols are stripped.
+        self._normalize = normalize
         self.line_buf = ""
         self.pending_speak = ""
         self.skip_line = False
@@ -50,8 +56,10 @@ class SentenceTTSSplitter:
 
             self.pending_speak += char
             tail = self.pending_speak[-2:]
-            sentence_done = len(self.pending_speak) >= 14 and SENTENCE_END_RE.search(
-                tail
+            sentence_done = (
+                len(self.pending_speak) >= 14
+                and SENTENCE_END_RE.search(tail)
+                and not NUMBER_DOT_RE.fullmatch(tail)
             )
             first_clause_done = (
                 not self.first_chunk_emitted
@@ -81,6 +89,8 @@ class SentenceTTSSplitter:
         self.prefix_checked = False
 
     def _emit(self, text: str, ready: list[str]) -> None:
+        if self._normalize is not None:
+            text = self._normalize(text)
         chunk = clean_for_tts(text)
         if chunk:
             ready.append(chunk)

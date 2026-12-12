@@ -66,6 +66,15 @@ async def health(request: Request) -> HealthResponse:
             and request.app.state.tool_agent.workflow_names
             or []
         ),
+        agents=[
+            profile.id
+            for profile in (
+                request.app.state.agent_runtime.profiles
+                if getattr(request.app.state, "agent_runtime", None) is not None
+                else ()
+            )
+        ]
+        or ["dora"],
         default_system_prompt=SYSTEM_PROMPT,
     )
 

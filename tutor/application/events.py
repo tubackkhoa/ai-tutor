@@ -29,6 +29,8 @@ class TextDone:
     behavior_mode: str = "conversation"
     screen_expression: str = "warm"
     active_capabilities: tuple[str, ...] = ()
+    # Scenario agents only: the workflow stage the next turn will run in.
+    agent_stage: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +56,16 @@ class VisualInputRequested:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentStep:
+    """A scenario agent's finished tool call, for the activity panel."""
+
+    tool: str
+    status: str
+    summary: str
+    stage: str
+
+
+@dataclass(frozen=True, slots=True)
 class TurnError:
     message: str
     kind: str = "error"
@@ -68,5 +80,6 @@ TurnEvent = (
     | TtsDone
     | EmptyTranscript
     | VisualInputRequested
+    | AgentStep
     | TurnError
 )

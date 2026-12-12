@@ -3,6 +3,13 @@
 // after ten exchanges and wasted upload bandwidth on the kiosk.
 export const MAX_HISTORY_MESSAGES = 12;
 
+function newConversationId() {
+  return (
+    globalThis.crypto?.randomUUID?.() ||
+    `conversation-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
+}
+
 export class ConversationStore {
   constructor({
     storage = null,
@@ -12,12 +19,16 @@ export class ConversationStore {
     this.storage = storage;
     this.key = key;
     this.maxMessages = Math.max(2, maxMessages - (maxMessages % 2));
-    this.id =
-      storage?.getItem(key) ||
-      globalThis.crypto?.randomUUID?.() ||
-      `conversation-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    this.id = storage?.getItem(key) || newConversationId();
     storage?.setItem(key, this.id);
     this.history = [];
+  }
+
+  // A scenario agent's opening line has no user turn before it.
+  appendAssistant(assistantText) {
+    if (!assistantText) return;
+    this.history.push({ role: 'assistant', content: assistantText });
+    this._trim();
   }
 
   appendTurn(userText, assistantText) {
@@ -26,6 +37,10 @@ export class ConversationStore {
       { role: 'user', content: userText },
       { role: 'assistant', content: assistantText }
     );
+    this._trim();
+  }
+
+  _trim() {
     if (this.history.length > this.maxMessages) {
       this.history.splice(0, this.history.length - this.maxMessages);
     }
@@ -33,6 +48,14 @@ export class ConversationStore {
 
   clear() {
     this.history = [];
+  }
+
+  // A new id starts a new server-side agent session (new call, new ticket).
+  renew() {
+    this.history = [];
+    this.id = newConversationId();
+    this.storage?.setItem(this.key, this.id);
+    return this.id;
   }
 }
 

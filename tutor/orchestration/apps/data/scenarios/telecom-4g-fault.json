@@ -1,0 +1,57 @@
+{
+  "id": "telecom-4g-fault",
+  "mode": "hotline",
+  "is_default": true,
+  "category_label": "Viễn thông",
+  "title": "Tổng đài 198: báo hỏng 4G",
+  "summary": "Khách gọi báo không vào được 4G. Bot xác thực thuê bao, kiểm tra trạm, gói và data, tư vấn gói mua thêm bằng lời rồi chốt ticket.",
+  "customer_id": "0981234567",
+  "user": {
+    "name": "Khách hàng gọi 198",
+    "city": "Hà Nội",
+    "phone_number": "0981234567"
+  },
+  "current_time": "2026-12-05T15:30:00+07:00",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "apps": [
+    "tiep_nhan",
+    "tra_cuu"
+  ],
+  "greeting": "Viettel xin chào. Em là trợ lý tự động. Anh chị cần hỗ trợ gì ạ?",
+  "farewell": "Cảm ơn anh đã gọi Viettel. Chúc anh một ngày tốt lành.",
+  "suggestions": [
+    "Máy anh không vào được 4G từ chiều.",
+    "Cho anh gặp nhân viên.",
+    "Gói tháng nào đang mở đăng ký vậy em?"
+  ],
+  "data": {
+    "subscriber": {
+      "phone_number": "0981234567",
+      "subscriber_type": "Trả trước",
+      "line_status": "Hoạt động 2 chiều",
+      "id_last4": "4567"
+    },
+    "area": {
+      "area": "Hà Nội",
+      "station_status": "Bình thường",
+      "incidents": "Không có sự cố"
+    },
+    "data_usage": {
+      "package": {
+        "code": "SD70",
+        "price_vnd": 70000,
+        "validity": "30 ngày",
+        "data": "1GB/ngày (30GB)",
+        "auto_renew": "Tự gia hạn mỗi 30 ngày",
+        "note": "Ngừng đăng ký mới; thuê bao đang dùng vẫn được gia hạn",
+        "expires_at": "2026-12-19"
+      },
+      "daily_quota": "1.0GB",
+      "used_today": "1.0GB",
+      "exhausted_at": "14:20 ngày 05/12/2026",
+      "renews_at": "00:00 ngày 06/12/2026",
+      "internet_status": "Tạm ngừng truy cập do đã dùng hết data trong ngày",
+      "network": "4G"
+    }
+  }
+}

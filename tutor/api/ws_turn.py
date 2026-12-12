@@ -8,6 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from tutor.application.events import (
+    AgentStep,
     AudioChunk,
     EmptyTranscript,
     TextDelta,
@@ -20,6 +21,7 @@ from tutor.application.events import (
 )
 from tutor.application.vision_orchestrator import VisualInputResolution
 from tutor.contracts.ws_turn import (
+    AgentStepEvent,
     EmptyTranscriptEvent,
     ErrorEvent,
     TextDeltaEvent,
@@ -117,6 +119,7 @@ def _wire_payload(
         | TtsDone
         | EmptyTranscript
         | VisualInputRequested
+        | AgentStep
         | TurnError
     ),
 ) -> dict[str, object]:
@@ -134,6 +137,7 @@ def _wire_payload(
             behavior_mode=event.behavior_mode,
             screen_expression=event.screen_expression,
             active_capabilities=list(event.active_capabilities),
+            agent_stage=event.agent_stage,
         ).model_dump()
     if isinstance(event, TtsDone):
         return TtsDoneEvent().model_dump()
@@ -149,6 +153,13 @@ def _wire_payload(
             allow_upload=event.allow_upload,
             timeout_seconds=event.timeout_seconds,
             message=event.message,
+        ).model_dump()
+    if isinstance(event, AgentStep):
+        return AgentStepEvent(
+            tool=event.tool,
+            status="ok" if event.status == "ok" else "error",
+            summary=event.summary,
+            stage=event.stage,
         ).model_dump()
     if isinstance(event, TurnError):
         message_type = TtsErrorEvent if event.kind == "tts_error" else ErrorEvent

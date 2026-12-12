@@ -27,6 +27,10 @@ UNTRUSTED_NOTE = (
 _FUNCTION_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
+class WorkflowInputError(ValueError):
+    """A tool refused the call (bad input or a rule); the text goes to the model."""
+
+
 class Workflow(Protocol):
     """One task the voice agent can choose to run."""
 

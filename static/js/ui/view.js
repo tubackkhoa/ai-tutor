@@ -62,6 +62,15 @@ export class TutorView {
     this.textComposer = query('#textComposer');
     this.messageInput = query('#messageInput');
     this.sendTextBtn = query('#sendTextBtn');
+    this.assistantName = 'DORA';
+    this.placeholderText =
+      'Bắt đầu một phiên trò chuyện. DORA sẽ trả lời bằng giọng nói, quan sát khi được yêu cầu và ghi nhớ có chọn lọc.';
+  }
+
+  // The reply heading and empty-state text follow the selected voice agent.
+  setAssistant(name, placeholderText) {
+    this.assistantName = name || 'DORA';
+    if (placeholderText) this.placeholderText = placeholderText;
   }
 
   setStatus(text, type = 'ready') {
@@ -149,13 +158,18 @@ export class TutorView {
     const heading = document.createElement('div');
     heading.className = 'message-heading';
     const icon = document.createElement('span');
-    icon.textContent = role === 'user' ? 'U' : 'D';
-    heading.append(icon, role === 'user' ? ' USER INPUT' : ' DORA RESPONSE');
+    icon.textContent = role === 'user' ? 'U' : this.assistantName.charAt(0);
+    heading.append(
+      icon,
+      role === 'user' ? ' USER INPUT' : ` ${this.assistantName.toUpperCase()} RESPONSE`
+    );
 
     const content = document.createElement('div');
     content.className = 'message-content';
     content.textContent = initialText;
-    if (pending) content.setAttribute('aria-label', 'DORA đang suy nghĩ');
+    if (pending) {
+      content.setAttribute('aria-label', `${this.assistantName} đang suy nghĩ`);
+    }
 
     box.append(heading, content);
     this.conversationEl.appendChild(box);
@@ -168,8 +182,7 @@ export class TutorView {
     const placeholder = document.createElement('div');
     placeholder.className = 'placeholder';
     placeholder.id = 'emptyPlaceholder';
-    placeholder.textContent =
-      'Bắt đầu một phiên trò chuyện. DORA sẽ trả lời bằng giọng nói, quan sát khi được yêu cầu và ghi nhớ có chọn lọc.';
+    placeholder.textContent = this.placeholderText;
     this.conversationEl.appendChild(placeholder);
   }
 

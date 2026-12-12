@@ -52,6 +52,10 @@ class ConversationOrchestrator:
         self._today = today
 
     @property
+    def model_name(self) -> str:
+        return self._llm.name
+
+    @property
     def tools_enabled(self) -> bool:
         return self._tool_agent is not None and self._tool_agent.enabled
 

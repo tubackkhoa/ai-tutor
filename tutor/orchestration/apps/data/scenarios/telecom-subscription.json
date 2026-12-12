@@ -1,0 +1,65 @@
+{
+  "id": "telecom-subscription",
+  "mode": "assistant",
+  "category_label": "Viễn thông",
+  "title": "Huỷ gói đăng ký đến hạn",
+  "summary": "Xem ngày trừ tiền của gói đăng ký, hủy nếu đến hạn trước thứ Hai, rồi nhắn SMS báo người nhà.",
+  "customer_id": "0961234510",
+  "user": {
+    "name": "Chú Bảy",
+    "home_address": "Chợ nổi Cái Răng, Cần Thơ",
+    "work_address": "Vựa trái cây Bảy Hồng, Cái Răng, Cần Thơ",
+    "city": "Cần Thơ",
+    "phone_number": "0961234510"
+  },
+  "current_time": "2026-11-06T16:05:00+07:00",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "apps": ["ride_hailing", "contacts", "maps", "banking", "subscriptions", "smart_home", "sms", "library", "bill_payment", "tasks"],
+  "suggestions": [
+    "Gói Zing mà trừ tiền trước thứ Hai thì hủy liền, nhắn thằng Tí hay, hông thì ghi việc hỏi nó nha.",
+    "Tháng này tôi còn hoá đơn nào chưa thanh toán?",
+    "Tài khoản ngân hàng của tôi còn bao nhiêu?"
+  ],
+  "data": {
+    "contacts": [
+      {"id": "ct_ti", "name": "Tí", "relationship": "con trai, đăng ký giúp các gói giải trí", "phone": "0939123456"},
+      {"id": "ct_hong", "name": "Cô Hồng", "relationship": "vợ", "phone": "0918765432"},
+      {"id": "ct_tu", "name": "Anh Tư", "relationship": "bạn hàng trái cây", "phone": "0907111222"}
+    ],
+    "subscriptions": [
+      {"id": "sub_melodify", "name": "Melodify Premium", "price": 59000, "cycle": "tháng", "next_renewal": "2026-12-01", "status": "active"},
+      {"id": "sub_nimbus", "name": "Nimbus One 100GB", "price": 45000, "cycle": "tháng", "next_renewal": "2026-11-14", "status": "active"},
+      {"id": "sub_xemflix", "name": "Xemflix gói Tiêu chuẩn", "price": 220000, "cycle": "tháng", "next_renewal": "2026-12-03", "status": "active"},
+      {"id": "sub_vitube", "name": "ViTube Premium", "price": 79000, "cycle": "tháng", "next_renewal": "2026-11-16", "status": "active"},
+      {"id": "sub_zing", "name": "Zing MP3 VIP", "price": 25000, "cycle": "tháng", "next_renewal": "2026-11-08", "status": "active"}
+    ],
+    "bank": {
+      "accounts": [
+        {"id": "acc_main", "name": "Tài khoản thanh toán đuôi 2468", "balance": 38600000}
+      ],
+      "beneficiaries": [
+        {"id": "bn_ti", "name": "Tí", "bank": "Tài khoản đuôi 5566"},
+        {"id": "bn_tu", "name": "Anh Tư", "bank": "Tài khoản đuôi 7788"}
+      ],
+      "transactions": [
+        {"id": "bk_00", "account_id": "acc_main", "detail": "Anh Tư trả tiền sầu riêng", "amount": 12500000, "date": "2026-11-04"},
+        {"id": "bk_01", "account_id": "acc_main", "detail": "Zing MP3 VIP tháng 10", "amount": -25000, "date": "2026-10-08"}
+      ],
+      "savings_rates": {"1": 3.2, "3": 3.8, "6": 4.9, "12": 5.6, "24": 5.8}
+    },
+    "bills": [
+      {"id": "bill_dien_11", "type": "Tiền điện", "provider": "Điện lực Cần Thơ", "period": "tháng 11/2026", "amount": 1350000, "due_date": "2026-11-15", "status": "unpaid"},
+      {"id": "bill_nuoc_11", "type": "Tiền nước", "provider": "Cấp nước Cần Thơ", "period": "tháng 11/2026", "amount": 210000, "due_date": "2026-11-18", "status": "unpaid"}
+    ],
+    "tasks": [
+      {"id": "task_01", "title": "Giao 2 tấn xoài cho anh Tư", "due": "2026-11-07", "done": false}
+    ],
+    "places": [
+      {"id": "pl_home", "name": "Nhà", "type": "nhà riêng", "address": "Chợ nổi Cái Răng, Cần Thơ", "distance_km": 0.0},
+      {"id": "pl_vua", "name": "Vựa trái cây Bảy Hồng", "type": "vựa trái cây", "address": "Cái Răng, Cần Thơ", "distance_km": 1.5},
+      {"id": "pl_benninhkieu", "name": "Bến Ninh Kiều", "type": "bến tàu, điểm tham quan", "address": "Ninh Kiều, Cần Thơ", "distance_km": 6.0},
+      {"id": "pl_benhvien", "name": "Bệnh viện Đa khoa Trung ương Cần Thơ", "type": "bệnh viện", "address": "Ninh Kiều, Cần Thơ", "distance_km": 5.2},
+      {"id": "pl_thuvien", "name": "Thư viện thành phố Cần Thơ", "type": "thư viện", "address": "Ninh Kiều, Cần Thơ", "distance_km": 6.5}
+    ]
+  }
+}

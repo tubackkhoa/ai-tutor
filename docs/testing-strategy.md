@@ -19,8 +19,9 @@ vision data URLs, provider configuration, anonymous WebSocket turns,
 visual-intent requests, image responses, missing-image rejection,
 health/static responses, WAV/VAD/barge-in, camera permission failure,
 visual-context reuse/expiry, SQLite memory deduplication/retrieval/privacy/CRUD,
-and memory UI API calls. Application tests use fake providers and temporary
-databases.
+memory UI API calls, and scenario agents (stage routing, simulated app rules,
+tickets, Vietnamese speech normalization). Application tests use fake
+providers and temporary databases.
 
 Still missing: real hardware camera/model smoke tests, dependency locking, and
 measured Ubuntu ARM64 multimodal latency/resource baselines.
@@ -151,6 +152,36 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - The MCP client works against a real stdio server (`tests/fixtures/`), keeps
   working after a tool error, and does not leak provider keys to the server.
 - Config `${VAR}` expansion skips servers whose variables are missing.
+
+### Scenario Agents
+
+- **Catalog.** Every catalog tool has a backend and a valid JSON schema. Every
+  scenario loads, and its argument-free read tools run.
+- **Hotline rules are enforced in code:**
+  - verification needs exactly 4 digits;
+  - a third try after two failures is refused;
+  - account tools refuse until the caller is verified;
+  - after two failures the transfer is forced with `tool_choice="required"`.
+- **Router.** The hotline router maps state to stage and allowed tools.
+- **Assistant runtime:**
+  - tool calls run in order;
+  - balance and phone-number rules are enforced;
+  - a turn without tools files no ticket;
+  - `fresh` resets the simulated data;
+  - a cancelled turn still records the tools that ran;
+  - a confirmation continues the waiting ticket.
+- **Tickets.** Hotline and assistant template filling, and the waiting and
+  resolved statuses.
+- **WebSocket:**
+  - a greeting streams without a transcript, and `text_done` waits for
+    `tts_start`;
+  - Vietnamese agents skip language ID;
+  - TTS gets normalized text with no digits;
+  - `text_done.agent_stage` gives the next stage;
+  - DORA ignores agent fields.
+- **Vietnamese normalizer:** money, phone numbers, USSD codes, times, dates,
+  units, package codes and loanwords. Spoken digits become numbers without
+  dropping or adding a digit.
 
 ### Cancellation And Barge-In
 

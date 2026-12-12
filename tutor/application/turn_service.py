@@ -14,6 +14,7 @@ from tutor.application.behavior_orchestrator import (
 )
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.events import (
+    AgentStep,
     AudioChunk,
     EmptyTranscript,
     TextDelta,
@@ -37,9 +38,12 @@ from tutor.domain.speech_text import (
     extract_speech_for_tts,
     normalize_transcript,
 )
+from tutor.domain.vi_speech import normalize_vietnamese_speech
+from tutor.orchestration.profiles import DEFAULT_AGENT_ID
+from tutor.orchestration.runtime import AgentActivity, AgentRuntime
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
-from tutor.ports.stt import SpeechToText
+from tutor.ports.stt import LanguageHintedSpeechToText, SpeechToText
 from tutor.ports.tts import StreamingTextToSpeech
 
 _QUEUE_DONE = object()
@@ -63,6 +67,7 @@ class TurnService:
         visual_request_timeout_seconds: float = 30.0,
         max_attachment_bytes: int = 4_000_000,
         model_visual_requests: bool = True,
+        agents: AgentRuntime | None = None,
     ) -> None:
         self._audio = audio
         self._stt = stt
@@ -72,6 +77,7 @@ class TurnService:
         self._visual_request_timeout_seconds = visual_request_timeout_seconds
         self._max_attachment_bytes = max_attachment_bytes
         self._model_visual_requests = model_visual_requests
+        self._agents = agents
 
     async def stream(
         self,
@@ -87,8 +93,15 @@ class TurnService:
         | TtsDone
         | EmptyTranscript
         | VisualInputRequested
+        | AgentStep
         | TurnError
     ]:
+        if config.agent_id != DEFAULT_AGENT_ID or config.input_mode == "greeting":
+            # Scenario agents have their own path; DORA's below is unchanged.
+            async for event in self._stream_agent(config, audio_bytes):
+                yield event
+            return
+
         cancel_event = asyncio.Event()
         sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
@@ -251,6 +264,8 @@ class TurnService:
         self,
         config: TurnConfig,
         audio_bytes: bytes | None,
+        *,
+        language: str | None = None,
     ) -> str:
         if config.input_mode == "text":
             return (config.text or "").strip()
@@ -269,7 +284,10 @@ class TurnService:
                 raise ValueError(
                     "Không đọc được audio. Hãy kiểm tra microphone và định dạng audio."
                 ) from exc
-            transcript = await self._stt.transcribe(wav_path)
+            if language and isinstance(self._stt, LanguageHintedSpeechToText):
+                transcript = await self._stt.transcribe_as(wav_path, language)
+            else:
+                transcript = await self._stt.transcribe(wav_path)
             transcript = normalize_transcript(transcript)
 
         supplemental_text = (config.text or "").strip()
@@ -341,6 +359,178 @@ class TurnService:
                         turn_behavior,
                         perception=llm_reply.model_requested_visual,
                     ),
+                )
+            )
+        except ProviderUnavailableError as exc:
+            await event_queue.put(TurnError(f"Không kết nối được AI model: {exc}"))
+        except Exception as exc:  # noqa: BLE001 - provider boundaries vary
+            await event_queue.put(TurnError(str(exc)))
+        finally:
+            await sentence_queue.put(None)
+            await event_queue.put(_QUEUE_DONE)
+
+    async def _stream_agent(
+        self,
+        config: TurnConfig,
+        audio_bytes: bytes | None,
+    ) -> AsyncIterator[
+        Transcript
+        | TextDelta
+        | TtsStarted
+        | AudioChunk
+        | TextDone
+        | TtsDone
+        | EmptyTranscript
+        | AgentStep
+        | TurnError
+    ]:
+        """One scenario-agent turn: no camera, no long-term memory."""
+        agents = self._agents
+        if config.agent_id == DEFAULT_AGENT_ID:
+            yield EmptyTranscript()  # DORA has no spoken greeting
+            return
+        if agents is None:
+            yield TurnError("Các tác tử kịch bản chưa được bật trên máy chủ.")
+            return
+        try:
+            profile = agents.profile(config.agent_id)
+        except ValueError as exc:
+            yield TurnError(str(exc))
+            return
+
+        cancel_event = asyncio.Event()
+        sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        event_queue: asyncio.Queue[object] = asyncio.Queue()
+        tasks: list[asyncio.Task[None]] = []
+        source: AsyncIterator[str | AgentActivity] | None = None
+        try:
+            if config.input_mode == "greeting":
+                greeting = agents.greet(profile.id, config.conversation_id)
+                if not greeting:
+                    yield EmptyTranscript()
+                    return
+                source = _single(greeting)
+                model_name = "greeting"
+            else:
+                user_text = await self._read_user_text(
+                    config, audio_bytes, language=profile.language
+                )
+                if not user_text:
+                    yield EmptyTranscript()
+                    return
+                yield Transcript(user_text)
+                if not agents.available:
+                    yield TurnError("Mô hình hiện tại không gọi được công cụ.")
+                    return
+                source = agents.stream(
+                    profile.id,
+                    config.conversation_id,
+                    user_text,
+                    [message.model_dump() for message in config.history],
+                    # A new conversation starts with an empty history.
+                    fresh=not config.history,
+                )
+                model_name = self._conversation.model_name
+
+            sample_rate = await asyncio.to_thread(lambda: self._tts.sample_rate)
+            normalize = (
+                normalize_vietnamese_speech if profile.language == "vi" else None
+            )
+            tasks = [
+                asyncio.create_task(
+                    self._produce_agent_events(
+                        source,
+                        model_name,
+                        lambda: agents.stage(profile.id, config.conversation_id),
+                        normalize,
+                        sentence_queue,
+                        event_queue,
+                        cancel_event,
+                    )
+                ),
+                asyncio.create_task(
+                    self._consume_tts_events(
+                        sentence_queue, event_queue, cancel_event, sample_rate
+                    )
+                ),
+            ]
+            # Keep the contract order tts_start -> text_done -> tts_done even
+            # when the text finishes before the first audio (a greeting does).
+            held_done: TextDone | None = None
+            audio_started = False
+            pending = len(tasks)
+            while pending:
+                event = await event_queue.get()
+                if event is _QUEUE_DONE:
+                    pending -= 1
+                    continue
+                if isinstance(event, TextDone) and not audio_started:
+                    held_done = event
+                    continue
+                if isinstance(event, TtsDone) and held_done is not None:
+                    yield held_done
+                    held_done = None
+                yield event
+                if isinstance(event, TtsStarted):
+                    audio_started = True
+                    if held_done is not None:
+                        yield held_done
+                        held_done = None
+            if held_done is not None:
+                yield held_done
+            await asyncio.gather(*tasks)
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            if not cancel_event.is_set():
+                yield TurnError(str(exc))
+        finally:
+            cancel_event.set()
+            await sentence_queue.put(None)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            if source is not None and hasattr(source, "aclose"):
+                await source.aclose()
+
+    async def _produce_agent_events(
+        self,
+        source: AsyncIterator[str | AgentActivity],
+        model_name: str,
+        next_stage: Callable[[], str],
+        normalize: Callable[[str], str] | None,
+        sentence_queue: asyncio.Queue[str | None],
+        event_queue: asyncio.Queue[object],
+        cancel_event: asyncio.Event,
+    ) -> None:
+        splitter = SentenceTTSSplitter(normalize)
+        reply_parts: list[str] = []
+        try:
+            async for item in source:
+                if cancel_event.is_set():
+                    break
+                if isinstance(item, AgentActivity):
+                    await event_queue.put(
+                        AgentStep(item.tool, item.status, item.summary, item.stage)
+                    )
+                    continue
+                if not item:
+                    continue
+                reply_parts.append(item)
+                await event_queue.put(TextDelta(item))
+                for sentence in splitter.feed(item):
+                    await sentence_queue.put(sentence)
+            for sentence in splitter.flush():
+                await sentence_queue.put(sentence)
+            reply = "".join(reply_parts).strip()
+            await event_queue.put(
+                TextDone(
+                    reply=reply,
+                    speech_text=extract_speech_for_tts(reply),
+                    model_used=model_name,
+                    behavior_mode="agent",
+                    screen_expression="warm",
+                    active_capabilities=("conversation", "tools"),
+                    agent_stage=next_stage(),
                 )
             )
         except ProviderUnavailableError as exc:
@@ -453,6 +643,10 @@ class _LlmReply:
     look: LookRequestFilter
     opening: str
     model_requested_visual: bool
+
+
+async def _single(text: str) -> AsyncIterator[str]:
+    yield text
 
 
 async def _probe_for_look(

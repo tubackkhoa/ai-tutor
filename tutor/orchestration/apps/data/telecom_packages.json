@@ -1,0 +1,28 @@
+{
+  "_note": "Simulated price list for the demo agents; not live carrier data.",
+  "packages": [
+    {"code": "ST5K", "groups": ["ngay"], "price_vnd": 5000, "validity": "1 ngày", "data": "500MB", "open_for_registration": true, "auto_renew": "Tự gia hạn hằng ngày", "register": "ST5K gửi 191", "cancel": "HUY ST5K gửi 191", "notes": ""},
+    {"code": "ST7K", "groups": ["ngay"], "price_vnd": 7000, "validity": "1 ngày", "data": "1GB", "open_for_registration": true, "auto_renew": "Tự gia hạn hằng ngày", "register": "ST7K gửi 191", "cancel": "HUY ST7K gửi 191", "notes": ""},
+    {"code": "ST10K", "groups": ["ngay"], "price_vnd": 10000, "validity": "Đến hết 24 giờ cùng ngày đăng ký", "data": "2GB", "open_for_registration": true, "auto_renew": "Tự gia hạn hằng ngày", "register": "ST10K gửi 191, hoặc bấm *098#, hoặc đăng ký trên ứng dụng My Viettel", "cancel": "HUY ST10K gửi 191, rồi trả lời Y để xác nhận", "notes": "Mua được nhiều lần trong ngày, dung lượng cộng dồn"},
+    {"code": "ST15K", "groups": ["ngay"], "price_vnd": 15000, "validity": "1 ngày", "data": "3GB", "open_for_registration": true, "auto_renew": "Tự gia hạn hằng ngày", "register": "ST15K gửi 191", "cancel": "HUY ST15K gửi 191", "notes": ""},
+    {"code": "5G10", "groups": ["ngay", "5g"], "price_vnd": 10000, "validity": "1 ngày", "data": "6GB", "open_for_registration": true, "auto_renew": "Không tự gia hạn", "register": "5G10 gửi 191", "cancel": "Không cần huỷ", "notes": "Chỉ dùng được trong vùng phủ 5G với máy hỗ trợ 5G"},
+    {"code": "ST30K", "groups": ["ngay"], "price_vnd": 30000, "validity": "7 ngày", "data": "1GB/ngày (7GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 7 ngày", "register": "ST30K gửi 191", "cancel": "HUY ST30K gửi 191", "notes": ""},
+    {"code": "SD70", "groups": ["thang"], "price_vnd": 70000, "validity": "30 ngày", "data": "1GB/ngày (30GB)", "open_for_registration": false, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "Ngừng đăng ký mới", "cancel": "HUY SD70 gửi 191", "notes": "Ngừng đăng ký mới; thuê bao đang dùng vẫn được gia hạn"},
+    {"code": "SD100", "groups": ["thang"], "price_vnd": 100000, "validity": "30 ngày", "data": "2GB/ngày (60GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "SD100 gửi 191", "cancel": "HUY SD100 gửi 191", "notes": ""},
+    {"code": "SD120", "groups": ["thang"], "price_vnd": 120000, "validity": "30 ngày", "data": "3GB/ngày (90GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "SD120 gửi 191", "cancel": "HUY SD120 gửi 191", "notes": ""},
+    {"code": "ST120K", "groups": ["thang"], "price_vnd": 120000, "validity": "30 ngày", "data": "2GB/ngày (60GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "ST120K gửi 191", "cancel": "HUY ST120K gửi 191", "notes": ""},
+    {"code": "SD150", "groups": ["thang"], "price_vnd": 150000, "validity": "30 ngày", "data": "4GB/ngày (120GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "SD150 gửi 191", "cancel": "HUY SD150 gửi 191", "notes": "Kèm 1GB data chuyển vùng quốc tế"},
+    {"code": "5G150", "groups": ["thang", "5g"], "price_vnd": 150000, "validity": "30 ngày", "data": "6GB/ngày (180GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G150 gửi 191", "cancel": "HUY 5G150 gửi 191", "notes": "Tốc độ 5G trong vùng phủ 5G"},
+    {"code": "5G230B", "groups": ["thang", "5g"], "price_vnd": 230000, "validity": "30 ngày", "data": "8GB/ngày (240GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G230B gửi 191", "cancel": "HUY 5G230B gửi 191", "notes": ""},
+    {"code": "5G280B", "groups": ["thang", "5g"], "price_vnd": 280000, "validity": "30 ngày", "data": "10GB/ngày (300GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G280B gửi 191", "cancel": "HUY 5G280B gửi 191", "notes": ""},
+    {"code": "5G330B", "groups": ["thang", "5g"], "price_vnd": 330000, "validity": "30 ngày", "data": "12GB/ngày (360GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G330B gửi 191", "cancel": "HUY 5G330B gửi 191", "notes": ""},
+    {"code": "5G380B", "groups": ["thang", "5g"], "price_vnd": 380000, "validity": "30 ngày", "data": "15GB/ngày (450GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G380B gửi 191", "cancel": "HUY 5G380B gửi 191", "notes": ""},
+    {"code": "5G480B", "groups": ["thang", "5g"], "price_vnd": 480000, "validity": "30 ngày", "data": "20GB/ngày (600GB)", "open_for_registration": true, "auto_renew": "Tự gia hạn mỗi 30 ngày", "register": "5G480B gửi 191", "cancel": "HUY 5G480B gửi 191", "notes": ""}
+  ],
+  "addon_offers": {
+    "recommended": "ST10K",
+    "reason": "Rẻ, có 2GB dùng ngay đến hết ngày, mua nhiều lần được và dung lượng cộng dồn; máy và khu vực của khách đang dùng 4G nên không gợi ý 5G10",
+    "slow_reading": "Soạn S-T-10-K gửi 1-9-1. Huỷ gia hạn: soạn HUY S-T-10-K gửi 1-9-1, rồi trả lời Y.",
+    "codes": ["ST7K", "5G10", "ST15K", "ST10K", "ST5K", "ST30K"]
+  }
+}

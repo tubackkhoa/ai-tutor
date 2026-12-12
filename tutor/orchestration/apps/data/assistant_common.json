@@ -1,0 +1,155 @@
+{
+  "_note": "Simulated app data shared by the assistant scenarios; each scenario overrides top-level keys. Every name, number, and balance is fictional.",
+  "contacts": [],
+  "ewallet": {"balance": 1500000, "transactions": []},
+  "bank": {
+    "accounts": [
+      {"id": "acc_main", "name": "Tài khoản thanh toán đuôi 6789", "balance": 15800000}
+    ],
+    "beneficiaries": [],
+    "transactions": [],
+    "savings_rates": {"1": 3.2, "3": 3.8, "6": 4.9, "12": 5.6, "24": 5.8}
+  },
+  "bills": [],
+  "subscriptions": [],
+  "gold_price": {
+    "sjc": {"buy": 126400000, "sell": 128400000, "unit": "VND/lượng"},
+    "ring": {"buy": 120400000, "sell": 122400000, "unit": "VND/lượng"},
+    "world": {"usd_per_oz": 3932, "unit": "USD/oz"}
+  },
+  "events": [],
+  "reminders": [],
+  "alarms": [
+    {"id": "al_01", "time": "06:00", "label": "Dậy tập thể dục", "repeat": "thứ 2-6", "enabled": true}
+  ],
+  "tasks": [],
+  "medications": [
+    {"id": "med_01", "name": "Vitamin D3", "time": "08:00", "dosage": "1 viên sau ăn sáng", "taken_today": false}
+  ],
+  "places": [],
+  "restaurants": [
+    {
+      "id": "res_bunbo", "merchant_id": "mc_bunbo", "name": "Bún bò Huế Cô Ba", "cuisine": "bún bò, món Huế", "rating": 4.7, "eta_minutes": 25, "delivery_fee": 15000,
+      "menu": [
+        {"item_id": "bb_dacbiet", "name": "Bún bò đặc biệt", "price": 65000},
+        {"item_id": "bb_thuong", "name": "Bún bò thường", "price": 50000},
+        {"item_id": "bb_cha", "name": "Chả cua thêm", "price": 15000}
+      ]
+    },
+    {
+      "id": "res_comtam", "merchant_id": "mc_comtam", "name": "Cơm tấm Sài Gòn 168", "cuisine": "cơm tấm, cơm", "rating": 4.6, "eta_minutes": 20, "delivery_fee": 15000,
+      "menu": [
+        {"item_id": "ct_suon", "name": "Cơm tấm sườn bì chả", "price": 55000},
+        {"item_id": "ct_ga", "name": "Cơm gà nướng", "price": 50000},
+        {"item_id": "ct_canh", "name": "Canh chua", "price": 20000}
+      ]
+    },
+    {
+      "id": "res_pizza", "merchant_id": "mc_pizza", "name": "Pizza Nhà Làm", "cuisine": "pizza, mì Ý", "rating": 4.5, "eta_minutes": 35, "delivery_fee": 20000,
+      "menu": [
+        {"item_id": "pz_haisan", "name": "Pizza hải sản cỡ vừa", "price": 159000},
+        {"item_id": "pz_bo", "name": "Pizza bò cỡ vừa", "price": 149000},
+        {"item_id": "pz_mi", "name": "Mì Ý sốt bò bằm", "price": 89000}
+      ]
+    },
+    {
+      "id": "res_trasua", "merchant_id": "mc_trasua", "name": "Trà sữa Mây", "cuisine": "trà sữa, đồ uống", "rating": 4.4, "eta_minutes": 20, "delivery_fee": 12000,
+      "menu": [
+        {"item_id": "ts_truyenthong", "name": "Trà sữa trân châu", "price": 35000},
+        {"item_id": "ts_matcha", "name": "Trà sữa matcha", "price": 40000},
+        {"item_id": "ts_dao", "name": "Trà đào cam sả", "price": 38000}
+      ]
+    }
+  ],
+  "orders": [],
+  "weather": {
+    "Hà Nội": {
+      "current": {"temperature_c": 19, "condition": "Nhiều mây, se lạnh", "humidity_percent": 70, "rain_chance_percent": 20},
+      "forecast": [
+        {"day": "hôm nay", "min_c": 16, "max_c": 21, "condition": "Nhiều mây"},
+        {"day": "ngày mai", "min_c": 15, "max_c": 20, "condition": "Có mưa phùn"},
+        {"day": "ngày kia", "min_c": 15, "max_c": 22, "condition": "Hửng nắng"}
+      ]
+    },
+    "TP.HCM": {
+      "current": {"temperature_c": 29, "condition": "Có mây, không mưa", "humidity_percent": 74, "rain_chance_percent": 30},
+      "forecast": [
+        {"day": "hôm nay", "min_c": 25, "max_c": 33, "condition": "Nắng, chiều có thể mưa rào"},
+        {"day": "ngày mai", "min_c": 25, "max_c": 32, "condition": "Mưa rào rải rác"},
+        {"day": "ngày kia", "min_c": 24, "max_c": 33, "condition": "Nắng"}
+      ]
+    },
+    "Cần Thơ": {
+      "current": {"temperature_c": 30, "condition": "Nắng nhẹ", "humidity_percent": 72, "rain_chance_percent": 25},
+      "forecast": [
+        {"day": "hôm nay", "min_c": 25, "max_c": 32, "condition": "Nắng, chiều tối có mưa rào"},
+        {"day": "ngày mai", "min_c": 25, "max_c": 31, "condition": "Mưa rào và dông vài nơi"},
+        {"day": "ngày kia", "min_c": 24, "max_c": 32, "condition": "Nắng"}
+      ]
+    }
+  },
+  "music": {
+    "tracks": [
+      {"id": "tr_01", "title": "Nối vòng tay lớn", "artist": "Trịnh Công Sơn"},
+      {"id": "tr_02", "title": "Diễm xưa", "artist": "Trịnh Công Sơn"},
+      {"id": "tr_03", "title": "Bèo dạt mây trôi", "artist": "Dân ca quan họ"},
+      {"id": "tr_04", "title": "Đất phương Nam", "artist": "Nhạc phim"},
+      {"id": "tr_05", "title": "Mùa xuân đầu tiên", "artist": "Văn Cao"}
+    ],
+    "playlists": [
+      {"id": "pl_chill", "name": "Nhạc nhẹ buổi tối", "track_ids": ["tr_02", "tr_05"]},
+      {"id": "pl_quehuong", "name": "Quê hương", "track_ids": ["tr_03", "tr_04"]}
+    ],
+    "now_playing": null,
+    "paused": true,
+    "volume": 40
+  },
+  "tv": {
+    "on": false,
+    "channel": "VTV1",
+    "volume": 20,
+    "channels": [
+      {"name": "VTV1", "now": "Thời sự", "schedule": [{"time": "19:00", "program": "Thời sự"}, {"time": "20:10", "program": "Phim truyện Việt Nam"}]},
+      {"name": "VTV3", "now": "Gameshow giải trí", "schedule": [{"time": "20:00", "program": "Ai là triệu phú"}, {"time": "21:30", "program": "Phim truyện"}]},
+      {"name": "VTV6", "now": "Bóng đá trực tiếp", "schedule": [{"time": "19:30", "program": "Bóng đá V-League"}]},
+      {"name": "HTV7", "now": "Ca nhạc", "schedule": [{"time": "20:00", "program": "Ca nhạc tổng hợp"}]}
+    ],
+    "recordings": []
+  },
+  "smart_home": {
+    "devices": [
+      {"id": "light_living", "name": "Đèn phòng khách", "type": "light", "room": "phòng khách", "on": true, "brightness": 80},
+      {"id": "light_bed", "name": "Đèn phòng ngủ", "type": "light", "room": "phòng ngủ", "on": false, "brightness": 50},
+      {"id": "light_kitchen", "name": "Đèn bếp", "type": "light", "room": "bếp", "on": false, "brightness": 100},
+      {"id": "fan_living", "name": "Quạt phòng khách", "type": "fan", "room": "phòng khách", "on": false, "speed": 2},
+      {"id": "ac_bed", "name": "Điều hoà phòng ngủ", "type": "climate", "room": "phòng ngủ", "on": false, "mode": "cool", "temperature": 26},
+      {"id": "curtain_living", "name": "Rèm phòng khách", "type": "switch", "room": "phòng khách", "on": true},
+      {"id": "heater_bath", "name": "Bình nóng lạnh", "type": "switch", "room": "phòng tắm", "on": false}
+    ],
+    "scenes": [
+      {"id": "scene_sleep", "name": "Đi ngủ", "actions": [
+        {"device_id": "light_living", "set": {"on": false}},
+        {"device_id": "light_bed", "set": {"on": false}},
+        {"device_id": "ac_bed", "set": {"on": true, "mode": "cool", "temperature": 27}}
+      ]},
+      {"id": "scene_away", "name": "Ra khỏi nhà", "actions": [
+        {"device_id": "light_living", "set": {"on": false}},
+        {"device_id": "light_bed", "set": {"on": false}},
+        {"device_id": "light_kitchen", "set": {"on": false}},
+        {"device_id": "fan_living", "set": {"on": false}},
+        {"device_id": "ac_bed", "set": {"on": false}},
+        {"device_id": "heater_bath", "set": {"on": false}}
+      ]}
+    ]
+  },
+  "books": [
+    {"id": "bk_01", "title": "Dế Mèn phiêu lưu ký", "author": "Tô Hoài", "available": true},
+    {"id": "bk_02", "title": "Số đỏ", "author": "Vũ Trọng Phụng", "available": false, "queue": 1},
+    {"id": "bk_03", "title": "Nhà giả kim", "author": "Paulo Coelho", "available": true},
+    {"id": "bk_04", "title": "Kỹ thuật trồng cây ăn trái miền Tây", "author": "Nhiều tác giả", "available": true}
+  ],
+  "chats": [],
+  "emails": [],
+  "sms_inbox": [],
+  "calls": []
+}

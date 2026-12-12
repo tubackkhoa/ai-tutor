@@ -132,6 +132,34 @@
             <span>CONTEXT / MEMORY / VISION</span>
           </div>
 
+          <section class="agent-bar" aria-label="Chọn tác tử giọng nói">
+            <div class="agent-picker">
+              <label class="agent-select-label" for="agentSelect">
+                VOICE AGENT
+              </label>
+              <select id="agentSelect">
+                <option value="dora">DORA · Bạn đồng hành</option>
+              </select>
+              <button class="text-control" id="restartAgentBtn" type="button" hidden>
+                GỌI LẠI
+              </button>
+            </div>
+            <div class="agent-info" id="agentInfo" hidden>
+              <div class="agent-simulated">
+                DỮ LIỆU MÔ PHỎNG · Tài khoản, số dư, danh bạ và giao dịch đều
+                là dữ liệu giả lập để demo; không có giao dịch thật nào được
+                thực hiện.
+              </div>
+              <p id="agentSummary"></p>
+              <dl class="agent-meta" id="agentMeta"></dl>
+              <div class="agent-apps">
+                <span>ỨNG DỤNG</span>
+                <span id="agentApps"></span>
+              </div>
+            </div>
+            <div class="agent-suggestions" id="agentSuggestions" hidden></div>
+          </section>
+
           <section class="conversation" id="conversationEl">
             <div class="placeholder" id="emptyPlaceholder">
               Bắt đầu một phiên trò chuyện. DORA sẽ trả lời bằng giọng nói,
@@ -321,6 +349,25 @@
                 <span>CHO PHÉP NGẮT LỜI</span>
               </label>
             </div>
+          </section>
+
+          <section class="panel agent-panel" id="agentSection" hidden>
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG V / NGHIỆP VỤ</div>
+                <h2><span>05</span> Agent workflow</h2>
+              </div>
+              <span class="panel-code">AG-05</span>
+            </div>
+            <div class="agent-stage" id="agentStage">BƯỚC: —</div>
+            <ol class="agent-steps" id="agentSteps" aria-live="polite"></ol>
+            <div class="ticket-heading">
+              <span>TICKETS</span>
+              <button class="text-control" id="refreshTicketsBtn" type="button">
+                REFRESH
+              </button>
+            </div>
+            <div class="ticket-list" id="ticketList"></div>
           </section>
 
           <section class="prompt-panel memory-panel" id="memoryPanel">

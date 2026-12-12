@@ -83,6 +83,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── main.py
 │   ├── config.py
 │   ├── api/
+│   │   ├── agents.py
 │   │   ├── http.py
 │   │   ├── memory.py
 │   │   ├── vision.py
@@ -96,9 +97,16 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── turn_service.py
 │   │   └── vision_orchestrator.py
 │   ├── orchestration/
-│   │   ├── agent.py
+│   │   ├── agent.py                  # DORA's MCP tool agent
+│   │   ├── loop.py                   # shared model -> tools -> model loop
+│   │   ├── graph.py                  # Stage / StageGraph (scenario workflows)
+│   │   ├── profiles.py               # selectable agents and their personas
+│   │   ├── runtime.py                # AgentRuntime: one scenario-agent turn
+│   │   ├── session.py                # per-conversation state (TTL, LRU)
+│   │   ├── tickets.py                # simulated tickets
 │   │   ├── workflow.py
-│   │   └── workflows/{web_search,mcp_tool}.py
+│   │   ├── workflows/{web_search,mcp_tool}.py
+│   │   └── apps/{catalog,world,scenarios}.py + data/  # simulated apps
 │   ├── contracts/
 │   │   ├── memory.py
 │   │   ├── vision.py
@@ -108,7 +116,8 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── language.py
 │   │   ├── messages.py
 │   │   ├── prompts.py
-│   │   └── speech_text.py
+│   │   ├── speech_text.py
+│   │   └── vi_speech.py
 │   ├── ports/
 │   │   ├── audio.py
 │   │   ├── language_id.py
@@ -130,7 +139,7 @@ The voice adapters expose only the existing `SpeechToText` and
 ├── static/
 │   ├── index.html
 │   ├── css/
-│   └── js/{audio,camera,memory,state,transport,ui}/
+│   └── js/{agents,audio,camera,memory,state,transport,ui}/
 ├── tests/{unit,contract,integration,browser}/
 └── docs/
 ```
@@ -344,6 +353,27 @@ Adding a workflow: write a class with `spec`, `announcement(language)` and
 it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
 `TOOL_WORKFLOWS=web_search,mcp:weather.get_forecast`.
 
+## Selectable Voice Agents
+
+DORA is the default agent. The browser can pick a scenario agent per
+conversation with `agent_id` in the `/ws/turn` config. Two kinds exist:
+
+- a hotline agent with a staged workflow (intake → verify → assist → close);
+- personal-assistant agents.
+
+All of them run on simulated app data. `TurnService` routes non-DORA turns
+to `AgentRuntime` in `tutor/orchestration/runtime.py`. These turns use no
+camera and no long-term memory. They keep the event order
+`transcript, text_delta…, tts_start, text_done, tts_done`, and add
+`agent_step` events for the workflow panel. See
+[voice-agent-workflows.md](voice-agent-workflows.md) for:
+
+- the stage graph;
+- why LangGraph was measured and not adopted;
+- tickets;
+- the Vietnamese speech normalizer;
+- how to add a scenario.
+
 ## Decisions
 
 | Decision | Rationale |
@@ -360,6 +390,7 @@ it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
 | Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
 | Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
 | Write the tool loop directly instead of LangGraph | The graph has three nodes; avoiding langchain-core keeps RAM and startup low on Cortex-A53 |
+| Scenario workflows use a small `StageGraph`, not LangGraph | Measured +39 packages, ~63 MB disk, +~60 MB RSS, ~2.5 s import; the largest graph has six stages and one router |
 | Adopt Hindsight ideas, not the Hindsight service | Retain/recall/reflect improve memory without PostgreSQL, a second server, or extra resident RAM on the 2 GB target |
 
 ## Non-Goals

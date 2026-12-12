@@ -27,7 +27,8 @@ class ToolCall:
     arguments: str
 
 
-ToolChoice = Literal["auto", "none"]
+# "required" forces a call (for a stage that must act, e.g. a transfer).
+ToolChoice = Literal["auto", "none", "required"]
 
 
 class ToolCallingChatModel(Protocol):

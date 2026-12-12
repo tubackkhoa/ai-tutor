@@ -78,7 +78,12 @@ class TurnConfig(BaseModel):
         return value[-MAX_HISTORY_MESSAGES:]
 
     type: Literal["config"] = "config"
-    input_mode: Literal["audio", "text"] = "audio"
+    # "greeting" asks a scenario agent for its opening line (no user input).
+    input_mode: Literal["audio", "text", "greeting"] = "audio"
+    # Which voice agent answers: "dora" (default) or a scenario agent id.
+    agent_id: str = Field(
+        default="dora", min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$"
+    )
     text: str | None = Field(default=None, max_length=16_000)
     history: list[HistoryMessage] = Field(
         default_factory=list,
@@ -137,6 +142,17 @@ class TextDoneEvent(BaseModel):
     behavior_mode: str = "conversation"
     screen_expression: str = "warm"
     active_capabilities: list[str] = Field(default_factory=list)
+    agent_stage: str | None = None
+
+
+class AgentStepEvent(BaseModel):
+    """A scenario agent finished one tool call (shown, never spoken)."""
+
+    type: Literal["agent_step"] = "agent_step"
+    tool: str
+    status: Literal["ok", "error"]
+    summary: str
+    stage: str
 
 
 class TtsDoneEvent(BaseModel):
@@ -202,6 +218,7 @@ class HealthResponse(BaseModel):
     vision_model: str
     vision_available: bool
     tools: list[str] = Field(default_factory=list)
+    agents: list[str] = Field(default_factory=lambda: ["dora"])
     tts_streaming: bool = True
     memory_enabled: bool = True
     # "llm": Hindsight-style retain/reflect is active; "rules": pattern-only.
@@ -221,4 +238,5 @@ WireMessage = (
     | ErrorEvent
     | TtsErrorEvent
     | VisionRequestEvent
+    | AgentStepEvent
 )

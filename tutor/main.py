@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.api.agents import router as agents_router
 from tutor.api.http import router as http_router
 from tutor.api.memory import router as memory_router
 from tutor.api.vision import router as vision_router
@@ -25,6 +26,9 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.config import Settings
 from tutor.orchestration import ToolAgent, ToolBox
+from tutor.orchestration.profiles import build_profiles
+from tutor.orchestration.runtime import AgentRuntime
+from tutor.orchestration.tickets import TicketStore
 from tutor.ports.providers import ProviderSet
 from tutor.runtime.providers import build_local_providers
 
@@ -71,6 +75,7 @@ def create_app(
         consolidator=memory_consolidator,
         tool_agent=tool_agent,
     )
+    agent_runtime = _build_agent_runtime(app_settings, app_providers)
     turn_service = TurnService(
         audio=app_providers.audio,
         stt=app_providers.stt,
@@ -80,6 +85,7 @@ def create_app(
         visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
         max_attachment_bytes=app_settings.max_attachment_bytes,
         model_visual_requests=app_settings.model_visual_requests,
+        agents=agent_runtime,
     )
 
     @asynccontextmanager
@@ -109,6 +115,7 @@ def create_app(
     app.state.conversation_orchestrator = conversation
     app.state.turn_service = turn_service
     app.state.tool_agent = tool_agent
+    app.state.agent_runtime = agent_runtime
 
     app.mount(
         "/static",
@@ -116,6 +123,7 @@ def create_app(
         name="static",
     )
     app.include_router(http_router)
+    app.include_router(agents_router)
     app.include_router(memory_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
@@ -137,6 +145,20 @@ def _build_tool_agent(settings: Settings, providers: ProviderSet) -> ToolAgent |
         search_tool=settings.web_search_tool,
         max_rounds=settings.tool_max_rounds,
         workflow_timeout_seconds=settings.tool_timeout_seconds + 2,
+    )
+
+
+def _build_agent_runtime(settings: Settings, providers: ProviderSet) -> AgentRuntime:
+    """Scenario agents run on the chat model when it can call tools."""
+    llm = providers.llm
+    tool_llm = llm if hasattr(llm, "stream_with_tools") else None
+    if tool_llm is None:
+        logger.warning("The configured LLM cannot call tools; scenario agents are off.")
+    return AgentRuntime(
+        tool_llm,  # type: ignore[arg-type] - checked above
+        build_profiles(),
+        TicketStore(),
+        history_limit=settings.history_limit,
     )
 
 
