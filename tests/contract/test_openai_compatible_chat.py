@@ -55,3 +55,43 @@ def test_openai_compatible_chat_streams_sse_and_uses_bearer_auth() -> None:
     assert captured["payload"]["model"] == "deepseek-flash"
     assert captured["payload"]["stream"] is True
     assert captured["payload"]["thinking"] == {"type": "disabled"}
+
+
+def test_reply_cut_off_by_max_tokens_is_logged(caplog) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=(
+                b'data: {"choices":[{"delta":{"content":"Once upon a"}}]}\n\n'
+                b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        )
+
+    async def collect() -> list[str]:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = OpenAICompatibleChatModel(
+            base_url="https://api.deepseek.com",
+            model="deepseek-flash",
+            api_key="test-secret",
+            timeout_seconds=5,
+            temperature=0.5,
+            max_tokens=3,
+            client=client,
+        )
+        try:
+            return [
+                content
+                async for content in provider.stream(
+                    [{"role": "user", "content": "Hi"}]
+                )
+            ]
+        finally:
+            await client.aclose()
+
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(collect()) == ["Once upon a"]
+
+    assert "LLM_MAX_TOKENS" in caplog.text
+    assert "test-secret" not in caplog.text

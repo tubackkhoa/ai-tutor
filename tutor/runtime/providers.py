@@ -151,6 +151,6 @@ def _build_vision(settings: Settings) -> StreamingVisionProvider:
         api_key=settings.deepseek_api_key,
         timeout_seconds=settings.llm_timeout_seconds,
         temperature=0.35,
-        max_tokens=180,
+        max_tokens=settings.llm_max_tokens,
         thinking_mode=settings.deepseek_thinking_mode,
     )

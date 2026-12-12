@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import httpx
 
 from tutor.ports.errors import ProviderUnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 class OpenAICompatibleBase:
@@ -111,6 +114,11 @@ async def _iter_sse_content(
             choice = choices[0]
             if not isinstance(choice, dict):
                 continue
+            if choice.get("finish_reason") == "length":
+                # The reply hit max_tokens and ends mid-sentence.
+                logger.warning(
+                    "Model reply was cut off by max_tokens; raise LLM_MAX_TOKENS."
+                )
             delta = choice.get("delta", {})
             content = delta.get("content") if isinstance(delta, dict) else None
             if content is None:

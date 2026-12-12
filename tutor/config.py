@@ -37,7 +37,7 @@ class Settings:
     memory_db: Path
     history_limit: int = 6
     llm_temperature: float = 0.55
-    llm_max_tokens: int = 120
+    llm_max_tokens: int = 320
     llm_timeout_seconds: float = 120.0
     memory_max_items: int = 500
     visual_context_ttl_seconds: int = 90
@@ -163,7 +163,7 @@ class Settings:
             memory_db=memory_db,
             history_limit=int(source.get("HISTORY_LIMIT", "4")),
             llm_temperature=float(source.get("LLM_TEMPERATURE", "0.5")),
-            llm_max_tokens=int(source.get("LLM_MAX_TOKENS", "120")),
+            llm_max_tokens=int(source.get("LLM_MAX_TOKENS", "320")),
             llm_timeout_seconds=float(source.get("LLM_TIMEOUT_SECONDS", "60")),
             memory_max_items=int(source.get("MEMORY_MAX_ITEMS", "500")),
             visual_context_ttl_seconds=int(
