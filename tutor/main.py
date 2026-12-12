@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -22,8 +24,11 @@ from tutor.application.vision_orchestrator import (
     VisionManager,
 )
 from tutor.config import Settings
+from tutor.orchestration import ToolAgent, ToolBox
 from tutor.ports.providers import ProviderSet
 from tutor.runtime.providers import build_local_providers
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -57,12 +62,14 @@ def create_app(
         app_providers.vision,
         modal_orchestrator,
     )
+    tool_agent = _build_tool_agent(app_settings, app_providers)
     conversation = ConversationOrchestrator(
         llm=app_providers.llm,
         vision=app_providers.vision,
         memory=memory_manager,
         history_limit=app_settings.history_limit,
         consolidator=memory_consolidator,
+        tool_agent=tool_agent,
     )
     turn_service = TurnService(
         audio=app_providers.audio,
@@ -78,9 +85,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await app_providers.warmup()
+        # MCP servers start in the background; tools appear once discovered.
+        tools_start = (
+            asyncio.create_task(_start_tools(tool_agent)) if tool_agent else None
+        )
         try:
             yield
         finally:
+            if tools_start is not None:
+                tools_start.cancel()
+                with suppress(asyncio.CancelledError):
+                    await tools_start
             await memory_consolidator.aclose()
             await app_providers.close()
 
@@ -93,6 +108,7 @@ def create_app(
     app.state.vision_manager = vision_manager
     app.state.conversation_orchestrator = conversation
     app.state.turn_service = turn_service
+    app.state.tool_agent = tool_agent
 
     app.mount(
         "/static",
@@ -104,6 +120,33 @@ def create_app(
     app.include_router(vision_router)
     app.include_router(ws_router)
     return app
+
+
+def _build_tool_agent(settings: Settings, providers: ProviderSet) -> ToolAgent | None:
+    clients = list(getattr(providers, "tools", None) or [])
+    llm = providers.llm
+    if not clients or not settings.tool_workflows:
+        return None
+    if not hasattr(llm, "stream_with_tools"):
+        logger.warning("The configured LLM cannot call tools; workflows are off.")
+        return None
+    return ToolAgent(
+        llm,  # type: ignore[arg-type] - checked above
+        ToolBox(clients, timeout_seconds=settings.tool_timeout_seconds),
+        workflow_names=settings.tool_workflows,
+        search_tool=settings.web_search_tool,
+        max_rounds=settings.tool_max_rounds,
+        workflow_timeout_seconds=settings.tool_timeout_seconds + 2,
+    )
+
+
+async def _start_tools(agent: ToolAgent) -> None:
+    try:
+        await agent.start()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Voice-agent tools failed to start")
 
 
 app = create_app()

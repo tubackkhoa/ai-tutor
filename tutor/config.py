@@ -48,6 +48,13 @@ class Settings:
     memory_reflect_every: int = 6
     memory_episode_ttl_days: int = 30
     model_visual_requests: bool = True
+    # Voice-agent tools (tutor/orchestration). A missing MCP config file or an
+    # empty TOOL_WORKFLOWS turns tools off.
+    mcp_config: Path | None = None
+    tool_workflows: tuple[str, ...] = ("web_search",)
+    web_search_tool: str = ""
+    tool_timeout_seconds: float = 15.0
+    tool_max_rounds: int = 2
 
     @classmethod
     def from_env(
@@ -190,6 +197,20 @@ class Settings:
             model_visual_requests=_normalize_bool(
                 source.get("MODEL_VISUAL_REQUESTS", "true"),
                 "MODEL_VISUAL_REQUESTS",
+            ),
+            mcp_config=_resolve_path(
+                root, source.get("MCP_CONFIG", "mcp_servers.json")
+            ),
+            tool_workflows=tuple(
+                name.strip()
+                for name in source.get("TOOL_WORKFLOWS", "web_search").split(",")
+                if name.strip()
+            ),
+            web_search_tool=source.get("WEB_SEARCH_TOOL", "").strip(),
+            tool_timeout_seconds=float(source.get("TOOL_TIMEOUT_SECONDS", "15")),
+            tool_max_rounds=_normalize_positive_int(
+                source.get("TOOL_MAX_ROUNDS", "2"),
+                "TOOL_MAX_ROUNDS",
             ),
         )
 

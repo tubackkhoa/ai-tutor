@@ -61,6 +61,14 @@ class OpenAICompatibleBase:
         self,
         payload: Mapping[str, object],
     ) -> AsyncIterator[str]:
+        async for choice in self._stream_choices(payload):
+            for content in _choice_content(choice):
+                yield content
+
+    async def _stream_choices(
+        self,
+        payload: Mapping[str, object],
+    ) -> AsyncIterator[dict[str, Any]]:
         try:
             async with self._get_client().stream(
                 "POST",
@@ -69,8 +77,8 @@ class OpenAICompatibleBase:
                 json=payload,
             ) as response:
                 response.raise_for_status()
-                async for content in _iter_sse_content(response):
-                    yield content
+                async for choice in _iter_sse_choices(response):
+                    yield choice
         except httpx.HTTPError as exc:
             raise ProviderUnavailableError(str(exc)) from exc
 
@@ -87,9 +95,10 @@ class OpenAICompatibleBase:
         return self._client
 
 
-async def _iter_sse_content(
+async def _iter_sse_choices(
     response: httpx.Response,
-) -> AsyncIterator[str]:
+) -> AsyncIterator[dict[str, Any]]:
+    """Yield the first choice of every Chat Completions SSE event."""
     try:
         async for raw_line in response.aiter_lines():
             line = raw_line.strip()
@@ -117,27 +126,34 @@ async def _iter_sse_content(
             if choice.get("finish_reason") == "length":
                 # The reply hit max_tokens and ends mid-sentence.
                 logger.warning(
-                    "Model reply was cut off by max_tokens; raise or unset LLM_MAX_TOKENS."
+                    "Model reply was cut off by max_tokens; "
+                    "raise or unset LLM_MAX_TOKENS."
                 )
-            delta = choice.get("delta", {})
-            content = delta.get("content") if isinstance(delta, dict) else None
-            if content is None:
-                message = choice.get("message", {})
-                content = message.get("content") if isinstance(message, dict) else None
-            if isinstance(content, str) and content:
-                yield content
-            elif isinstance(content, list):
-                for part in content:
-                    if (
-                        isinstance(part, dict)
-                        and part.get("type") == "text"
-                        and isinstance(part.get("text"), str)
-                    ):
-                        yield part["text"]
+            yield choice
     except json.JSONDecodeError as exc:
         raise ProviderUnavailableError(
             f"Provider returned an invalid stream event: {exc}"
         ) from exc
+
+
+def _choice_content(choice: Mapping[str, Any]) -> list[str]:
+    """User-visible text of one choice; reasoning-only fields are ignored."""
+    delta = choice.get("delta", {})
+    content = delta.get("content") if isinstance(delta, dict) else None
+    if content is None:
+        message = choice.get("message", {})
+        content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return [content] if content else []
+    if isinstance(content, list):
+        return [
+            part["text"]
+            for part in content
+            if isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+        ]
+    return []
 
 
 def _chat_completions_url(base_url: str) -> str:

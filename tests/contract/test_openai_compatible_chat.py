@@ -127,3 +127,90 @@ def test_no_token_cap_omits_max_tokens() -> None:
 
     assert asyncio.run(collect()) == ["Hi"]
     assert "max_tokens" not in captured["payload"]
+
+
+def test_stream_with_tools_joins_streamed_tool_call_fragments() -> None:
+    from tutor.ports.tools import ToolCall, ToolSpec
+
+    captured: dict = {}
+    events = [
+        {"choices": [{"delta": {"content": "Let me look"}}]},
+        {"choices": [{"delta": {"content": " that up!"}}]},
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_7",
+                                "type": "function",
+                                "function": {"name": "web_search", "arguments": ""},
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {"index": 0, "function": {"arguments": '{"query"'}}
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {"index": 0, "function": {"arguments": ': "Mars"}'}}
+                        ]
+                    }
+                }
+            ]
+        },
+        {"choices": [{"delta": {"content": ""}, "finish_reason": "tool_calls"}]},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        body = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=body + b"data: [DONE]\n\n",
+        )
+
+    async def collect() -> list[object]:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = OpenAICompatibleChatModel(
+            base_url="https://api.deepseek.com",
+            model="deepseek-flash",
+            api_key="k",
+            timeout_seconds=5,
+            temperature=0.5,
+            client=client,
+        )
+        try:
+            return [
+                item
+                async for item in provider.stream_with_tools(
+                    [{"role": "user", "content": "Mars news?"}],
+                    [ToolSpec("web_search", "Search.", {"type": "object"})],
+                )
+            ]
+        finally:
+            await client.aclose()
+
+    assert asyncio.run(collect()) == [
+        "Let me look",
+        " that up!",
+        ToolCall(id="call_7", name="web_search", arguments='{"query": "Mars"}'),
+    ]
+    assert captured["payload"]["tool_choice"] == "auto"
+    assert captured["payload"]["tools"][0]["function"]["name"] == "web_search"

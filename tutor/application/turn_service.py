@@ -150,6 +150,10 @@ class TurnService:
                     behavior_guidance=turn_behavior.decision.guidance,
                     allow_memory=turn_behavior.decision.memory_retrieval_allowed,
                     allow_visual_request=can_ask,
+                    allow_tools=(
+                        turn_behavior.decision.mode is not BehaviorMode.SAFETY
+                    ),
+                    language=turn_behavior.decision.response_language,
                 )
                 llm_stream = _DeltaStream(self._conversation.stream(prepared))
                 look = LookRequestFilter(enabled=can_ask)
@@ -314,9 +318,11 @@ class TurnService:
                 user_text,
                 reply,
                 allow_memory=turn_behavior.decision.memory_storage_allowed,
-                # Visual turns never pass the reply on: it may describe the scene.
+                # Visual and tool turns never pass the reply on: it may describe
+                # the scene or repeat untrusted web text.
                 share_reply=(
                     not prepared.images
+                    and not prepared.tool_trace
                     and turn_behavior.visual_plan.intent.value == "none"
                 ),
             )

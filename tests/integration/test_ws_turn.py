@@ -573,3 +573,74 @@ def test_safety_turn_never_offers_look(tmp_path: Path) -> None:
         _receive_until_done(websocket)
 
     assert not any("[[LOOK]]" in str(m["content"]) for m in providers.llm.messages)
+
+
+def test_voice_turn_can_search_the_web_through_mcp_workflow(tmp_path: Path) -> None:
+    from tests.fakes import FakeToolClient, FakeToolLLM
+    from tutor.ports.tools import ToolCall
+
+    providers = FakeProviders()
+    providers.llm = FakeToolLLM(
+        [
+            [ToolCall("c1", "web_search", '{"query": "Artemis II launch"}')],
+            ["Artemis II launched in April. ", "Want to know who flew?"],
+        ]
+    )
+    search = FakeToolClient(result="Artemis II crew launched April 1 (nasa.gov).")
+    providers.tools = [search]
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        client.portal.call(app.state.tool_agent.start)
+        assert client.get("/api/health").json()["tools"] == ["web_search"]
+        websocket.send_json(
+            {
+                "type": "config",
+                "input_mode": "text",
+                "text": "When did Artemis II launch?",
+            }
+        )
+        messages = _receive_until_done(websocket)
+
+    events = [m for m in messages if isinstance(m, dict)]
+    kinds = [m["type"] for m in events]
+    assert kinds[0] == "transcript"
+    assert kinds.index("tts_start") < kinds.index("text_done") < kinds.index("tts_done")
+    deltas = "".join(m["delta"] for m in events if m["type"] == "text_delta")
+    done = next(m for m in events if m["type"] == "text_done")
+    assert deltas == done["reply"]
+    assert done["reply"] == (
+        "Let me look that up. Artemis II launched in April. Want to know who flew?"
+    )
+    # Raw tool output never reaches the child directly.
+    assert "nasa.gov" not in done["reply"]
+    assert search.calls == [("search", {"q": "Artemis II launch", "num_results": 5})]
+    assert any(isinstance(m, bytes) for m in messages)
+    guidance = providers.llm.calls[0]["messages"]
+    assert any("You can run these tools: web_search" in str(m) for m in guidance)
+
+
+def test_safety_turn_never_offers_tools(tmp_path: Path) -> None:
+    from tests.fakes import FakeToolClient, FakeToolLLM
+
+    providers = FakeProviders(deltas=("You are safe with me. ", "Find a grown-up."))
+    providers.llm = FakeToolLLM([["unused"]])
+    providers.llm.deltas = ("You are safe with me. ", "Find a grown-up.")
+    providers.tools = [FakeToolClient()]
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        client.portal.call(app.state.tool_agent.start)
+        websocket.send_json(
+            {
+                "type": "config",
+                "input_mode": "text",
+                "text": "I am in danger and scared",
+            }
+        )
+        messages = _receive_until_done(websocket)
+
+    done = next(m for m in messages if isinstance(m, dict) and m["type"] == "text_done")
+    assert done["reply"] == "You are safe with me. Find a grown-up."
+    assert providers.llm.calls == []
+    assert providers.tools[0].calls == []

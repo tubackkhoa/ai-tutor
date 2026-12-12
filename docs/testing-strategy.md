@@ -139,6 +139,19 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Pipecat Piper is the only TTS implementation; it must preserve sentence-level
   streaming, shared sample-rate propagation, and PCM16 framing.
 
+### Voice-Agent Workflows
+
+- A plain answer streams without running tools.
+- A tool call runs the workflow, speaks an announcement when the model said
+  nothing first, and streams the answer; deltas still equal `text_done.reply`.
+- Tool failures, unknown tools, invalid JSON, and sensitive queries return a
+  note to the model instead of raising, and the turn still ends normally.
+- The last round cannot call tools, so every turn ends with an answer.
+- Safety turns never offer tools.
+- The MCP client works against a real stdio server (`tests/fixtures/`), keeps
+  working after a tool error, and does not leak provider keys to the server.
+- Config `${VAR}` expansion skips servers whose variables are missing.
+
 ### Cancellation And Barge-In
 
 - Client stop-audio closes the active turn and stops scheduled playback.

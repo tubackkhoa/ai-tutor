@@ -11,6 +11,7 @@
 ## Architecture Boundaries
 
 - Keep routes and WebSocket framing in `tutor/api/`; keep turn orchestration in `tutor/application/`.
+- Keep voice-agent workflows and the tool loop in `tutor/orchestration/`; MCP SDK code stays in `tutor/adapters/mcp/`.
 - Keep audio conversion, STT, LLM, vision, TTS, and memory storage details in `tutor/adapters/`.
 - Define provider-neutral interfaces in `tutor/ports/` and wire implementations in one composition root.
 - Put shared environment settings in `tutor/config.py`; put WebSocket and HTTP schemas in `tutor/contracts/`.

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import date
 from functools import partial
 
 from tutor.application.memory_consolidator import MemoryConsolidator
@@ -12,7 +13,9 @@ from tutor.domain.messages import build_messages
 from tutor.domain.prompts import (
     VISION_RESPONSE_GUIDANCE,
     VISUAL_REQUEST_GUIDANCE,
+    tool_use_guidance,
 )
+from tutor.orchestration.agent import ToolAgent
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.vision import StreamingVisionProvider, VisionImage
 
@@ -22,6 +25,10 @@ class PreparedConversation:
     messages: list[dict[str, object]]
     images: tuple[VisionImage, ...]
     model_name: str
+    use_tools: bool = False
+    language: str = "en"
+    # Names of the workflows the agent ran for this reply (filled while streaming).
+    tool_trace: list[str] = field(default_factory=list)
 
 
 class ConversationOrchestrator:
@@ -33,12 +40,20 @@ class ConversationOrchestrator:
         memory: MemoryManager,
         history_limit: int,
         consolidator: MemoryConsolidator | None = None,
+        tool_agent: ToolAgent | None = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self._llm = llm
         self._vision = vision
         self._memory = memory
         self._history_limit = history_limit
         self._consolidator = consolidator
+        self._tool_agent = tool_agent
+        self._today = today
+
+    @property
+    def tools_enabled(self) -> bool:
+        return self._tool_agent is not None and self._tool_agent.enabled
 
     async def prepare(
         self,
@@ -50,6 +65,8 @@ class ConversationOrchestrator:
         behavior_guidance: str | None = None,
         allow_memory: bool = True,
         allow_visual_request: bool = False,
+        allow_tools: bool = False,
+        language: str = "en",
     ) -> PreparedConversation:
         history = [
             message.model_dump() for message in config.history[-self._history_limit :]
@@ -80,6 +97,17 @@ class ConversationOrchestrator:
             context_messages.append(
                 {"role": "system", "content": VISUAL_REQUEST_GUIDANCE}
             )
+        use_tools = allow_tools and not images and self.tools_enabled
+        if use_tools and self._tool_agent is not None:
+            context_messages.append(
+                {
+                    "role": "system",
+                    "content": tool_use_guidance(
+                        self._today().isoformat(),
+                        ", ".join(self._tool_agent.workflow_names),
+                    ),
+                }
+            )
         if memory_context:
             context_messages.append({"role": "system", "content": memory_context})
 
@@ -103,14 +131,20 @@ class ConversationOrchestrator:
                 for image in images
             ),
             model_name=self._vision.name if images else self._llm.name,
+            use_tools=use_tools,
+            language=language,
         )
 
     def stream(self, prepared: PreparedConversation) -> AsyncIterator[str]:
-        return (
-            self._vision.stream(prepared.messages, prepared.images)
-            if prepared.images
-            else self._llm.stream(prepared.messages)
-        )
+        if prepared.images:
+            return self._vision.stream(prepared.messages, prepared.images)
+        if prepared.use_tools and self._tool_agent is not None:
+            return self._tool_agent.stream(
+                prepared.messages,
+                language=prepared.language,
+                trace=prepared.tool_trace,
+            )
+        return self._llm.stream(prepared.messages)
 
     async def record_turn(
         self,

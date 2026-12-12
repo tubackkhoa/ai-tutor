@@ -61,6 +61,11 @@ async def health(request: Request) -> HealthResponse:
         memory_reasoning=(
             "llm" if request.app.state.memory_consolidator.enabled else "rules"
         ),
+        tools=list(
+            getattr(request.app.state, "tool_agent", None)
+            and request.app.state.tool_agent.workflow_names
+            or []
+        ),
         default_system_prompt=SYSTEM_PROMPT,
     )
 

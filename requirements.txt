@@ -8,3 +8,4 @@ pipecat-ai[whisper,piper]>=1.18,<2
 sherpa-onnx>=2.0,<3
 huggingface-hub>=0.30
 python-dotenv
+mcp>=1.9,<3

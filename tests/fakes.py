@@ -121,6 +121,7 @@ class FakeProviders:
         self.memory_llm = (
             FakeLLM(memory_replies) if memory_replies is not None else None
         )
+        self.tools: list[object] = []
         self.closed = False
 
     async def warmup(self) -> None:
@@ -131,3 +132,65 @@ class FakeProviders:
         self.closed = True
         await self.llm.close()
         await self.vision.close()
+
+
+class FakeToolLLM(FakeLLM):
+    """Scripted tool-calling model: each round yields text and/or ToolCalls."""
+
+    def __init__(self, rounds: Sequence[Sequence[object]]) -> None:
+        super().__init__(deltas=())
+        self.rounds = list(rounds)
+        self.calls: list[dict[str, object]] = []
+
+    async def stream_with_tools(self, messages, tools, *, tool_choice="auto"):
+        self.calls.append(
+            {
+                "messages": [dict(message) for message in messages],
+                "tools": [tool.name for tool in tools],
+                "tool_choice": tool_choice,
+            }
+        )
+        script = self.rounds.pop(0) if self.rounds else ("(no more script)",)
+        for item in script:
+            yield item
+
+
+class FakeToolClient:
+    """In-memory MCP server stand-in."""
+
+    def __init__(self, name: str = "fake", *, result: str = "", fail: bool = False):
+        from tutor.ports.tools import ToolSpec
+
+        self.name = name
+        self.result = result or "Mars rover finds new rocks (example.org, Monday)."
+        self.fail = fail
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.closed = False
+        self.specs = [
+            ToolSpec(
+                name="search",
+                description="Search the web.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "q": {"type": "string"},
+                        "num_results": {"type": "integer"},
+                    },
+                    "required": ["q"],
+                },
+            )
+        ]
+
+    async def list_tools(self):
+        return list(self.specs)
+
+    async def call_tool(self, name, arguments, *, timeout_seconds):
+        from tutor.ports.errors import ToolUnavailableError
+
+        self.calls.append((name, dict(arguments)))
+        if self.fail:
+            raise ToolUnavailableError("search backend down")
+        return self.result
+
+    async def close(self):
+        self.closed = True

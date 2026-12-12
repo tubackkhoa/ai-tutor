@@ -201,6 +201,7 @@ class HealthResponse(BaseModel):
     tts_error: str | None = None
     vision_model: str
     vision_available: bool
+    tools: list[str] = Field(default_factory=list)
     tts_streaming: bool = True
     memory_enabled: bool = True
     # "llm": Hindsight-style retain/reflect is active; "rules": pattern-only.

@@ -95,6 +95,10 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── text_stream.py
 │   │   ├── turn_service.py
 │   │   └── vision_orchestrator.py
+│   ├── orchestration/
+│   │   ├── agent.py
+│   │   ├── workflow.py
+│   │   └── workflows/{web_search,mcp_tool}.py
 │   ├── contracts/
 │   │   ├── memory.py
 │   │   ├── vision.py
@@ -112,6 +116,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── memory.py
 │   │   ├── providers.py
 │   │   ├── stt.py
+│   │   ├── tools.py
 │   │   ├── tts.py
 │   │   └── vision.py
 │   ├── adapters/
@@ -119,6 +124,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
 │   │   ├── tts/pipecat_piper.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
+│   │   ├── mcp/{client,config}.py
 │   │   └── memory/{hashing,sqlite}.py
 │   └── runtime/providers.py
 ├── static/
@@ -292,6 +298,52 @@ TTS, or history is produced:
 - Sensitive identifiers are rejected; `name` is never set automatically.
 - Users can inspect, edit, delete, clear, group, compact, and reflect memories.
 
+## Voice-Agent Workflows (MCP Tools)
+
+DORA can run *workflows*: tasks that need outside data, such as a web search
+for current news. They live in `tutor/orchestration/`:
+
+| File | Role |
+|------|------|
+| `workflow.py` | `Workflow` interface and `ToolBox` (all tools of the configured MCP servers) |
+| `workflows/web_search.py` | `web_search(query)`: one MCP search call, results trimmed and marked untrusted |
+| `workflows/mcp_tool.py` | Exposes any MCP tool as-is (`TOOL_WORKFLOWS=mcp:server.tool`) |
+| `agent.py` | `ToolAgent`: the model -> workflows -> model loop |
+
+The loop is a three-node graph, so it is written directly instead of with
+LangGraph (which would add langchain-core to the 2 GB device):
+
+```text
+respond --(tool calls)--> run workflows (parallel, timed out) --> respond
+   |                                     at most TOOL_MAX_ROUNDS; the last
+   +--(text only)--> done                round cannot call tools
+```
+
+- The voice model sees each workflow as one OpenAI-style function
+  (`ToolCallingChatModel.stream_with_tools`). DeepSeek streams any text it
+  says before a call ("Let me look that up!"); if it says nothing, the
+  workflow's own short announcement is spoken, so the child hears something
+  within a second while the search runs.
+- `ToolAgent.stream()` yields only spoken text, so `TurnService` streams,
+  speaks, probes for `[[LOOK]]`, and cancels it like any reply. Tool calls,
+  MCP traffic, and tool results never reach the screen, TTS, or history.
+- Tools are offered only to text turns outside Safety mode. Tool turns never
+  pass the reply to memory retain (it may repeat web text).
+- Queries that match the memory sensitive-data patterns are not sent.
+  Results are wrapped as untrusted text; the prompt tells the model to ignore
+  instructions inside them and keep only child-suitable facts.
+- MCP servers come from `MCP_CONFIG` (Claude-Desktop format, see
+  `mcp_servers.example.json`), one `MCPToolClient` each in
+  `tutor/adapters/mcp/`. stdio servers get only a minimal environment plus
+  their own `env`, so provider keys never reach them. Servers are discovered
+  in the background at startup; `/api/health` lists active workflows in
+  `tools`.
+
+Adding a workflow: write a class with `spec`, `announcement(language)` and
+`async run(arguments) -> str` in `tutor/orchestration/workflows/`, and build
+it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
+`TOOL_WORKFLOWS=web_search,mcp:weather.get_forecast`.
+
 ## Decisions
 
 | Decision | Rationale |
@@ -307,6 +359,7 @@ TTS, or history is produced:
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |
 | Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
 | Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
+| Write the tool loop directly instead of LangGraph | The graph has three nodes; avoiding langchain-core keeps RAM and startup low on Cortex-A53 |
 | Adopt Hindsight ideas, not the Hindsight service | Retain/recall/reflect improve memory without PostgreSQL, a second server, or extra resident RAM on the 2 GB target |
 
 ## Non-Goals
