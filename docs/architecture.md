@@ -23,7 +23,7 @@ Browser text / microphone / image / Camera Ready / Live Vision
   -> LanguageRoutedSTT
        -> Whisper Tiny language identification
        -> en: Pipecat Whisper base.en
-       -> vi: Sherpa Zipformer VI 30M INT8
+       -> vi: Gipformer 1.5 68M INT8 (Sherpa Zipformer)
        -> en vs vi only (vi pools zh/th/km/... confusions)
        -> unsure: COMPANION_LANGUAGE engine; no speech: empty transcript, no LLM
   -> normalize transcript
@@ -168,8 +168,8 @@ audio from escaping the turn.
   confidence. Unsupported languages return an empty transcript without calling
   an STT provider, DeepSeek, memory, or TTS.
 - English uses `models/faster-whisper/base.en`.
-- Vietnamese uses the local Sherpa Zipformer 30M INT8 transducer trained on
-  Vietnamese speech.
+- Vietnamese uses the local Gipformer 1.5 68M INT8 Zipformer transducer
+  through the Sherpa adapter.
 - Both language providers are lazy and cached independently, so only languages
   actually used consume model RAM.
 - Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.

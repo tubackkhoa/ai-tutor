@@ -11,7 +11,7 @@ Browser microphone
   -> browser VAD + 16 kHz PCM16 WAV
   -> Whisper Tiny language identification
      -> en: English Base STT
-     -> vi: Sherpa Zipformer VI
+     -> vi: Gipformer 1.5 68M INT8 (Sherpa Zipformer)
      -> anything else or low confidence: stop with empty transcript
   -> DORA behavior, visual intent, memory, and conversation orchestration
   -> DeepSeek Flash text or image completion
@@ -33,11 +33,11 @@ optional binary audio, then `transcript`, `text_delta`, `tts_start`, binary PCM,
 - Ubuntu 22.04+ ARM64 for the intended Cortex-A53 deployment
 - Chromium for the browser and kiosk interface
 - A DeepSeek API key for text and vision
-- About 450 MB of local speech model storage
+- About 500 MB of local speech model storage
 
 The default runs a small local language-ID model first. English then uses the
-faster English-only Base model; Vietnamese uses the 30M Zipformer trained on
-Vietnamese speech. Each STT model loads lazily, so only languages actually used
+faster English-only Base model; Vietnamese uses the Gipformer 1.5 68M INT8
+Zipformer transducer. Each STT model loads lazily, so only languages actually used
 occupy RAM.
 
 ## Install
@@ -55,7 +55,7 @@ python scripts/setup_edge_models.py
 
 - `Systran/faster-whisper-tiny`
 - `Systran/faster-whisper-base.en`
-- Sherpa Vietnamese Zipformer 30M INT8
+- `g-group-ai-lab/gipformer1.5-68M-rnnt` INT8 (Vietnamese, via sherpa-onnx)
 - `en_US-lessac-high`
 - `vi_VN-vais1000-medium`
 
@@ -78,7 +78,7 @@ LID_MIN_CONFIDENCE=0.55
 STT_ENGINE_EN=pipecat_whisper
 STT_ENGINE_VI=sherpa_zipformer
 STT_MODEL_EN=models/faster-whisper/base.en
-STT_MODEL_VI=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09
+STT_MODEL_VI=models/sherpa-onnx/gipformer1.5-68M-rnnt-int8
 STT_COMPUTE_TYPE=int8
 SHERPA_NUM_THREADS=2
 
@@ -159,8 +159,8 @@ python scripts/check_stt.py /tmp/speech.wav
 
 The suite uses fake providers and never downloads a model or calls DeepSeek.
 The real local check transcribed both English and Vietnamese generated clips
-through the Tiny LID router. English used `base.en`; Vietnamese used Sherpa
-Zipformer VI. Both Piper voices synthesized at 22.05 kHz. First routed-turn
+through the Tiny LID router. English used `base.en`; Vietnamese used the then-default
+30M Sherpa Zipformer. Both Piper voices synthesized at 22.05 kHz. First routed-turn
 latency was about 0.81 seconds for English and 0.59 seconds for Vietnamese.
 
 Before release, run the camera, microphone, speaker, barge-in, and kiosk tests

@@ -27,8 +27,7 @@ def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
         Path(__file__).parents[2] / "models/faster-whisper/base.en"
     )
     assert settings.stt_model_vi == (
-        Path(__file__).parents[2]
-        / "models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"
+        Path(__file__).parents[2] / "models/sherpa-onnx/gipformer1.5-68M-rnnt-int8"
     )
     assert settings.stt_engine_en == "pipecat_whisper"
     assert settings.stt_engine_vi == "sherpa_zipformer"

@@ -86,8 +86,7 @@ class Settings:
                 "STT_MODEL_VI",
                 source.get(
                     "STT_MODEL",
-                    "models/sherpa-onnx/"
-                    "sherpa-onnx-zipformer-vi-30M-int8-2026-02-09",
+                    "models/sherpa-onnx/gipformer1.5-68M-rnnt-int8",
                 ),
             ),
         )

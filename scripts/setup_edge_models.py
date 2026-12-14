@@ -14,10 +14,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = PROJECT_ROOT / "models"
 PIPER_DIR = MODELS_DIR / "piper"
 SHERPA_DIR = MODELS_DIR / "sherpa-onnx"
-SHERPA_VI_MODEL = "sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"
-SHERPA_VI_URL = (
+GIPFORMER_REPO = "g-group-ai-lab/gipformer1.5-68M-rnnt"
+GIPFORMER_REVISION = "dd9227dcd8705c13f33bdbe59728d546ab94480f"
+GIPFORMER_DIR = SHERPA_DIR / "gipformer1.5-68M-rnnt-int8"
+LEGACY_VI_MODEL = "sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"
+LEGACY_VI_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    f"{SHERPA_VI_MODEL}.tar.bz2"
+    f"{LEGACY_VI_MODEL}.tar.bz2"
+)
+SHERPA_TRANSDUCER_FILES = (
+    "encoder.int8.onnx",
+    "decoder.onnx",
+    "joiner.int8.onnx",
+    "tokens.txt",
 )
 WHISPER_MODELS = (
     ("Systran/faster-whisper-tiny", MODELS_DIR / "faster-whisper" / "tiny"),
@@ -27,7 +36,12 @@ WHISPER_MODELS = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download local edge models.")
-    parser.parse_args()
+    parser.add_argument(
+        "--with-legacy-vi-30m",
+        action="store_true",
+        help="Also download the previous 30M Vietnamese Zipformer for comparison.",
+    )
+    args = parser.parse_args()
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     PIPER_DIR.mkdir(parents=True, exist_ok=True)
@@ -35,7 +49,14 @@ def main() -> int:
 
     for repo_id, local_dir in WHISPER_MODELS:
         snapshot_download(repo_id=repo_id, local_dir=local_dir)
-    _download_sherpa_model()
+    snapshot_download(
+        repo_id=GIPFORMER_REPO,
+        revision=GIPFORMER_REVISION,
+        local_dir=GIPFORMER_DIR,
+        allow_patterns=list(SHERPA_TRANSDUCER_FILES),
+    )
+    if args.with_legacy_vi_30m:
+        _download_legacy_vi_model()
     for voice in ("en_US-lessac-high", "vi_VN-vais1000-medium"):
         subprocess.run(
             [
@@ -48,18 +69,22 @@ def main() -> int:
             ],
             check=True,
         )
-    required = tuple(
-        local_dir / filename
-        for _, local_dir in WHISPER_MODELS
-        for filename in ("model.bin", "config.json", "tokenizer.json")
-    ) + (
-        SHERPA_DIR / SHERPA_VI_MODEL / "encoder.int8.onnx",
-        SHERPA_DIR / SHERPA_VI_MODEL / "decoder.onnx",
-        SHERPA_DIR / SHERPA_VI_MODEL / "joiner.int8.onnx",
-        SHERPA_DIR / SHERPA_VI_MODEL / "tokens.txt",
-        PIPER_DIR / "en_US-lessac-high.onnx",
-        PIPER_DIR / "vi_VN-vais1000-medium.onnx",
+    required = (
+        tuple(
+            local_dir / filename
+            for _, local_dir in WHISPER_MODELS
+            for filename in ("model.bin", "config.json", "tokenizer.json")
+        )
+        + tuple(GIPFORMER_DIR / name for name in SHERPA_TRANSDUCER_FILES)
+        + (
+            PIPER_DIR / "en_US-lessac-high.onnx",
+            PIPER_DIR / "vi_VN-vais1000-medium.onnx",
+        )
     )
+    if args.with_legacy_vi_30m:
+        required += tuple(
+            SHERPA_DIR / LEGACY_VI_MODEL / name for name in SHERPA_TRANSDUCER_FILES
+        )
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         print("Missing downloaded models:", *missing, sep="\n- ")
@@ -68,19 +93,21 @@ def main() -> int:
     print("faster-whisper models:")
     for _, local_dir in WHISPER_MODELS:
         print(f"- {local_dir}")
-    print(f"Sherpa Vietnamese model: {SHERPA_DIR / SHERPA_VI_MODEL}")
+    print(f"Vietnamese Gipformer 1.5 model: {GIPFORMER_DIR}")
+    if args.with_legacy_vi_30m:
+        print(f"Legacy Vietnamese 30M model: {SHERPA_DIR / LEGACY_VI_MODEL}")
     print(f"Piper voices: {PIPER_DIR}")
     return 0
 
 
-def _download_sherpa_model() -> None:
-    target = SHERPA_DIR / SHERPA_VI_MODEL
+def _download_legacy_vi_model() -> None:
+    target = SHERPA_DIR / LEGACY_VI_MODEL
     if (target / "tokens.txt").exists():
         return
 
     with tempfile.TemporaryDirectory() as temp_dir:
         archive = Path(temp_dir) / "sherpa-vi.tar.bz2"
-        urllib.request.urlretrieve(SHERPA_VI_URL, archive)
+        urllib.request.urlretrieve(LEGACY_VI_URL, archive)
         with tarfile.open(archive, "r:bz2") as tar:
             tar.extractall(SHERPA_DIR, filter="data")
 

@@ -21,7 +21,7 @@ Local:
 - Chromium browser VAD, microphone capture, and PCM playback;
 - Whisper Tiny language identification;
 - English Faster Whisper Base through Pipecat;
-- Vietnamese Sherpa Zipformer 30M INT8;
+- Vietnamese Gipformer 1.5 68M INT8 through sherpa-onnx;
 - Pipecat `PiperTTSService` with cached English and Vietnamese voices;
 - PyAV/libav for non-contract audio normalization;
 - SQLite long-term memory.
@@ -39,7 +39,7 @@ Default routed speech stack:
 ```text
 Systran/faster-whisper-tiny       -> language identification
 Systran/faster-whisper-base.en    -> English STT
-sherpa zipformer vi 30M int8      -> Vietnamese STT
+gipformer1.5-68M-rnnt int8        -> Vietnamese STT
 ```
 
 Configuration:
@@ -51,7 +51,7 @@ LID_MIN_CONFIDENCE=0.55
 STT_ENGINE_EN=pipecat_whisper
 STT_ENGINE_VI=sherpa_zipformer
 STT_MODEL_EN=models/faster-whisper/base.en
-STT_MODEL_VI=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09
+STT_MODEL_VI=models/sherpa-onnx/gipformer1.5-68M-rnnt-int8
 STT_COMPUTE_TYPE=int8
 SHERPA_NUM_THREADS=2
 ```
@@ -64,9 +64,44 @@ all, the turn goes to the `COMPANION_LANGUAGE` engine (English for `auto`)
 instead of being dropped; English Whisper's no-speech filter still turns noise
 into `empty_transcript`, with no DeepSeek call.
 
-English Base is fast for English. The Vietnamese Zipformer model is only about
-32 MB of weights and is specialized for Vietnamese. Only the language actually
-spoken is loaded into RAM, and both STT models stay cached after first use.
+English Base is fast for English. The Vietnamese model is Gipformer 1.5, a
+68M-parameter Zipformer transducer (about 78 MB of INT8 weights, MIT license),
+pinned to a fixed Hugging Face revision in `scripts/setup_edge_models.py`. Only
+the language actually spoken is loaded into RAM, and both STT models stay cached
+after first use.
+
+Gipformer replaced the 30M Sherpa Zipformer (`hynt/Zipformer-30M-RNNT-6000h`)
+after a desk-robot evaluation on 199 GigaSpeech2 Vietnamese conversational test
+clips (6,854 words) with simulated noise:
+
+| Condition | 30M WER | Gipformer 1.5 WER |
+|-----------|---------|-------------------|
+| Clean conversational | 9.25% | 7.46% |
+| Fan/motor hum, 10 dB SNR | 10.72% | 8.54% |
+| Household events, 5 dB SNR | 10.85% | 9.05% |
+| Background speech, 10 dB SNR | 11.31% | 10.04% |
+| Background speech, 5 dB SNR | 17.51% | 18.35% |
+| Far-field reverb + noise | 21.87% | 19.75% |
+
+On a development Mac it decoded about 20% slower and used about 100 MB more
+peak RSS than the 30M model. Cortex-A53 latency still needs measuring; loud
+competing speech is the remaining weak spot and is better handled by turn
+gating and microphone placement than by the STT model.
+
+To compare against the previous model or another Vietnamese Sherpa transducer,
+fetch it (`python scripts/setup_edge_models.py --with-legacy-vi-30m`), record
+device-microphone clips with reference transcripts, then on the A53 run:
+
+```bash
+python scripts/compare_vi_stt.py recordings/vi.tsv \
+  --model gipformer=models/sherpa-onnx/gipformer1.5-68M-rnnt-int8 \
+  --model legacy30m=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09 \
+  --threads 2 --max-p95-ms <budget> --details /tmp/vi-details.tsv
+```
+
+The first `--model` is the baseline. The script reports `SWITCH` only for at
+least a 10% relative WER reduction with p95 decode latency inside the budget.
+To roll back, set `STT_MODEL_VI` to the legacy 30M directory.
 
 To switch Vietnamese back to Faster Whisper for comparison:
 
@@ -107,7 +142,7 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | Python API | 120-220 MB |
 | Whisper Tiny LID | 80-160 MB |
 | English Base | 300-500 MB |
-| Vietnamese Sherpa Zipformer INT8 | 100-200 MB |
+| Vietnamese Gipformer 1.5 INT8 | 200-300 MB |
 | English high + Vietnamese medium Piper | 120-220 MB |
 | SQLite and buffers | 20-80 MB |
 
