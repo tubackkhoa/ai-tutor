@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,9 +14,11 @@ from tutor.adapters.openai_compatible import (
 )
 from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
 from tutor.adapters.stt.routed import LanguageRoutedSTT
-from tutor.adapters.stt.sherpa_zipformer import SherpaZipformerSTT
+from tutor.adapters.stt.sherpa_offline import ENGINE_KINDS, SherpaOfflineSTT
 from tutor.adapters.stt.whisper_language_id import WhisperLanguageIdentifier
 from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
+from tutor.adapters.tts.routed import LanguageRoutedTTS
+from tutor.adapters.tts.vieneu_clone import VieneuCloneTTS, load_voice_profile
 from tutor.config import Settings
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.stt import SpeechToText
@@ -34,6 +37,7 @@ class LocalProviderSet:
     vision: StreamingVisionProvider
     tts: StreamingTextToSpeech
     memory_llm: StreamingChatModel | None = None
+    safety_llm: StreamingChatModel | None = None
     tools: list[ToolClient] = field(default_factory=list)
     startup_errors: dict[str, str] = field(default_factory=dict)
 
@@ -51,6 +55,8 @@ class LocalProviderSet:
         await self.vision.close()
         if self.memory_llm is not None:
             await self.memory_llm.close()
+        if self.safety_llm is not None:
+            await self.safety_llm.close()
         for tool in self.tools:
             await tool.close()
 
@@ -63,6 +69,7 @@ def build_local_providers(settings: Settings) -> LocalProviderSet:
         vision=_build_vision(settings),
         tts=_build_tts(settings),
         memory_llm=_build_memory_llm(settings),
+        safety_llm=_build_safety_llm(settings),
         tools=build_tool_clients(settings),
     )
 
@@ -113,9 +120,11 @@ def _build_stt_provider(
     language: str,
     settings: Settings,
 ) -> SpeechToText:
-    if engine == "sherpa_zipformer":
-        return SherpaZipformerSTT(
+    if engine in ENGINE_KINDS:
+        return SherpaOfflineSTT(
             model_path,
+            kind=ENGINE_KINDS[engine],
+            language=language,
             num_threads=settings.sherpa_num_threads,
         )
     return PipecatWhisperSTT(
@@ -127,11 +136,84 @@ def _build_stt_provider(
 
 
 def _build_tts(settings: Settings) -> StreamingTextToSpeech:
-    return PipecatPiperTTS(
+    piper = PipecatPiperTTS(
         voices={
             "en": settings.tts_voice_en,
             "vi": settings.tts_voice_vi,
         }
+    )
+    if settings.tts_engine != "vieneu_clone":
+        return piper
+    built = _build_clone_tts(settings)
+    if built is None:
+        return piper
+    clone, languages = built
+    if set(languages) == {"en", "vi"}:
+        return clone
+    return LanguageRoutedTTS(
+        clone=clone,
+        fallback=piper,
+        clone_languages=languages,  # type: ignore[arg-type]
+    )
+
+
+# What each VieNeu model speaks clearly (round-trip STT WER, 2026-12-16):
+# v3turbo en 8% / vi 4%; v3nano en 41% / vi 8%.
+CLONE_LANGUAGES_BY_MODE: dict[str, tuple[str, ...]] = {
+    "v3turbo": ("en", "vi"),
+    "v3nano": ("vi",),
+}
+
+
+def _build_clone_tts(
+    settings: Settings,
+) -> tuple[StreamingTextToSpeech, tuple[str, ...]] | None:
+    """The cloned voice and its languages, or None (Piper keeps speaking)."""
+    profile = settings.tts_clone_profile
+    if importlib.util.find_spec("vieneu") is None:
+        logger.warning(
+            "TTS_ENGINE=vieneu_clone but vieneu is not installed "
+            "(pip install -r requirements-voice-clone.txt); using Piper."
+        )
+        return None
+    if profile is None:
+        logger.warning(
+            "TTS_ENGINE=vieneu_clone without TTS_CLONE_PROFILE; using Piper."
+        )
+        return None
+    try:
+        voice = load_voice_profile(profile)
+    except Exception as exc:  # noqa: BLE001 - any bad profile keeps Piper
+        logger.warning("Cloned-voice profile unusable (%s); using Piper.", exc)
+        return None
+    languages = settings.tts_clone_languages or CLONE_LANGUAGES_BY_MODE[voice.mode]
+    if voice.mode == "v3nano" and "en" in languages:
+        logger.warning(
+            "TTS_CLONE_LANGUAGES includes en, but %s is a VieNeu v3 Nano profile, "
+            "which reads English unclearly. Enroll with --model v3turbo for "
+            "English, or set TTS_CLONE_LANGUAGES=vi.",
+            profile.name,
+        )
+    clone = VieneuCloneTTS(
+        profile,
+        threads=settings.tts_clone_threads,
+        steps=settings.tts_clone_steps,
+    )
+    return clone, languages
+
+
+def _build_safety_llm(settings: Settings) -> StreamingChatModel | None:
+    """Short, deterministic classifier calls for ambiguous child-safety turns."""
+    if not settings.safety_model_check or not settings.deepseek_api_key:
+        return None
+    return OpenAICompatibleChatModel(
+        base_url=settings.deepseek_base_url,
+        model=settings.deepseek_model,
+        api_key=settings.deepseek_api_key,
+        timeout_seconds=settings.safety_timeout_seconds,
+        temperature=0.0,
+        max_tokens=40,
+        thinking_mode="disabled",
     )
 
 

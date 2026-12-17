@@ -44,3 +44,10 @@ class BehaviorDecision:
     synergy_enabled: bool
     guidance: str
     reason: str
+    # Child-safety flow result for this turn (tutor/domain/child_safety.py).
+    safety_action: str = "allow"
+    safety_category: str = "none"
+
+    @property
+    def safety_flagged(self) -> bool:
+        return self.safety_action != "allow"

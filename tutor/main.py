@@ -24,7 +24,9 @@ from tutor.application.vision_orchestrator import (
     VisionManager,
 )
 from tutor.config import Settings
+from tutor.domain.child_safety import normalize_region
 from tutor.orchestration import ToolAgent, ToolBox
+from tutor.orchestration.safety_flow import ChildSafetyFlow
 from tutor.ports.providers import ProviderSet
 from tutor.runtime.providers import build_local_providers
 
@@ -54,9 +56,16 @@ def create_app(
     modal_orchestrator = MultimodalInputOrchestrator(
         visual_context_ttl_seconds=app_settings.visual_context_ttl_seconds,
     )
+    safety_region = normalize_region(app_settings.safety_region)
     behavior_orchestrator = BehaviorOrchestrator(
         modal_orchestrator,
         default_language=app_settings.default_language,
+        safety_region=safety_region,
+    )
+    safety_flow = ChildSafetyFlow(
+        getattr(app_providers, "safety_llm", None),
+        region=safety_region,
+        timeout_seconds=app_settings.safety_timeout_seconds,
     )
     vision_manager = VisionManager(
         app_providers.vision,
@@ -80,11 +89,22 @@ def create_app(
         visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
         max_attachment_bytes=app_settings.max_attachment_bytes,
         model_visual_requests=app_settings.model_visual_requests,
+        safety_flow=safety_flow,
+        transcript_min_confidence=(
+            {
+                "en": app_settings.stt_min_confidence_en,
+                "vi": app_settings.stt_min_confidence_vi,
+            }
+            if app_settings.transcript_gate
+            else None
+        ),
     )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await app_providers.warmup()
+        # Compile the LangGraph safety flow before the first turn.
+        await asyncio.to_thread(safety_flow.warmup)
         # MCP servers start in the background; tools appear once discovered.
         tools_start = (
             asyncio.create_task(_start_tools(tool_agent)) if tool_agent else None
@@ -109,6 +129,7 @@ def create_app(
     app.state.conversation_orchestrator = conversation
     app.state.turn_service = turn_service
     app.state.tool_agent = tool_agent
+    app.state.safety_flow = safety_flow
 
     app.mount(
         "/static",

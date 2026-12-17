@@ -121,6 +121,7 @@ class FakeProviders:
         self.memory_llm = (
             FakeLLM(memory_replies) if memory_replies is not None else None
         )
+        self.safety_llm: FakeLLM | None = None
         self.tools: list[object] = []
         self.closed = False
 

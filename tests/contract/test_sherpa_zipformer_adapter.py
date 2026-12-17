@@ -3,6 +3,8 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from tutor.adapters.stt.sherpa_zipformer import SherpaZipformerSTT
 
 
@@ -48,3 +50,31 @@ def test_sherpa_zipformer_uses_local_offline_transducer(tmp_path: Path) -> None:
     assert captured["model"] == (model_dir, 2)
     assert captured["sample_rate"] == 16_000
     assert captured["samples"] == (160,)
+
+
+def test_sherpa_zipformer_scores_with_mean_token_log_probability(
+    tmp_path: Path,
+) -> None:
+    class FakeStream:
+        result = SimpleNamespace(text="XIN CHÀO", ys_log_probs=[-0.1, -0.3])
+
+        def accept_waveform(self, sample_rate: int, audio):
+            pass
+
+    class FakeRecognizer:
+        def create_stream(self):
+            return FakeStream()
+
+        def decode_stream(self, stream):
+            pass
+
+    wav_path = tmp_path / "speech.wav"
+    _write_wav(wav_path)
+    adapter = SherpaZipformerSTT(
+        tmp_path, num_threads=1, recognizer_factory=lambda *_: FakeRecognizer()
+    )
+
+    result = asyncio.run(adapter.transcribe_scored(wav_path))
+
+    assert (result.text, result.language) == ("Xin chào", "vi")
+    assert result.confidence == pytest.approx(-0.2)

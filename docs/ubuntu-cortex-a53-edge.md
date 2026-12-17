@@ -145,8 +145,18 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | Vietnamese Gipformer 1.5 INT8 | 200-300 MB |
 | English high + Vietnamese medium Piper | 120-220 MB |
 | SQLite and buffers | 20-80 MB |
+| LangGraph child-safety flow | 40-60 MB |
+| Optional cloned voice, VieNeu v3 Nano | 400-500 MB |
 
 Run one Uvicorn worker and keep Live Vision off when memory is tight.
+
+The cloned voice is optional and not in the default budget. On the 2 GB device
+enroll with `--model v3nano` (the Turbo default, 1.1-1.4 GB, does not fit);
+`TTS_CLONE_LANGUAGES=auto` then keeps English on Piper. Use
+`TTS_CLONE_STEPS=8` if replies start too slowly, and measure first audio and
+peak RSS before enabling it for children. Enroll on a desktop
+(`scripts/enroll_voice.py`) and copy only `data/voice/clone_profile.json` to
+the device.
 
 ## Language Policy
 

@@ -28,7 +28,7 @@ async def health(request: Request) -> HealthResponse:
     startup_errors = getattr(providers, "startup_errors", {})
     stt_files_present = (
         settings.lid_model.exists()
-        and settings.stt_model_en.exists()
+        and _stt_model_present(settings.stt_engine_en, settings.stt_model_en)
         and _stt_model_present(settings.stt_engine_vi, settings.stt_model_vi)
     )
     tts_files_present = (
@@ -67,18 +67,21 @@ async def health(request: Request) -> HealthResponse:
             or []
         ),
         default_system_prompt=SYSTEM_PROMPT,
+        safety_flow=_safety_status(request),
+        safety_classifier=bool(
+            getattr(request.app.state, "safety_flow", None)
+            and request.app.state.safety_flow.uses_classifier
+        ),
     )
 
 
+def _safety_status(request: Request) -> str:
+    flow = getattr(request.app.state, "safety_flow", None)
+    return flow.status if flow is not None else "rules"
+
+
 def _stt_model_present(engine: str, path: Path) -> bool:
-    if engine == "sherpa_zipformer":
-        return all(
-            (path / filename).exists()
-            for filename in (
-                "encoder.int8.onnx",
-                "decoder.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt",
-            )
-        )
+    # The adapter reports exact missing files when it loads.
+    if engine.startswith("sherpa_"):
+        return path.is_dir() and any(path.glob("*.onnx"))
     return path.exists()

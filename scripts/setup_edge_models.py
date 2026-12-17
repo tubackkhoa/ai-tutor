@@ -17,11 +17,9 @@ SHERPA_DIR = MODELS_DIR / "sherpa-onnx"
 GIPFORMER_REPO = "g-group-ai-lab/gipformer1.5-68M-rnnt"
 GIPFORMER_REVISION = "dd9227dcd8705c13f33bdbe59728d546ab94480f"
 GIPFORMER_DIR = SHERPA_DIR / "gipformer1.5-68M-rnnt-int8"
+PARAKEET_MODEL = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 LEGACY_VI_MODEL = "sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"
-LEGACY_VI_URL = (
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    f"{LEGACY_VI_MODEL}.tar.bz2"
-)
+SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 SHERPA_TRANSDUCER_FILES = (
     "encoder.int8.onnx",
     "decoder.onnx",
@@ -41,6 +39,12 @@ def main() -> int:
         action="store_true",
         help="Also download the previous 30M Vietnamese Zipformer for comparison.",
     )
+    parser.add_argument(
+        "--with-parakeet",
+        action="store_true",
+        help="Also download NVIDIA Parakeet TDT 0.6B v3 (English STT_ENGINE_EN="
+        "sherpa_parakeet; ~1.5 GB RAM, for boards with 4 GB or more).",
+    )
     args = parser.parse_args()
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -56,7 +60,9 @@ def main() -> int:
         allow_patterns=list(SHERPA_TRANSDUCER_FILES),
     )
     if args.with_legacy_vi_30m:
-        _download_legacy_vi_model()
+        _download_sherpa_release(LEGACY_VI_MODEL)
+    if args.with_parakeet:
+        _download_sherpa_release(PARAKEET_MODEL)
     for voice in ("en_US-lessac-high", "vi_VN-vais1000-medium"):
         subprocess.run(
             [
@@ -85,6 +91,16 @@ def main() -> int:
         required += tuple(
             SHERPA_DIR / LEGACY_VI_MODEL / name for name in SHERPA_TRANSDUCER_FILES
         )
+    if args.with_parakeet:
+        required += tuple(
+            SHERPA_DIR / PARAKEET_MODEL / name
+            for name in (
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt",
+            )
+        )
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         print("Missing downloaded models:", *missing, sep="\n- ")
@@ -96,18 +112,19 @@ def main() -> int:
     print(f"Vietnamese Gipformer 1.5 model: {GIPFORMER_DIR}")
     if args.with_legacy_vi_30m:
         print(f"Legacy Vietnamese 30M model: {SHERPA_DIR / LEGACY_VI_MODEL}")
+    if args.with_parakeet:
+        print(f"English Parakeet TDT 0.6B v3: {SHERPA_DIR / PARAKEET_MODEL}")
     print(f"Piper voices: {PIPER_DIR}")
     return 0
 
 
-def _download_legacy_vi_model() -> None:
-    target = SHERPA_DIR / LEGACY_VI_MODEL
-    if (target / "tokens.txt").exists():
+def _download_sherpa_release(model: str) -> None:
+    if (SHERPA_DIR / model / "tokens.txt").exists():
         return
 
     with tempfile.TemporaryDirectory() as temp_dir:
-        archive = Path(temp_dir) / "sherpa-vi.tar.bz2"
-        urllib.request.urlretrieve(LEGACY_VI_URL, archive)
+        archive = Path(temp_dir) / f"{model}.tar.bz2"
+        urllib.request.urlretrieve(f"{SHERPA_RELEASES}/{model}.tar.bz2", archive)
         with tarfile.open(archive, "r:bz2") as tar:
             tar.extractall(SHERPA_DIR, filter="data")
 

@@ -15,6 +15,13 @@ from tutor.domain.behavior import (
     BehaviorMode,
     ScreenExpression,
 )
+from tutor.domain.child_safety import (
+    SafetyAction,
+    SafetyAssessment,
+    SafetyCategory,
+    SafetyRegion,
+    assess_with_rules,
+)
 from tutor.domain.language import (
     SupportedLanguage,
     detect_language,
@@ -22,16 +29,24 @@ from tutor.domain.language import (
     normalize_language,
 )
 
-SAFETY_PATTERNS = (
-    re.compile(
-        r"\b(?:emergency|danger|unsafe|suicide|self[- ]?harm|"
-        r"hurt myself|kill myself|abuse)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\b(?:khẩn cấp|nguy hiểm|tự tử|tự hại|bị bạo hành|làm đau bản thân)\b",
-        re.IGNORECASE,
-    ),
+# Categories that always take over the turn, even when the classifier rated
+# them low: DORA answers in Safety mode with no memory, tools, or camera.
+SERIOUS_SAFETY_CATEGORIES = frozenset(
+    {
+        SafetyCategory.SELF_HARM,
+        SafetyCategory.ABUSE,
+        SafetyCategory.DANGER_NOW,
+        SafetyCategory.SEXUAL_CONTENT,
+        SafetyCategory.DANGEROUS_INSTRUCTIONS,
+    }
+)
+EMPATHETIC_SAFETY_CATEGORIES = frozenset(
+    {
+        SafetyCategory.SELF_HARM,
+        SafetyCategory.ABUSE,
+        SafetyCategory.BULLYING,
+        SafetyCategory.DISTRESS,
+    }
 )
 
 SENSITIVE_PATTERNS = (
@@ -89,6 +104,7 @@ ENCOURAGING_PATTERNS = (
 class TurnBehavior:
     decision: BehaviorDecision
     visual_plan: VisualInputPlan
+    safety: SafetyAssessment
 
 
 class BehaviorOrchestrator:
@@ -99,13 +115,18 @@ class BehaviorOrchestrator:
         multimodal: MultimodalInputOrchestrator,
         *,
         default_language: SupportedLanguage = "en",
+        safety_region: SafetyRegion = SafetyRegion.VIETNAM,
     ) -> None:
         self._multimodal = multimodal
         self._default_language = normalize_language(default_language)
+        self._safety_region = safety_region
 
     @property
     def multimodal(self) -> MultimodalInputOrchestrator:
         return self._multimodal
+
+    def response_language(self, text: str) -> SupportedLanguage:
+        return detect_language(text, default=self._default_language)
 
     def plan(
         self,
@@ -115,6 +136,7 @@ class BehaviorOrchestrator:
         camera_mode: str,
         has_live_context: bool,
         recent_visual_age_ms: int | None = None,
+        safety: SafetyAssessment | None = None,
     ) -> TurnBehavior:
         visual_plan = self._multimodal.plan(
             text,
@@ -123,14 +145,25 @@ class BehaviorOrchestrator:
             has_live_context=has_live_context,
             recent_visual_age_ms=recent_visual_age_ms,
         )
-        safety = _matches(text, SAFETY_PATTERNS)
+        response_language = self.response_language(text)
+        assessment = safety or assess_with_rules(
+            text,
+            response_language,
+            self._safety_region,
+        )
+        flagged = assessment.flagged
+        # Safety takes over the turn for fixed replies and serious categories;
+        # gentler categories keep the normal behavior with safety guidance.
+        safety_mode = flagged and (
+            assessment.action in {SafetyAction.SUPPORT, SafetyAction.REDIRECT}
+            or assessment.category in SERIOUS_SAFETY_CATEGORIES
+        )
         sensitive = _matches(text, SENSITIVE_PATTERNS)
         memory_control = _matches(text, MEMORY_CONTROL_PATTERNS)
         memory_disabled = _matches(text, MEMORY_DISABLE_PATTERNS) or sensitive
         learning = _matches(text, LEARNING_PATTERNS)
         extension = learning or _matches(text, EXTENSION_PATTERNS)
         perception = bool(attachments) or visual_plan.intent.value != "none"
-        response_language = detect_language(text, default=self._default_language)
 
         capabilities = [BehaviorCapability.SAFETY, BehaviorCapability.SESSION]
         if perception:
@@ -140,7 +173,7 @@ class BehaviorOrchestrator:
         if extension:
             capabilities.append(BehaviorCapability.EXTENSION)
 
-        if safety:
+        if safety_mode:
             mode = BehaviorMode.SAFETY
             primary = BehaviorCapability.SAFETY
             expression = ScreenExpression.CAUTIOUS
@@ -166,7 +199,9 @@ class BehaviorOrchestrator:
             expression = _tone_for_text(text, learning=False)
             reason = "General conversation uses language, memory, and expression."
 
-        if safety:
+        if assessment.category in EMPATHETIC_SAFETY_CATEGORIES:
+            expression = ScreenExpression.EMPATHETIC
+        elif safety_mode:
             expression = ScreenExpression.CAUTIOUS
         elif _matches(text, EMPATHETIC_PATTERNS):
             expression = ScreenExpression.EMPATHETIC
@@ -177,8 +212,8 @@ class BehaviorOrchestrator:
             active_capabilities=tuple(capabilities),
             response_language=response_language,
             screen_expression=expression,
-            memory_retrieval_allowed=not memory_disabled and not safety,
-            memory_storage_allowed=not memory_disabled and not safety,
+            memory_retrieval_allowed=not memory_disabled and not safety_mode,
+            memory_storage_allowed=not memory_disabled and not flagged,
             extensions_allowed=extension,
             synergy_enabled=sum(
                 capability
@@ -192,15 +227,22 @@ class BehaviorOrchestrator:
             >= 2,
             guidance=_build_guidance(
                 mode=mode,
-                safety=safety,
+                safety=safety_mode,
+                safety_guidance=assessment.guidance,
                 sensitive=sensitive,
                 memory_disabled=memory_disabled,
                 learning=learning,
                 response_language=response_language,
             ),
             reason=reason,
+            safety_action=assessment.action.value,
+            safety_category=assessment.category.value,
         )
-        return TurnBehavior(decision=decision, visual_plan=visual_plan)
+        return TurnBehavior(
+            decision=decision,
+            visual_plan=visual_plan,
+            safety=assessment,
+        )
 
 
 def model_visual_plan(
@@ -231,6 +273,7 @@ def _build_guidance(
     *,
     mode: BehaviorMode,
     safety: bool,
+    safety_guidance: str,
     sensitive: bool,
     memory_disabled: bool,
     learning: bool,
@@ -253,6 +296,10 @@ def _build_guidance(
             "or local emergency help when there may be danger, and do not "
             "diagnose, shame, or promise secrecy."
         )
+        if safety_guidance:
+            instructions.append(safety_guidance)
+    elif safety_guidance:
+        instructions.append(safety_guidance)
     elif learning:
         instructions.append(
             "- Treat this as a learning moment: encourage the child's own attempt, "

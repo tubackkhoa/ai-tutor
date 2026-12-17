@@ -43,7 +43,7 @@ not the primary behavior.
 | [ARB] Arbitration | Deterministic precedence in `BehaviorOrchestrator` | Implemented |
 | [SES] Session | Conversation ID plus bounded client history; behavior guidance preserves continuity | Implemented |
 | [SYN] Synergizing | Active-capability plan and multi-capability synergy flag | Implemented |
-| [SAF] Safety filters | Safety and sensitive-data patterns, memory blocking, cautious expression | Implemented baseline |
+| [SAF] Safety filters | LangGraph child-safety flow (`orchestration/safety_flow.py`): bilingual rules, optional classifier, fixed support/redirect replies, category guidance | Implemented |
 | [PER] Perception | Existing visual-intent planner plus image/live-context routing | Implemented for camera/image |
 | [AUD] Audio perception | Browser microphone, VAD, and STT pipeline | Implemented baseline |
 | [CAM] Camera perception | Consent-bound Camera Ready, capture, upload, and Live Vision | Implemented |
@@ -92,6 +92,12 @@ UI uses them only for a compact behavior-state indicator.
 - An explicit “do not remember” or “forget this” request disables retrieval and
   storage for that turn.
 - Safety turns disable retrieval and storage and add cautious response guidance.
+- The child-safety flow's assessment is an input to arbitration: support,
+  redirect, and serious categories select Safety mode; gentler categories
+  (sad, bullied, risky, private details, rude words) keep the chosen behavior
+  with safety guidance, no memory storage, and no tools.
+- Support and redirect turns answer with a fixed reply and never call the
+  language model, memory, camera, or tools.
 - Sensitive credentials are never stored and must not be repeated.
 - Relevant memories are used only when the behavior plan allows retrieval.
 - Camera and microphone consent behavior is unchanged.

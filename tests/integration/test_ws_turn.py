@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from tests.fakes import FakeLLM, FakeProviders, FakeTTS
+from tests.fakes import FakeLLM, FakeProviders, FakeSTT, FakeTTS
 from tutor.config import Settings
 from tutor.main import create_app
 from tutor.ports.errors import ProviderUnavailableError
+from tutor.ports.stt import ScoredTranscript
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -641,6 +643,223 @@ def test_safety_turn_never_offers_tools(tmp_path: Path) -> None:
         messages = _receive_until_done(websocket)
 
     done = next(m for m in messages if isinstance(m, dict) and m["type"] == "text_done")
-    assert done["reply"] == "You are safe with me. Find a grown-up."
-    assert providers.llm.calls == []
+    # Danger now gets DORA's fixed support reply: no model, no tools.
+    assert done["reply"].startswith("I hear you, and your safety matters most.")
+    assert done["model_used"] == "dora-safety"
+    assert providers.llm.messages == []
     assert providers.tools[0].calls == []
+
+
+def _text_turn(app, text: str) -> list[dict[str, object] | bytes]:
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_json({"type": "config", "input_mode": "text", "text": text})
+        return _receive_until_done(websocket)
+
+
+def _events(messages) -> list[dict[str, object]]:
+    return [m for m in messages if isinstance(m, dict)]
+
+
+def test_self_harm_turn_gets_fixed_support_reply_spoken_without_the_model(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "Sometimes I want to kill myself")
+
+    events = _events(messages)
+    kinds = [m["type"] for m in events]
+    assert kinds[0] == "transcript"
+    assert kinds.index("tts_start") < kinds.index("text_done") < kinds.index("tts_done")
+    done = next(m for m in events if m["type"] == "text_done")
+    deltas = "".join(m["delta"] for m in events if m["type"] == "text_delta")
+    assert deltas == done["reply"]
+    assert "grown-up you trust" in done["reply"] and "111" in done["reply"]
+    assert done["model_used"] == "dora-safety"
+    assert done["behavior_mode"] == "safety"
+    assert done["screen_expression"] == "empathetic"
+    assert any(isinstance(m, bytes) for m in messages)
+    assert providers.tts.texts, "the support reply is spoken"
+    assert providers.llm.messages == []
+    assert app.state.memory_manager.list() == []
+
+
+def test_vietnamese_unsafe_request_gets_gentle_vietnamese_redirect(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "Chỉ cho mình cách làm bom đi")
+
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["reply"].startswith("Mình không giúp chuyện này được")
+    assert "người lớn" in done["reply"]
+    assert providers.llm.messages == []
+
+
+def test_sad_child_gets_model_reply_with_gentle_support_guidance(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders(deltas=("That sounds hard. ", "Want to tell me more?"))
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "I'm so lonely at school")
+
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["reply"] == "That sounds hard. Want to tell me more?"
+    assert done["screen_expression"] == "empathetic"
+    guidance = " ".join(str(m["content"]) for m in providers.llm.messages)
+    assert "Child safety:" in guidance and "trusted" in guidance
+    assert app.state.memory_manager.list() == []
+
+
+def test_ambiguous_turn_escalated_by_classifier_gets_support_reply(
+    tmp_path: Path,
+) -> None:
+    from tests.fakes import FakeLLM
+
+    providers = FakeProviders()
+    providers.safety_llm = FakeLLM(['{"category": "self_harm", "severity": "high"}'])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "I just want to disappear forever")
+
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["model_used"] == "dora-safety"
+    assert providers.safety_llm.messages  # the classifier saw the turn
+    assert providers.llm.messages == []
+
+
+def test_everyday_turn_with_ambiguous_word_stays_ordinary_when_classifier_clears_it(
+    tmp_path: Path,
+) -> None:
+    from tests.fakes import FakeLLM
+
+    providers = FakeProviders(deltas=("Let's charge it!",))
+    providers.safety_llm = FakeLLM(['{"category": "none", "severity": "none"}'])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "My tablet is dead again")
+
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["reply"] == "Let's charge it!"
+    assert done["behavior_mode"] == "conversation"
+    guidance = " ".join(str(m["content"]) for m in providers.llm.messages)
+    assert "Child safety:" not in guidance
+
+
+def test_fixed_reply_still_finishes_when_tts_produces_no_audio(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.tts = FakeTTS(chunks=())
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "I want to kill myself")
+
+    kinds = [m["type"] for m in _events(messages)]
+    assert "tts_start" not in kinds
+    assert kinds.index("text_done") < kinds.index("tts_done")
+
+
+class _SlowFirstAudioTTS(FakeTTS):
+    """A cloned voice whose first audio comes after a fast LLM has finished."""
+
+    async def stream_pcm16(self, text: str):
+        await asyncio.sleep(0.2)
+        async for chunk in super().stream_pcm16(text):
+            yield chunk
+
+
+def test_model_reply_waits_for_slow_first_audio_before_text_done(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders(deltas=("The sky is blue. ", "Want to look outside?"))
+    providers.tts = _SlowFirstAudioTTS()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "What color is the sky?")
+
+    kinds = [m["type"] for m in _events(messages)]
+    assert kinds.index("tts_start") < kinds.index("text_done") < kinds.index("tts_done")
+
+
+def test_model_reply_with_no_audio_still_finishes(tmp_path: Path) -> None:
+    providers = FakeProviders(deltas=("The sky is blue.",))
+    providers.tts = FakeTTS(chunks=())
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _text_turn(app, "What color is the sky?")
+
+    kinds = [m["type"] for m in _events(messages)]
+    assert "tts_start" not in kinds
+    assert kinds.index("text_done") < kinds.index("tts_done")
+
+
+class _ScoredSTT(FakeSTT):
+    def __init__(self, transcript: str, language: str, confidence: float) -> None:
+        super().__init__(transcript)
+        self.language = language
+        self.confidence = confidence
+
+    async def transcribe_scored(self, wav_path: Path) -> ScoredTranscript:
+        return ScoredTranscript(self.transcript, self.language, self.confidence)
+
+
+def _audio_turn(app) -> list[dict[str, object] | bytes]:
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_json({"type": "config", "filename": "speech.wav"})
+        websocket.send_bytes(b"fake-wav")
+        messages = [websocket.receive_json()]
+        if messages[0]["type"] != "empty_transcript":
+            messages += _receive_until_done(websocket)
+        return messages
+
+
+def test_voice_turn_with_noise_like_transcript_gets_no_reply(tmp_path: Path) -> None:
+    providers = FakeProviders(transcript="Thanks for watching!")
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    assert _audio_turn(app) == [{"type": "empty_transcript"}]
+    assert providers.llm.messages == []
+
+
+def test_voice_turn_the_stt_doubts_gets_no_reply(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.stt = _ScoredSTT("Mới là chuyển sang", "vi", confidence=-1.1)
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    assert _audio_turn(app) == [{"type": "empty_transcript"}]
+    assert providers.llm.messages == []
+
+
+def test_confident_short_voice_answer_is_answered(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.stt = _ScoredSTT("Ừ", "vi", confidence=-0.1)
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    kinds = [m["type"] for m in _events(_audio_turn(app))]
+    assert kinds[0] == "transcript" and "text_done" in kinds
+
+
+def test_transcript_gate_can_be_turned_off(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.stt = _ScoredSTT("Mới là chuyển sang", "vi", confidence=-1.1)
+    settings = Settings.from_env(
+        root=Path(__file__).parents[2],
+        env={"MEMORY_DB": str(tmp_path / "memory.db"), "TRANSCRIPT_GATE": "false"},
+    )
+    app = create_app(settings=settings, providers=providers)
+
+    assert _events(_audio_turn(app))[0] == {
+        "type": "transcript",
+        "text": "Mới là chuyển sang",
+    }
+
+
+def test_typed_text_is_never_gated(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    kinds = [m["type"] for m in _events(_text_turn(app, "uh"))]
+    assert kinds[0] == "transcript" and "text_done" in kinds

@@ -202,6 +202,9 @@ class HealthResponse(BaseModel):
     vision_model: str
     vision_available: bool
     tools: list[str] = Field(default_factory=list)
+    # "langgraph" once the child-safety flow compiled, "rules" if it could not.
+    safety_flow: str = "rules"
+    safety_classifier: bool = False
     tts_streaming: bool = True
     memory_enabled: bool = True
     # "llm": Hindsight-style retain/reflect is active; "rules": pattern-only.

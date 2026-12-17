@@ -18,6 +18,9 @@ class ProviderSet(Protocol):
     # Optional low-temperature model for memory retain/reflect; None keeps
     # memory rule-based only.
     memory_llm: StreamingChatModel | None
+    # Optional deterministic classifier for ambiguous child-safety turns; None
+    # keeps the safety flow rule-based.
+    safety_llm: StreamingChatModel | None
     # Optional tool servers (MCP) for voice-agent workflows; empty = no tools.
     tools: Sequence[ToolClient]
 

@@ -38,7 +38,9 @@ optional binary audio, then `transcript`, `text_delta`, `tts_start`, binary PCM,
 The default runs a small local language-ID model first. English then uses the
 faster English-only Base model; Vietnamese uses the Gipformer 1.5 68M INT8
 Zipformer transducer. Each STT model loads lazily, so only languages actually used
-occupy RAM.
+occupy RAM. On a desktop or a board with 4 GB or more, NVIDIA Parakeet TDT
+0.6B v3 makes about 3x fewer English errors (`setup_edge_models.py
+--with-parakeet`, `STT_ENGINE_EN=sherpa_parakeet`; see `.env.example`).
 
 ## Install
 
@@ -132,6 +134,39 @@ Open `http://127.0.0.1:8000`.
 - SQLite long-term memory supports local retrieval, deduplication, expiry,
   edit/delete controls, and sensitive-data rejection.
 - No image is persisted by the memory repository.
+- A LangGraph child-safety flow checks every turn. A child who may be hurt or
+  in danger gets a fixed, warm reply that points to a trusted adult and a free
+  helpline; topics that are not for children get a gentle redirect to another
+  activity; sad, bullied, or risky moments get extra guidance for the model.
+  See `docs/architecture.md`.
+
+### Optional cloned voice
+
+```bash
+pip install -r requirements-voice-clone.txt
+python scripts/enroll_voice.py data/my_voice.wav --consent \
+  --segments 0-6.4,14.1-16.1 --preview "Xin chào! Hello, I'm DORA."
+```
+
+Give 8-10 s of one person speaking. `--segments` keeps only the parts where
+that person talks (leave out other voices and noises); pauses and clipped audio
+are cut automatically. The denoiser is off by default because it also strips
+the voice's character; add `--denoise` only for a noisy recording. The clone
+copies the speaker's pace: for a slow speaker add `--tempo 1.3` (higher makes
+words unclear).
+
+Then set `TTS_ENGINE=vieneu_clone` in `.env`. Enrollment writes only a voice
+profile (`data/voice/clone_profile.json`), not the recording. Only clone a voice
+whose owner agreed (a parent for a child's voice). The default VieNeu-TTS v3
+Turbo profile is the clearest clone in both English and Vietnamese and needs a
+board with 4 GB of RAM. On a 2 GB board enroll with `--model v3nano`: it speaks
+Vietnamese only, and English stays on Piper (`TTS_CLONE_LANGUAGES=auto`).
+
+Turbo profiles (`--model v3turbo`) load their ONNX weights from separate
+`.data` files. onnxruntime older than 1.32 rejects these when they come
+straight from the Hugging Face cache, so the adapter then hard-links the files
+into `~/.cache/huggingface/dora-colocated/` and loads them from there. Run the
+app from the project `.venv` so it uses the dependencies installed here.
 
 ## DeepSeek Boundary
 

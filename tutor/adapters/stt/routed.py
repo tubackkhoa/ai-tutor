@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from tutor.ports.language_id import LanguageIdentifier
-from tutor.ports.stt import SpeechToText
+from tutor.ports.stt import ScoredTranscript, SpeechToText
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,9 @@ class LanguageRoutedSTT:
         self._identifier.warmup()
 
     async def transcribe(self, wav_path: Path) -> str:
+        return (await self.transcribe_scored(wav_path)).text
+
+    async def transcribe_scored(self, wav_path: Path) -> ScoredTranscript:
         detected = await self._identifier.identify(wav_path)
         language = detected.language
         # The browser VAD already decided this is speech; an unsure language
@@ -49,4 +53,15 @@ class LanguageRoutedSTT:
             detected.confidence,
             language,
         )
-        return await self._providers[language].transcribe(wav_path)
+        provider = self._providers[language]
+        scored = getattr(provider, "transcribe_scored", None)
+        result = (
+            await scored(wav_path)
+            if scored is not None
+            else ScoredTranscript(text=await provider.transcribe(wav_path))
+        )
+        return replace(
+            result,
+            language=language,
+            language_confidence=detected.confidence,
+        )

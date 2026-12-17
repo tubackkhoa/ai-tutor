@@ -136,8 +136,42 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Sentence splitting flushes on punctuation and final input boundaries.
 - Vietnamese speech is routed to the Vietnamese Piper voice; unsupported scripts
   remain excluded and screen-only explanation prefixes stay out of audio.
-- Pipecat Piper is the only TTS implementation; it must preserve sentence-level
-  streaming, shared sample-rate propagation, and PCM16 framing.
+- Pipecat Piper is the default TTS; the optional cloned voice
+  (`TTS_ENGINE=vieneu_clone`) must preserve the same sentence-level streaming,
+  shared sample-rate propagation, and PCM16 framing.
+
+### Child Safety
+
+- Bilingual rules find self-harm, abuse, danger now, sexual content,
+  dangerous instructions, risky activity, violent content, bullying,
+  distress, private details, and unkind language.
+- Everyday child talk ("con lạc đà", "bị đánh thức", "guns in Fortnite",
+  "is raw dough unsafe?") never gets a support or redirect reply.
+- Clear crises skip the classifier; ambiguous and sad turns reach it; the
+  classifier may escalate but never soften; timeouts keep careful guidance.
+- Support and redirect replies stream, speak, and keep event order
+  (`text_done` after `tts_start`, before `tts_done`), never call the model,
+  and store no memory; a reply whose TTS yields no audio still finishes.
+- Without LangGraph the same rules and fixed replies apply.
+
+### Cloned Voice
+
+- Profiles set the sample rate and voice layout; a missing or invalid
+  profile, or a missing package, keeps Piper.
+- Cloned audio is little-endian PCM16; stopping playback closes the engine
+  stream; engine errors become provider errors.
+- Language routing sends listed languages to the clone, resampled to the
+  fallback rate, and the rest to Piper.
+- Enrollment keeps only the chosen segments, cuts pauses and clipped frames,
+  normalizes level, and `--tempo` speeds speech up without changing pitch.
+
+### Voice Transcript Gate
+
+- Filler, sound captions, loops, known Whisper phrases, foreign scripts, and
+  low-confidence transcripts end a voice turn with `empty_transcript` and no
+  LLM call; short real answers and typed text are always answered.
+- STT adapters report mean token log-probability; the router adds the routed
+  language and LID confidence.
 
 ### Voice-Agent Workflows
 

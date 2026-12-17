@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import tempfile
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from tutor.application.behavior_orchestrator import (
     BehaviorOrchestrator,
     TurnBehavior,
     model_visual_plan,
 )
-from tutor.application.conversation_orchestrator import ConversationOrchestrator
+from tutor.application.conversation_orchestrator import (
+    ConversationOrchestrator,
+    PreparedConversation,
+)
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
@@ -32,21 +38,36 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.contracts.ws_turn import TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
+from tutor.domain.child_safety import SafetyAssessment
+from tutor.domain.language import SupportedLanguage
 from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
     normalize_transcript,
 )
+from tutor.domain.transcript_gate import assess_transcript
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
-from tutor.ports.stt import SpeechToText
+from tutor.ports.stt import ScoredTranscript, SpeechToText
 from tutor.ports.tts import StreamingTextToSpeech
+
+logger = logging.getLogger(__name__)
 
 _QUEUE_DONE = object()
 VisualResolver = Callable[
     [VisualInputRequested],
     Awaitable[VisualInputResolution],
 ]
+# model_used for replies DORA's safety flow wrote without the language model.
+SAFETY_REPLY_MODEL = "dora-safety"
+
+
+class SafetyAssessor(Protocol):
+    async def assess(
+        self,
+        text: str,
+        language: SupportedLanguage,
+    ) -> SafetyAssessment: ...
 
 
 class TurnService:
@@ -63,7 +84,10 @@ class TurnService:
         visual_request_timeout_seconds: float = 30.0,
         max_attachment_bytes: int = 4_000_000,
         model_visual_requests: bool = True,
+        safety_flow: SafetyAssessor | None = None,
+        transcript_min_confidence: Mapping[str, float] | None = None,
     ) -> None:
+        """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
         self._stt = stt
         self._tts = tts
@@ -72,6 +96,8 @@ class TurnService:
         self._visual_request_timeout_seconds = visual_request_timeout_seconds
         self._max_attachment_bytes = max_attachment_bytes
         self._model_visual_requests = model_visual_requests
+        self._safety_flow = safety_flow
+        self._transcript_min_confidence = transcript_min_confidence
 
     async def stream(
         self,
@@ -90,6 +116,8 @@ class TurnService:
         | TurnError
     ]:
         cancel_event = asyncio.Event()
+        # Set once audio starts, TTS goes idle, or the TTS task ends.
+        tts_started = asyncio.Event()
         sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
         tasks: list[asyncio.Task[None]] = []
@@ -103,12 +131,14 @@ class TurnService:
 
             yield Transcript(user_text)
 
+            safety = await self._assess_safety(user_text)
             turn_behavior = self._behavior_orchestrator.plan(
                 user_text,
                 attachments=config.attachments,
                 camera_mode=config.camera_mode,
                 has_live_context=bool(config.live_visual_context),
                 recent_visual_age_ms=config.recent_visual_age_ms,
+                safety=safety,
             )
             self._validate_attachment_size(config)
             visual_plan = turn_behavior.visual_plan
@@ -125,8 +155,9 @@ class TurnService:
                 and turn_behavior.decision.mode is not BehaviorMode.SAFETY
             )
             model_requested = False
+            fixed_reply = turn_behavior.safety.reply
 
-            while True:
+            while fixed_reply is None:
                 if pending_plan is not None:
                     request = self._visual_request(pending_plan)
                     yield request
@@ -150,9 +181,7 @@ class TurnService:
                     behavior_guidance=turn_behavior.decision.guidance,
                     allow_memory=turn_behavior.decision.memory_retrieval_allowed,
                     allow_visual_request=can_ask,
-                    allow_tools=(
-                        turn_behavior.decision.mode is not BehaviorMode.SAFETY
-                    ),
+                    allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
                 )
                 llm_stream = _DeltaStream(self._conversation.stream(prepared))
@@ -175,6 +204,20 @@ class TurnService:
                 )
                 model_requested = True
 
+            if fixed_reply is not None:
+                # Support and redirect replies are fixed text: no memory lookup,
+                # camera, tools, or language model. They stream and speak like
+                # any reply, so the event order and PCM framing are unchanged.
+                prepared = PreparedConversation(
+                    messages=[],
+                    images=(),
+                    model_name=SAFETY_REPLY_MODEL,
+                    language=turn_behavior.decision.response_language,
+                )
+                llm_stream = _DeltaStream(_sentences(fixed_reply))
+                look = LookRequestFilter(enabled=False)
+                opening = ""
+
             try:
                 tts_sample_rate = await asyncio.to_thread(lambda: self._tts.sample_rate)
             except Exception as exc:  # noqa: BLE001 - provider boundaries vary
@@ -196,6 +239,7 @@ class TurnService:
                         sentence_queue,
                         event_queue,
                         cancel_event,
+                        tts_started,
                     )
                 ),
                 asyncio.create_task(
@@ -204,6 +248,7 @@ class TurnService:
                         event_queue,
                         cancel_event,
                         tts_sample_rate,
+                        tts_started,
                     )
                 ),
             ]
@@ -229,6 +274,19 @@ class TurnService:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if llm_stream is not None:
                 await llm_stream.aclose()
+
+    async def _assess_safety(self, user_text: str) -> SafetyAssessment | None:
+        """Run the child-safety flow; on failure the rules in plan() still apply."""
+        if self._safety_flow is None:
+            return None
+        language = self._behavior_orchestrator.response_language(user_text)
+        try:
+            return await self._safety_flow.assess(user_text, language)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - never fail a turn on safety I/O
+            logger.warning("Safety flow failed (%s); using rules", type(exc).__name__)
+            return None
 
     def _visual_request(self, plan: VisualInputPlan) -> VisualInputRequested:
         return VisualInputRequested(
@@ -269,15 +327,39 @@ class TurnService:
                 raise ValueError(
                     "Không đọc được audio. Hãy kiểm tra microphone và định dạng audio."
                 ) from exc
-            transcript = await self._stt.transcribe(wav_path)
+            transcript = await self._transcribe_meaningful(wav_path)
             transcript = normalize_transcript(transcript)
 
         supplemental_text = (config.text or "").strip()
-        return (
-            f"{transcript.strip()}\n{supplemental_text}"
-            if supplemental_text
-            else transcript.strip()
+        return "\n".join(
+            part for part in (transcript.strip(), supplemental_text) if part
         )
+
+    async def _transcribe_meaningful(self, wav_path: Path) -> str:
+        """The transcript, or "" when it is noise-like or doubted by STT."""
+        scored_transcribe = getattr(self._stt, "transcribe_scored", None)
+        if scored_transcribe is None:
+            scored = ScoredTranscript(text=await self._stt.transcribe(wav_path))
+        else:
+            scored = await scored_transcribe(wav_path)
+        if self._transcript_min_confidence is None:
+            return scored.text
+        verdict = assess_transcript(
+            scored.text,
+            language=scored.language,
+            confidence=scored.confidence,
+            min_confidence=self._transcript_min_confidence,
+        )
+        if verdict.accepted:
+            return scored.text
+        # Never log the child's words; the reason and scores are enough.
+        logger.info(
+            "Voice turn ignored: %s (language=%s confidence=%s)",
+            verdict.reason,
+            scored.language,
+            None if scored.confidence is None else round(scored.confidence, 2),
+        )
+        return ""
 
     async def _produce_llm_events(
         self,
@@ -288,9 +370,16 @@ class TurnService:
         sentence_queue: asyncio.Queue[str | None],
         event_queue: asyncio.Queue[object],
         cancel_event: asyncio.Event,
+        tts_started: asyncio.Event,
     ) -> None:
         splitter = SentenceTTSSplitter()
         reply_parts: list[str] = []
+        queued_sentences = 0
+
+        async def queue_sentence(sentence: str) -> None:
+            nonlocal queued_sentences
+            queued_sentences += 1
+            await sentence_queue.put(sentence)
 
         async def emit(text: str) -> None:
             if not text:
@@ -298,7 +387,7 @@ class TurnService:
             reply_parts.append(text)
             await event_queue.put(TextDelta(text))
             for sentence in splitter.feed(text):
-                await sentence_queue.put(sentence)
+                await queue_sentence(sentence)
 
         try:
             await emit(llm_reply.opening)
@@ -309,8 +398,14 @@ class TurnService:
             await emit(llm_reply.look.flush())
 
             for sentence in splitter.flush():
-                await sentence_queue.put(sentence)
+                await queue_sentence(sentence)
 
+            # Contract order is tts_start before text_done: the browser ends the
+            # turn (and may reopen the microphone) on text_done. A reply that
+            # finishes before its first audio (fixed replies, fast LLMs, slower
+            # cloned voices) waits here; the consumer always releases the event.
+            if queued_sentences:
+                await tts_started.wait()
             reply = "".join(reply_parts).strip()
             if not reply and prepared.images:
                 raise ProviderUnavailableError("The vision model returned no response.")
@@ -357,16 +452,23 @@ class TurnService:
         event_queue: asyncio.Queue[object],
         cancel_event: asyncio.Event,
         sample_rate: int,
+        tts_started: asyncio.Event,
     ) -> None:
         started = False
+        spoke_any = False
 
         try:
             while not cancel_event.is_set():
+                if spoke_any and sentence_queue.empty():
+                    # Idle after speaking: a waiting reply may finish even if
+                    # no sentence produced audio.
+                    tts_started.set()
                 sentence = await sentence_queue.get()
                 if sentence is None or cancel_event.is_set():
                     break
 
                 sentence = clean_for_tts(sentence)
+                spoke_any = True
                 if not sentence:
                     continue
 
@@ -378,6 +480,7 @@ class TurnService:
                     if not started:
                         started = True
                         await event_queue.put(TtsStarted(sample_rate))
+                        tts_started.set()
                     await event_queue.put(AudioChunk(chunk))
 
         except Exception as exc:  # noqa: BLE001 - provider boundaries vary
@@ -385,6 +488,7 @@ class TurnService:
                 await event_queue.put(TurnError(str(exc), kind="tts_error"))
 
         finally:
+            tts_started.set()
             if not cancel_event.is_set():
                 await event_queue.put(TtsDone())
             await event_queue.put(_QUEUE_DONE)
@@ -453,6 +557,16 @@ class _LlmReply:
     look: LookRequestFilter
     opening: str
     model_requested_visual: bool
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+async def _sentences(text: str) -> AsyncIterator[str]:
+    """Stream a fixed reply sentence by sentence; the parts join back exactly."""
+    parts = _SENTENCE_END.split(text.strip())
+    for index, part in enumerate(parts):
+        yield part if index == len(parts) - 1 else f"{part} "
 
 
 async def _probe_for_look(

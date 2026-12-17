@@ -11,3 +11,6 @@ models/
 outputs/
 voice/reference-clone.wav
 mcp_servers.json
+# Voice recordings and cloned-voice profiles are personal data.
+data/*.wav
+data/voice/

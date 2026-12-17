@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +58,24 @@ class Settings:
     web_search_tool: str = ""
     tool_timeout_seconds: float = 15.0
     tool_max_rounds: int = 2
+    # Child-safety flow (tutor/orchestration/safety_flow.py).
+    safety_region: str = "vn"
+    safety_model_check: bool = True
+    safety_timeout_seconds: float = 3.0
+    # Voice turns whose transcript is noise-like or doubted by STT get no reply.
+    transcript_gate: bool = True
+    # Minimum mean token log-probability per language (see transcript_gate);
+    # the default follows the engine because each scores on its own scale.
+    stt_min_confidence_en: float = -1.0
+    stt_min_confidence_vi: float = -0.45
+    # TTS engine: piper (default) or vieneu_clone (optional cloned voice).
+    tts_engine: str = "piper"
+    tts_clone_profile: Path | None = None
+    tts_clone_threads: int = 2
+    tts_clone_steps: int = 16
+    # Languages the cloned voice speaks; the others stay on Piper. None = by
+    # profile: v3turbo speaks en and vi, v3nano only vi (its English is unclear).
+    tts_clone_languages: tuple[str, ...] | None = None
 
     @classmethod
     def from_env(
@@ -65,6 +86,7 @@ class Settings:
     ) -> Settings:
         root = root.resolve()
         if env is None:
+            warn_shell_overrides(root / ".env", os.environ)
             load_dotenv(root / ".env")
             source: Mapping[str, str] = os.environ
         else:
@@ -211,6 +233,48 @@ class Settings:
                 source.get("TOOL_MAX_ROUNDS", "2"),
                 "TOOL_MAX_ROUNDS",
             ),
+            safety_region=_normalize_choice(
+                source.get("SAFETY_REGION", "vn"),
+                "SAFETY_REGION",
+                ("vn", "us", "other"),
+            ),
+            safety_model_check=_normalize_bool(
+                source.get("SAFETY_MODEL_CHECK", "true"),
+                "SAFETY_MODEL_CHECK",
+            ),
+            safety_timeout_seconds=float(source.get("SAFETY_TIMEOUT_SECONDS", "3")),
+            transcript_gate=_normalize_bool(
+                source.get("TRANSCRIPT_GATE", "true"),
+                "TRANSCRIPT_GATE",
+            ),
+            stt_min_confidence_en=_min_confidence(
+                source.get("STT_MIN_CONFIDENCE_EN"),
+                source.get("STT_ENGINE_EN", "pipecat_whisper"),
+            ),
+            stt_min_confidence_vi=_min_confidence(
+                source.get("STT_MIN_CONFIDENCE_VI"),
+                source.get("STT_ENGINE_VI", "sherpa_zipformer"),
+            ),
+            tts_engine=_normalize_choice(
+                source.get("TTS_ENGINE", "piper").replace("-", "_"),
+                "TTS_ENGINE",
+                ("piper", "vieneu_clone"),
+            ),
+            tts_clone_profile=_resolve_path(
+                root,
+                source.get("TTS_CLONE_PROFILE", "data/voice/clone_profile.json"),
+            ),
+            tts_clone_threads=_normalize_positive_int(
+                source.get("TTS_CLONE_THREADS", "2"),
+                "TTS_CLONE_THREADS",
+            ),
+            tts_clone_steps=_normalize_positive_int(
+                source.get("TTS_CLONE_STEPS", "16"),
+                "TTS_CLONE_STEPS",
+            ),
+            tts_clone_languages=_normalize_languages(
+                source.get("TTS_CLONE_LANGUAGES", "auto")
+            ),
         )
 
     def ensure_runtime_dirs(self) -> None:
@@ -255,11 +319,36 @@ def _normalize_compute_type(value: str) -> str:
     return normalized
 
 
+STT_ENGINES = (
+    "pipecat_whisper",
+    "sherpa_zipformer",
+    "sherpa_parakeet",
+    "sherpa_qwen3",
+    "sherpa_cohere",
+)
+
+
+# Calibrated 2026-12-16 on real en/vi speech (clean, noisy, child) against
+# noise-only clips. Whisper reports avg_logprob; transducers report mean token
+# log-probability. LLM-decoder engines (qwen3, cohere) report no confidence.
+DEFAULT_MIN_CONFIDENCE = {
+    "pipecat_whisper": -1.0,
+    "sherpa_zipformer": -0.45,
+    "sherpa_parakeet": -0.4,
+}
+
+
+def _min_confidence(value: str | None, engine: str) -> float:
+    if value is not None and value.strip():
+        return float(value)
+    return DEFAULT_MIN_CONFIDENCE.get(_normalize_stt_engine(engine), -1.0)
+
+
 def _normalize_stt_engine(value: str) -> str:
     normalized = value.strip().lower().replace("-", "_")
-    if normalized not in {"pipecat_whisper", "sherpa_zipformer"}:
+    if normalized not in STT_ENGINES:
         raise ValueError(
-            "STT engines must be 'pipecat_whisper' or 'sherpa_zipformer' "
+            f"STT engines must be one of {', '.join(STT_ENGINES)} "
             f"(received {value!r})"
         )
     return normalized
@@ -272,6 +361,29 @@ def _normalize_bool(value: str, name: str) -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ValueError(f"{name} must be true or false (received {value!r})")
+
+
+def _normalize_choice(value: str, name: str, allowed: tuple[str, ...]) -> str:
+    normalized = value.strip().lower()
+    if normalized not in allowed:
+        raise ValueError(
+            f"{name} must be one of {', '.join(allowed)} (received {value!r})"
+        )
+    return normalized
+
+
+def _normalize_languages(value: str) -> tuple[str, ...] | None:
+    if value.strip().lower() in {"", "auto"}:
+        return None
+    languages = tuple(
+        sorted({part.strip().lower() for part in value.split(",") if part.strip()})
+    )
+    if not languages or not set(languages) <= {"en", "vi"}:
+        raise ValueError(
+            "TTS_CLONE_LANGUAGES must be auto or list en and/or vi "
+            f"(received {value!r})"
+        )
+    return languages
 
 
 def _normalize_memory_reasoning(value: str) -> str:
@@ -328,3 +440,30 @@ def _optional_token_limit(value: str) -> int | None:
     if limit < 0:
         raise ValueError(f"LLM_MAX_TOKENS must be 0 or positive (received {value!r})")
     return limit or None
+
+
+def shell_overrides(dotenv_path: Path, environ: Mapping[str, str]) -> list[str]:
+    """Names of .env settings that the shell environment overrides.
+
+    ``load_dotenv`` never replaces variables already exported in the shell, so
+    a terminal that once exported old values keeps using them after .env
+    changes. Only names are returned so secrets never reach the logs.
+    """
+
+    if not dotenv_path.is_file():
+        return []
+    return sorted(
+        name
+        for name, value in dotenv_values(dotenv_path).items()
+        if value is not None and name in environ and environ[name] != value
+    )
+
+
+def warn_shell_overrides(dotenv_path: Path, environ: Mapping[str, str]) -> None:
+    names = shell_overrides(dotenv_path, environ)
+    if names:
+        logger.warning(
+            "Shell environment overrides .env for %s; unset them or start the "
+            "app from a new terminal to use the .env values.",
+            ", ".join(names),
+        )

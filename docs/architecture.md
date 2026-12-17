@@ -27,6 +27,8 @@ Browser text / microphone / image / Camera Ready / Live Vision
        -> en vs vi only (vi pools zh/th/km/... confusions)
        -> unsure: COMPANION_LANGUAGE engine; no speech: empty transcript, no LLM
   -> normalize transcript
+  -> ChildSafetyFlow (LangGraph): screen -> classify? -> support/redirect/guide/allow
+       -> support/redirect: fixed reply, no memory/camera/tools/model call
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
        -> safety, perception, memory, learning, and conversation arbitration
@@ -97,6 +99,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   └── vision_orchestrator.py
 │   ├── orchestration/
 │   │   ├── agent.py
+│   │   ├── safety_flow.py
 │   │   ├── workflow.py
 │   │   └── workflows/{web_search,mcp_tool}.py
 │   ├── contracts/
@@ -105,6 +108,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   └── ws_turn.py
 │   ├── domain/
 │   │   ├── behavior.py
+│   │   ├── child_safety.py
 │   │   ├── language.py
 │   │   ├── messages.py
 │   │   ├── prompts.py
@@ -122,7 +126,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── adapters/
 │   │   ├── audio/pyav.py
 │   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
-│   │   ├── tts/pipecat_piper.py
+│   │   ├── tts/{pipecat_piper,vieneu_clone,routed}.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   ├── mcp/{client,config}.py
 │   │   └── memory/{hashing,sqlite}.py
@@ -167,9 +171,32 @@ audio from escaping the turn.
 - `LanguageRoutedSTT` accepts only `en` and `vi` above the configured minimum
   confidence. Unsupported languages return an empty transcript without calling
   an STT provider, DeepSeek, memory, or TTS.
-- English uses `models/faster-whisper/base.en`.
+- English uses `models/faster-whisper/base.en` by default, or NVIDIA Parakeet
+  TDT 0.6B v3 (`STT_ENGINE_EN=sherpa_parakeet`) where RAM allows.
 - Vietnamese uses the local Gipformer 1.5 68M INT8 Zipformer transducer
   through the Sherpa adapter.
+- `SherpaOfflineSTT` runs every sherpa-onnx family the app supports: Zipformer
+  (`sherpa_zipformer`), Parakeet (`sherpa_parakeet`), Qwen3-ASR
+  (`sherpa_qwen3`), and Cohere Transcribe (`sherpa_cohere`).
+
+STT bake-off (2026-12-16, Mac CPU, 4 threads, int8). English: 73 clean
+LibriSpeech clips + 120 with household/babble/fan noise. Vietnamese: 240
+GigaSpeech2 clips clean and noisy. Noise: 136 noise-only clips.
+
+| Model | en clean / noisy WER | vi clean / noisy WER | p50 | RAM | Noise-only clips with text |
+|-------|----------------------|----------------------|-----|-----|----------------------------|
+| Whisper base.en | 9.2% / 14.1% | - | 458 ms | 0.4 GB | few |
+| Parakeet TDT 0.6B v3 | 3.0% / 4.1% | - | 120 ms | 1.5 GB | 28/136, 1 past the gate |
+| Cohere Transcribe 2B | 2.1% / 2.4% | 12.5% / 16.7% | 523 ms | 3.9 GB | 110/136 ("Thank you.") |
+| Qwen3-ASR 0.6B | 4.3% / 6.8% | 15.1% / 19.7% | 577 ms | 3.0 GB | 46/136 |
+| Whisper large-v3-turbo | 4.3% / 4.5% | 15.5% / 19.7% | 3.9 s | 1.6 GB | - |
+| Gipformer 1.5 68M | - | 7.5% / 9.2% | 87 ms | 0.5 GB | - |
+
+Cohere Transcribe is the most accurate English model but invents "Thank you."
+from silence and noise and reports no confidence to gate it, so Parakeet is
+the English choice. Gipformer stays for Vietnamese: the LLM-decoder models
+drop sentence endings. Cohere Transcribe 2.0 nano needs a sherpa-onnx newer
+than 2.0.4. Young children's speech stays hard for every model tested.
 - Both language providers are lazy and cached independently, so only languages
   actually used consume model RAM.
 - Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.
@@ -189,6 +216,71 @@ audio from escaping the turn.
 - Both voice configs must advertise the same sample rate because the WebSocket
   turn sends one `tts_start.sample_rate`.
 - Pipecat audio frames are reduced to raw bytes at the adapter boundary.
+
+### Optional Cloned Voice
+
+`TTS_ENGINE=vieneu_clone` selects `VieneuCloneTTS` (VieNeu-TTS v3, ONNX
+Runtime, no PyTorch, Apache-2.0). `scripts/enroll_voice.py` turns a 3-10 s
+clip into a profile (speaker embedding + reference codes) once, offline; the
+runtime loads only the profile, never the recording.
+
+| Model | Rate | Runtime RSS (Mac) | First audio (Mac) | Round-trip WER en / vi |
+|-------|------|-------------------|-------------------|------------------------|
+| v3 Turbo (default) | 48 kHz | 1.1-1.4 GB | 0.3-0.4 s | 8% / 4% |
+| v3 Nano | 24 kHz | ~0.4 GB | 1.4-1.9 s | 41% / 8% |
+| Piper (not cloned) | 22.05 kHz | 120-220 MB | fast | 1% / 2% |
+
+WER comes from 12 English and 12 Vietnamese DORA sentences, synthesized and
+transcribed by the app's own STT (2026-12-16, one 8 s reference clip). Most
+remaining Turbo errors are the first word of a sentence and the name "DORA".
+The reference clip matters: other 8 s windows of the same recording gave
+16-27% English WER. Likeness (speaker-embedding cosine to the real speaker,
+two independent models) rose from 0.46 to 0.65, against 0.70 for the speaker's
+own clips, once the reference kept only that speaker's speech, cut pauses, and
+skipped the denoiser; English WER rose with it, since a child-like voice is
+less crisp.
+
+Enrollment peaks at 1.1 GB (Nano) or 2.2 GB (Turbo), so run it on a desktop.
+`TTS_CLONE_LANGUAGES=auto` (default) follows the profile: Turbo speaks English
+and Vietnamese; Nano speaks Vietnamese only. An explicit list or a Nano
+profile wraps the clone in `LanguageRoutedTTS`: listed languages use the
+cloned voice, resampled to Piper's 22.05 kHz so the turn keeps one
+`tts_start.sample_rate`; the others stay on Piper. A missing
+package or profile logs a warning and keeps Piper. Turbo uses fp32 because
+its int8 graph needs x86 VNNI. Fixed English safety replies spell out
+negations ("is not", "do not"): both clone models blurred "can't" into "can"
+in an STT round trip, while Piper did not.
+
+The clone also copies the reference's pace. A slow 6-year-old reference made
+DORA speak 2.4x slower than Piper. `enroll_voice.py --tempo 1.3` speeds the
+reference up (pitch kept) before enrollment: 26% shorter English and 21%
+shorter Vietnamese audio, and as much less generation work, with the same
+clarity and slightly less likeness. Beyond 1.3x clarity drops fast (1.6x:
+English WER 31%, 1.9x: Vietnamese WER 16%).
+
+### Voice Transcript Gate
+
+Noise, sound effects, and unclear audio can pass the browser VAD and come back
+from STT as filler, loops, or text. `domain/transcript_gate.py` decides whether
+a voice transcript is worth answering; a rejected voice turn ends with
+`empty_transcript` and the LLM is never called. Typed text is never gated.
+
+- Rules: no letters, non-Latin script, sound captions (`[Music]`, `LAUGHTER`),
+  known Whisper phrases ("Thanks for watching"), filler only ("uh", "ờ"),
+  repetition loops ("Hey! Hey! Hey!").
+- Confidence: STT adapters return `ScoredTranscript` with the decoder's mean
+  token log-probability (Whisper `avg_logprob`, Gipformer `ys_log_probs`).
+  Defaults `STT_MIN_CONFIDENCE_EN=-1.0` and `STT_MIN_CONFIDENCE_VI=-0.45`.
+- Short answers ("yes", "không", "ừ") are kept: they mean something after a
+  question.
+- Calibration (2026-12-16): all 324 real en/vi speech clips (clean, noisy, a
+  child) kept except one already misrouted; noise-only clips answered dropped
+  from 8 to 4 of 96 (lone "Ừ"). Background talkers remain real speech to STT
+  (32 of 40 still answered); that needs speaker or direction detection.
+- No server-side denoiser: GTCRN before STT raised Gipformer WER on every
+  noisy condition (household 5 dB 8.9% -> 10.5%, babble 10 dB 9.5% -> 12.6%)
+  and did not help clean speech. The browser already applies WebRTC noise
+  suppression, echo cancellation, and gain control.
 
 ## DeepSeek Boundary
 
@@ -298,6 +390,46 @@ TTS, or history is produced:
 - Sensitive identifiers are rejected; `name` is never set automatically.
 - Users can inspect, edit, delete, clear, group, compact, and reflect memories.
 
+## Child Safety Flow
+
+`tutor/orchestration/safety_flow.py` is a LangGraph `StateGraph`, compiled
+once at startup, that runs before behavior arbitration on every turn:
+
+```text
+START -> screen --(nothing found)--------------------------------> allow
+           |--(ambiguous words, or sad/bullied + classifier)----> classify
+           +--(clear rule match)---------------------------------> decide
+classify -> decide --(self-harm, abuse, danger now)---> support  (fixed reply)
+                   |-(sexual, dangerous instructions)-> redirect (fixed reply)
+                   |-(risky, violent, bullying, sad,
+                   |   private details, rude words)---> guide    (model + guidance)
+                   +-(classifier says harmless)-------> allow
+```
+
+- Policy lives in `tutor/domain/child_safety.py`: bilingual rules, categories,
+  fixed English/Vietnamese replies, model guidance, and the classifier prompt.
+- `screen` uses rules only. Patterns are written against everyday child talk
+  ("con lạc đà", "bị đánh thức", "guns in Fortnite" are not crises); play
+  contexts never trigger a weapons refusal.
+- `classify` sends only ambiguous turns ("my phone is dead" vs "I wish I was
+  dead") and sad/bullied turns to `ProviderSet.safety_llm` (temperature 0,
+  40 tokens, `SAFETY_TIMEOUT_SECONDS`). It may escalate a rule result, never
+  soften it; a timeout or error keeps careful guidance.
+- `support` replies thank the child, say it is not their fault where
+  relevant, point to a trusted adult, and name a free helpline for
+  `SAFETY_REGION` (vn: 111 children's helpline, 113/115). `redirect` replies
+  decline kindly and offer another activity (rotating). Neither calls the
+  voice model; they stream and speak like any reply, with
+  `model_used="dora-safety"`, and `text_done` waits for `tts_start` so the
+  browser keeps the turn until the reply is audible.
+- Support, redirect, and serious categories run in Safety mode: no memory
+  retrieval or storage, tools, or `[[LOOK]]`. Gentler categories keep the
+  normal behavior with guidance; memory storage and tools are off.
+- The flow adds ~1.5 ms per turn on a development Mac. If LangGraph cannot be
+  imported, or the flow raises, `BehaviorOrchestrator` applies the same rules
+  and fixed replies without the graph. `/api/health` reports `safety_flow`
+  (`langgraph` or `rules`) and `safety_classifier`.
+
 ## Voice-Agent Workflows (MCP Tools)
 
 DORA can run *workflows*: tasks that need outside data, such as a web search
@@ -360,6 +492,8 @@ it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
 | Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
 | Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
 | Write the tool loop directly instead of LangGraph | The graph has three nodes; avoiding langchain-core keeps RAM and startup low on Cortex-A53 |
+| Use LangGraph for the child-safety flow (requested 2026-12-16) | Explicit, inspectable support/redirect/guide branches; measured cost ~37 MB RSS and a ~2 s import on a Mac, paid once at startup; rules keep working without it |
+| Optional VieNeu-TTS cloned voice, Piper by default | Local, torch-free, bilingual cloning; Turbo (default) is clearest in en and vi but needs ≥4 GB; Nano fits 2 GB for Vietnamese |
 | Adopt Hindsight ideas, not the Hindsight service | Retain/recall/reflect improve memory without PostgreSQL, a second server, or extra resident RAM on the 2 GB target |
 
 ## Non-Goals

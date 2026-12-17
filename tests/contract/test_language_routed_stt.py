@@ -181,3 +181,40 @@ def test_whisper_language_identifier_delegates_to_tiny_model(
     assert captured["shape"] == (160,)
     assert captured["options"] == {"vad_filter": False}
     assert captured["model"] == (model_path, "cpu", "int8")
+
+
+class FakeScoredSTT(FakeSTT):
+    async def transcribe_scored(self, wav_path: Path):
+        from tutor.ports.stt import ScoredTranscript
+
+        self.calls += 1
+        return ScoredTranscript(self.transcript, confidence=-0.2)
+
+
+def test_scored_transcript_carries_routed_language_and_scores(tmp_path: Path) -> None:
+    wav_path = tmp_path / "speech.wav"
+    _write_wav(wav_path)
+    router = LanguageRoutedSTT(
+        identifier=FakeIdentifier("vi", 0.8),
+        providers={"en": FakeSTT("hello"), "vi": FakeScoredSTT("xin chào")},
+    )
+
+    result = asyncio.run(router.transcribe_scored(wav_path))
+
+    assert (result.text, result.language) == ("xin chào", "vi")
+    assert (result.confidence, result.language_confidence) == (-0.2, 0.8)
+
+
+def test_scored_transcript_from_an_unscored_engine_has_no_confidence(
+    tmp_path: Path,
+) -> None:
+    wav_path = tmp_path / "speech.wav"
+    _write_wav(wav_path)
+    router = LanguageRoutedSTT(
+        identifier=FakeIdentifier("en", 0.9),
+        providers={"en": FakeSTT("hello")},
+    )
+
+    result = asyncio.run(router.transcribe_scored(wav_path))
+
+    assert (result.text, result.language, result.confidence) == ("hello", "en", None)
