@@ -218,3 +218,34 @@ def test_scored_transcript_from_an_unscored_engine_has_no_confidence(
     result = asyncio.run(router.transcribe_scored(wav_path))
 
     assert (result.text, result.language, result.confidence) == ("hello", "en", None)
+
+
+class WarmupCountingSTT(FakeSTT):
+    def __init__(self, transcript: str) -> None:
+        super().__init__(transcript)
+        self.warmups = 0
+
+    def warmup(self) -> None:
+        self.warmups += 1
+
+
+@pytest.mark.parametrize("preload, expected_warmups", [(False, 0), (True, 1)])
+def test_warmup_preloads_stt_engines_only_when_asked(
+    preload: bool, expected_warmups: int
+) -> None:
+    identifier = FakeIdentifier("en")
+    english = WarmupCountingSTT("Hello.")
+    vietnamese = WarmupCountingSTT("Xin chào.")
+    routed = LanguageRoutedSTT(
+        identifier=identifier,
+        providers={"en": english, "vi": vietnamese},
+        preload=preload,
+    )
+
+    routed.warmup()
+
+    assert identifier.warmed_up
+    assert (english.warmups, vietnamese.warmups) == (
+        expected_warmups,
+        expected_warmups,
+    )

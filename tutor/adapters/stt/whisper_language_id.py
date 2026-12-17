@@ -38,12 +38,14 @@ class WhisperLanguageIdentifier:
         *,
         device: str = "cpu",
         compute_type: str = "int8",
+        cpu_threads: int = 0,
         model_factory: Callable[[Path, str, str], Any] | None = None,
         language_pools: dict[str, frozenset[str]] | None = None,
     ) -> None:
         self._model_path = model_path
         self._device = device
         self._compute_type = compute_type
+        self._cpu_threads = cpu_threads
         self._model_factory = model_factory
         self._language_pools = dict(language_pools or DEFAULT_LANGUAGE_POOLS)
         self._model: Any | None = None
@@ -93,6 +95,7 @@ class WhisperLanguageIdentifier:
                         str(self._model_path),
                         device=self._device,
                         compute_type=self._compute_type,
+                        cpu_threads=self._cpu_threads,
                     )
         return self._model
 

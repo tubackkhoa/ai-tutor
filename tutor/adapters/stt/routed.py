@@ -21,6 +21,7 @@ class LanguageRoutedSTT:
         providers: Mapping[str, SpeechToText],
         min_confidence: float = 0.55,
         fallback_language: str = "en",
+        preload: bool = False,
     ) -> None:
         if fallback_language not in providers:
             raise ValueError(f"No STT provider for fallback {fallback_language!r}.")
@@ -28,10 +29,18 @@ class LanguageRoutedSTT:
         self._providers = dict(providers)
         self._min_confidence = min_confidence
         self._fallback_language = fallback_language
+        self._preload = preload
 
     def warmup(self) -> None:
-        # STT providers stay lazy so only languages actually used consume RAM.
         self._identifier.warmup()
+        # By default STT providers stay lazy so only languages actually used
+        # consume RAM. Preloading moves each engine's load (Parakeet: ~8 s on
+        # 2 vCPUs) from the child's first turn in that language to startup.
+        if self._preload:
+            for provider in self._providers.values():
+                warmup = getattr(provider, "warmup", None)
+                if warmup is not None:
+                    warmup()
 
     async def transcribe(self, wav_path: Path) -> str:
         return (await self.transcribe_scored(wav_path)).text

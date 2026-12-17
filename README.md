@@ -53,6 +53,12 @@ cp .env.example .env
 python scripts/setup_edge_models.py
 ```
 
+On a 4 GB RAM / 2 vCPU server, start from `.env.example.small` instead
+(`cp .env.example.small .env`). It uses Parakeet for English, Gipformer for
+Vietnamese and the VieNeu Nano cloned voice (Vietnamese only), and preloads
+STT at startup. It needs `python scripts/setup_edge_models.py --with-parakeet`
+and `pip install -r requirements-voice-clone.txt`.
+
 `setup_edge_models.py` downloads:
 
 - `Systran/faster-whisper-tiny`

@@ -28,6 +28,8 @@ class Settings:
     lid_model: Path
     lid_compute_type: str
     lid_min_confidence: float
+    # CPU threads for language identification (default: CPUs available, max 4).
+    lid_threads: int
     stt_engine_en: str
     stt_engine_vi: str
     stt_model_en: Path
@@ -64,6 +66,8 @@ class Settings:
     safety_timeout_seconds: float = 3.0
     # Voice turns whose transcript is noise-like or doubted by STT get no reply.
     transcript_gate: bool = True
+    # Load both STT engines at startup instead of on each language's first turn.
+    stt_preload: bool = False
     # Minimum mean token log-probability per language (see transcript_gate);
     # the default follows the engine because each scores on its own scale.
     stt_min_confidence_en: float = -1.0
@@ -170,6 +174,7 @@ class Settings:
             lid_min_confidence=_normalize_confidence(
                 source.get("LID_MIN_CONFIDENCE", "0.55")
             ),
+            lid_threads=_cpu_threads(source.get("LID_THREADS", ""), "LID_THREADS"),
             stt_engine_en=_normalize_stt_engine(
                 source.get("STT_ENGINE_EN", "pipecat_whisper")
             ),
@@ -181,9 +186,12 @@ class Settings:
             stt_compute_type=_normalize_compute_type(
                 source.get("STT_COMPUTE_TYPE", "int8")
             ),
-            sherpa_num_threads=_normalize_positive_int(
-                source.get("SHERPA_NUM_THREADS", "2"),
-                "SHERPA_NUM_THREADS",
+            sherpa_num_threads=min(
+                _normalize_positive_int(
+                    source.get("SHERPA_NUM_THREADS", "2"),
+                    "SHERPA_NUM_THREADS",
+                ),
+                available_cpus(),
             ),
             tts_voice_en=tts_voice_en,
             tts_voice_vi=tts_voice_vi,
@@ -246,6 +254,10 @@ class Settings:
             transcript_gate=_normalize_bool(
                 source.get("TRANSCRIPT_GATE", "true"),
                 "TRANSCRIPT_GATE",
+            ),
+            stt_preload=_normalize_bool(
+                source.get("STT_PRELOAD", "false"),
+                "STT_PRELOAD",
             ),
             stt_min_confidence_en=_min_confidence(
                 source.get("STT_MIN_CONFIDENCE_EN"),
@@ -393,6 +405,26 @@ def _normalize_memory_reasoning(value: str) -> str:
             "MEMORY_REASONING must be 'llm' or 'rules' " f"(received {value!r})"
         )
     return normalized
+
+
+def available_cpus() -> int:
+    """CPUs this process may run on (CPU affinity / container quota aware)."""
+
+    with suppress(AttributeError, OSError):
+        return max(1, len(os.sched_getaffinity(0)))
+    return max(1, os.cpu_count() or 1)
+
+
+def _cpu_threads(value: str, name: str) -> int:
+    """Explicit thread count, or the available CPUs capped at 4.
+
+    More threads than CPUs makes inference slower, not faster: on a 2 vCPU
+    server Whisper Tiny language ID took ~720 ms with 4 threads, ~490 ms with 2.
+    """
+
+    if value.strip():
+        return _normalize_positive_int(value, name)
+    return min(4, available_cpus())
 
 
 def _normalize_positive_int(value: str, name: str) -> int:

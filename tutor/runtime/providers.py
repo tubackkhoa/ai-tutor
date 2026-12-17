@@ -91,6 +91,7 @@ def build_stt(settings: Settings) -> SpeechToText:
         settings.lid_model,
         device="cpu",
         compute_type=settings.lid_compute_type,
+        cpu_threads=settings.lid_threads,
     )
     return LanguageRoutedSTT(
         identifier=identifier,
@@ -110,6 +111,7 @@ def build_stt(settings: Settings) -> SpeechToText:
         },
         min_confidence=settings.lid_min_confidence,
         fallback_language=settings.default_language,
+        preload=settings.stt_preload,
     )
 
 
