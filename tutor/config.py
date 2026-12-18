@@ -60,6 +60,8 @@ class Settings:
     web_search_tool: str = ""
     tool_timeout_seconds: float = 15.0
     tool_max_rounds: int = 2
+    # Download missing STT/LID/Piper models into MODELS_DIR at startup.
+    model_auto_download: bool = True
     # Child-safety flow (tutor/orchestration/safety_flow.py).
     safety_region: str = "vn"
     safety_model_check: bool = True
@@ -240,6 +242,10 @@ class Settings:
             tool_max_rounds=_normalize_positive_int(
                 source.get("TOOL_MAX_ROUNDS", "2"),
                 "TOOL_MAX_ROUNDS",
+            ),
+            model_auto_download=_normalize_bool(
+                source.get("MODEL_AUTO_DOWNLOAD", "true"),
+                "MODEL_AUTO_DOWNLOAD",
             ),
             safety_region=_normalize_choice(
                 source.get("SAFETY_REGION", "vn"),

@@ -28,6 +28,7 @@ from tutor.domain.child_safety import normalize_region
 from tutor.orchestration import ToolAgent, ToolBox
 from tutor.orchestration.safety_flow import ChildSafetyFlow
 from tutor.ports.providers import ProviderSet
+from tutor.runtime.model_downloads import ensure_models, required_model_paths
 from tutor.runtime.providers import build_local_providers
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ def create_app(
 ) -> FastAPI:
     app_settings = settings or Settings.from_env()
     app_settings.ensure_runtime_dirs()
+    # Injected providers (tests) never trigger network downloads.
+    auto_download = providers is None and app_settings.model_auto_download
     app_providers = providers or build_local_providers(app_settings)
     memory_manager = MemoryManager(
         SQLiteMemoryRepository(app_settings.memory_db),
@@ -102,6 +105,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if auto_download:
+            # Before warmup, so a fresh checkout loads its models on first start.
+            await asyncio.to_thread(ensure_models, required_model_paths(app_settings))
         await app_providers.warmup()
         # Compile the LangGraph safety flow before the first turn.
         await asyncio.to_thread(safety_flow.warmup)

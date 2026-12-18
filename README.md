@@ -59,6 +59,15 @@ Vietnamese and the VieNeu Nano cloned voice (Vietnamese only), and preloads
 STT at startup. It needs `python scripts/setup_edge_models.py --with-parakeet`
 and `pip install -r requirements-voice-clone.txt`.
 
+The server also downloads any missing LID, STT, or Piper model into `models/`
+when it starts (`MODEL_AUTO_DOWNLOAD=true`, the default), using the path in
+`.env` to find its source: `faster-whisper/<name>` from Hugging Face
+`Systran/faster-whisper-<name>`, the pinned Gipformer repo,
+`sherpa-onnx/sherpa-onnx-*` from the sherpa-onnx `asr-models` release, and
+`piper/<voice>.onnx` from the Piper voice list. The first start waits for the
+download; a failed download is logged and the model is reported missing as
+before. Set `MODEL_AUTO_DOWNLOAD=false` on offline devices.
+
 `setup_edge_models.py` downloads:
 
 - `Systran/faster-whisper-tiny`
