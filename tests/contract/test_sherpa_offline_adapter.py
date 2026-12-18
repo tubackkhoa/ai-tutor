@@ -131,3 +131,80 @@ def test_engine_setting_selects_the_model_family_and_language(
 
     assert isinstance(stt, SherpaOfflineSTT)
     assert (stt._kind, stt._language) == (kind, "en")
+
+
+def test_split_at_pauses_cuts_long_audio_in_its_quietest_frame() -> None:
+    import numpy as np
+
+    from tutor.adapters.stt.sherpa_offline import split_at_pauses
+
+    rate = 16_000
+    speech = np.full(25 * rate, 0.5, dtype=np.float32)
+    pause_at = int(8.5 * rate)
+    speech[pause_at : pause_at + rate // 10] = 0.0
+
+    chunks = split_at_pauses(speech, 10.0)
+
+    assert abs(len(chunks[0]) - (pause_at + rate // 40)) <= rate // 20
+    assert all(len(chunk) <= 10 * rate for chunk in chunks)
+    assert sum(len(chunk) for chunk in chunks) == len(speech)
+    assert split_at_pauses(speech, 0.0) == [speech]
+    assert len(split_at_pauses(speech[: 9 * rate], 10.0)) == 1
+
+
+def test_long_turn_is_decoded_in_pieces_and_joined(tmp_path: Path) -> None:
+    decoded: list[int] = []
+
+    class FakeStream:
+        def __init__(self) -> None:
+            self.samples = 0
+
+        def accept_waveform(self, sample_rate: int, waveform) -> None:
+            self.samples = len(waveform)
+
+        @property
+        def result(self) -> SimpleNamespace:
+            return SimpleNamespace(
+                text=f"part{len(decoded)}", ys_log_probs=[-0.1 * len(decoded)]
+            )
+
+    class FakeRecognizer:
+        def create_stream(self) -> FakeStream:
+            return FakeStream()
+
+        def decode_stream(self, stream: FakeStream) -> None:
+            decoded.append(stream.samples)
+
+    wav_path = tmp_path / "long.wav"
+    with wave.open(str(wav_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16_000)
+        wav_file.writeframes(b"\x10\x00" * 16_000 * 12)
+
+    adapter = SherpaOfflineSTT(
+        tmp_path,
+        kind="zipformer",
+        max_chunk_seconds=5.0,
+        recognizer_factory=lambda *_: FakeRecognizer(),
+    )
+    result = asyncio.run(adapter.transcribe_scored(wav_path))
+
+    assert len(decoded) == 3
+    assert all(samples <= 5 * 16_000 for samples in decoded)
+    assert result.text == "part1 part2 part3"
+    assert result.confidence == pytest.approx(-0.2)
+
+
+def test_stt_chunk_seconds_setting_is_validated() -> None:
+    root = Path(__file__).parents[2]
+
+    assert Settings.from_env(root=root, env={}).stt_max_chunk_seconds == 20.0
+    assert (
+        Settings.from_env(
+            root=root, env={"STT_MAX_CHUNK_SECONDS": "0"}
+        ).stt_max_chunk_seconds
+        == 0.0
+    )
+    with pytest.raises(ValueError, match="STT_MAX_CHUNK_SECONDS"):
+        Settings.from_env(root=root, env={"STT_MAX_CHUNK_SECONDS": "2"})

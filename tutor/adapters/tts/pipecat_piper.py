@@ -33,7 +33,9 @@ class PipecatPiperTTS:
 
     @property
     def name(self) -> str:
-        return "Pipecat Piper (English + Vietnamese)"
+        names = {"en": "English", "vi": "Vietnamese"}
+        spoken = " + ".join(names[language] for language in self._voices)
+        return f"Pipecat Piper ({spoken})"
 
     @property
     def sample_rate(self) -> int:
@@ -44,7 +46,7 @@ class PipecatPiperTTS:
         return self._sample_rate
 
     def warmup(self) -> None:
-        for language in ("en", "vi"):
+        for language in self._voices:
             self._get_service(language)
 
     async def stream_pcm16(self, text: str) -> AsyncIterator[bytes]:
@@ -53,6 +55,9 @@ class PipecatPiperTTS:
             return
 
         language = detect_language(text)
+        if language not in self._voices:
+            # A single-language runtime reads stray words with its one voice.
+            language = next(iter(self._voices))
         service = await asyncio.to_thread(self._get_service, language)
 
         from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame

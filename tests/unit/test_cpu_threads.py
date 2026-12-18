@@ -42,3 +42,10 @@ def test_stt_preload_is_off_by_default_and_configurable() -> None:
 
 def test_available_cpus_is_at_least_one() -> None:
     assert config.available_cpus() >= 1
+
+
+def test_release_free_memory_is_safe_on_any_platform() -> None:
+    from tutor.adapters.native_memory import release_free_memory
+
+    release_free_memory()
+    release_free_memory()

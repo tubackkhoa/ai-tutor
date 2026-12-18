@@ -70,6 +70,10 @@ class Settings:
     transcript_gate: bool = True
     # Load both STT engines at startup instead of on each language's first turn.
     stt_preload: bool = False
+    # Longer voice turns are transcribed in pieces of at most this many seconds
+    # (cut at pauses) so one long utterance cannot grow ONNX Runtime's memory
+    # for good. 0 transcribes every turn whole.
+    stt_max_chunk_seconds: float = 20.0
     # Minimum mean token log-probability per language (see transcript_gate);
     # the default follows the engine because each scores on its own scale.
     stt_min_confidence_en: float = -1.0
@@ -82,6 +86,9 @@ class Settings:
     # Languages the cloned voice speaks; the others stay on Piper. None = by
     # profile: v3turbo speaks en and vi, v3nano only vi (its English is unclear).
     tts_clone_languages: tuple[str, ...] | None = None
+    # Languages the companion hears and speaks. One language skips Whisper
+    # language ID and never loads the other language's STT or Piper voice.
+    spoken_languages: tuple[str, ...] = ("en", "vi")
 
     @classmethod
     def from_env(
@@ -156,6 +163,14 @@ class Settings:
                 source.get("LLM_THINKING_MODE", "disabled"),
             )
         )
+        spoken_languages = _normalize_languages(
+            source.get("SPOKEN_LANGUAGES", "en,vi"), "SPOKEN_LANGUAGES"
+        ) or ("en", "vi")
+        default_language = _normalize_default_language(
+            source.get("COMPANION_LANGUAGE", "auto")
+        )
+        if default_language not in spoken_languages:
+            default_language = spoken_languages[0]
 
         return cls(
             project_root=root,
@@ -166,9 +181,7 @@ class Settings:
             deepseek_model=deepseek_model,
             deepseek_api_key=deepseek_api_key,
             deepseek_thinking_mode=deepseek_thinking_mode,
-            default_language=_normalize_default_language(
-                source.get("COMPANION_LANGUAGE", "auto")
-            ),
+            default_language=default_language,
             lid_model=lid_model,
             lid_compute_type=_normalize_compute_type(
                 source.get("LID_COMPUTE_TYPE", "int8")
@@ -261,6 +274,9 @@ class Settings:
                 source.get("TRANSCRIPT_GATE", "true"),
                 "TRANSCRIPT_GATE",
             ),
+            stt_max_chunk_seconds=_normalize_chunk_seconds(
+                source.get("STT_MAX_CHUNK_SECONDS", "20")
+            ),
             stt_preload=_normalize_bool(
                 source.get("STT_PRELOAD", "false"),
                 "STT_PRELOAD",
@@ -291,8 +307,9 @@ class Settings:
                 "TTS_CLONE_STEPS",
             ),
             tts_clone_languages=_normalize_languages(
-                source.get("TTS_CLONE_LANGUAGES", "auto")
+                source.get("TTS_CLONE_LANGUAGES", "auto"), "TTS_CLONE_LANGUAGES"
             ),
+            spoken_languages=spoken_languages,
         )
 
     def ensure_runtime_dirs(self) -> None:
@@ -390,7 +407,7 @@ def _normalize_choice(value: str, name: str, allowed: tuple[str, ...]) -> str:
     return normalized
 
 
-def _normalize_languages(value: str) -> tuple[str, ...] | None:
+def _normalize_languages(value: str, name: str) -> tuple[str, ...] | None:
     if value.strip().lower() in {"", "auto"}:
         return None
     languages = tuple(
@@ -398,8 +415,7 @@ def _normalize_languages(value: str) -> tuple[str, ...] | None:
     )
     if not languages or not set(languages) <= {"en", "vi"}:
         raise ValueError(
-            "TTS_CLONE_LANGUAGES must be auto or list en and/or vi "
-            f"(received {value!r})"
+            f"{name} must be auto or list en and/or vi (received {value!r})"
         )
     return languages
 
@@ -438,6 +454,16 @@ def _normalize_positive_int(value: str, name: str) -> int:
     if number < 1:
         raise ValueError(f"{name} must be at least 1 (received {value!r})")
     return number
+
+
+def _normalize_chunk_seconds(value: str) -> float:
+    seconds = float(value)
+    if seconds != 0 and seconds < 5:
+        raise ValueError(
+            "STT_MAX_CHUNK_SECONDS must be 0 (off) or at least 5 "
+            f"(received {value!r})"
+        )
+    return seconds
 
 
 def _normalize_confidence(value: str) -> float:

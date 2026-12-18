@@ -117,3 +117,27 @@ def test_negative_reply_token_cap_is_rejected() -> None:
             root=Path(__file__).parents[2],
             env={"LLM_MAX_TOKENS": "-1"},
         )
+
+
+def test_single_spoken_language_skips_language_id_and_english_models() -> None:
+    root = Path(__file__).parents[2]
+    settings = Settings.from_env(
+        root=root,
+        env={"SPOKEN_LANGUAGES": "vi", "STT_ENGINE_VI": "sherpa_zipformer"},
+    )
+
+    providers = build_local_providers(settings)
+
+    assert settings.spoken_languages == ("vi",)
+    assert settings.default_language == "vi"
+    assert not isinstance(providers.stt, LanguageRoutedSTT)
+    assert isinstance(providers.tts, PipecatPiperTTS)
+    assert providers.tts.name == "Pipecat Piper (Vietnamese)"
+
+
+def test_spoken_languages_default_to_both_and_are_validated() -> None:
+    root = Path(__file__).parents[2]
+
+    assert Settings.from_env(root=root, env={}).spoken_languages == ("en", "vi")
+    with pytest.raises(ValueError, match="SPOKEN_LANGUAGES"):
+        Settings.from_env(root=root, env={"SPOKEN_LANGUAGES": "fr"})

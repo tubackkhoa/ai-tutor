@@ -26,14 +26,19 @@ async def health(request: Request) -> HealthResponse:
         providers.vision.is_available(),
     )
     startup_errors = getattr(providers, "startup_errors", {})
-    stt_files_present = (
-        settings.lid_model.exists()
-        and _stt_model_present(settings.stt_engine_en, settings.stt_model_en)
-        and _stt_model_present(settings.stt_engine_vi, settings.stt_model_vi)
+    languages = settings.spoken_languages
+    routed = len(languages) > 1
+    stt_models = [getattr(settings, f"stt_model_{lang}") for lang in languages]
+    stt_files_present = (not routed or settings.lid_model.exists()) and all(
+        _stt_model_present(getattr(settings, f"stt_engine_{lang}"), model)
+        for lang, model in zip(languages, stt_models, strict=True)
     )
-    tts_files_present = (
-        settings.tts_voice_en.exists() and settings.tts_voice_vi.exists()
+    tts_files_present = all(
+        getattr(settings, f"tts_voice_{lang}").exists() for lang in languages
     )
+    stt_model = " / ".join(model.name for model in stt_models)
+    if routed:
+        stt_model = f"{settings.lid_model.name} -> {stt_model}"
 
     return HealthResponse(
         ollama=llm_available,
@@ -42,10 +47,7 @@ async def health(request: Request) -> HealthResponse:
         llm_model=providers.llm.name,
         vision_available=vision_available,
         voice_files_present=tts_files_present and "tts" not in startup_errors,
-        stt_model=(
-            f"{settings.lid_model.name} -> "
-            f"{settings.stt_model_en.name} / {settings.stt_model_vi.name}"
-        ),
+        stt_model=stt_model,
         lid_model=str(settings.lid_model),
         stt_model_en=str(settings.stt_model_en),
         stt_model_vi=str(settings.stt_model_vi),

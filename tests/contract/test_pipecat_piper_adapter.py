@@ -55,6 +55,29 @@ def test_pipecat_piper_routes_english_and_vietnamese_voices(
     assert called == ["en", "vi"]
 
 
+def test_single_voice_piper_reads_other_language_text_with_its_voice(
+    tmp_path: Path,
+) -> None:
+    called: list[str] = []
+
+    class FakeService:
+        async def run_tts(self, text: str, context_id: str):
+            yield TTSAudioRawFrame(text.encode(), 22_050, 1, context_id=context_id)
+
+    def factory(language: str, path: Path, sample_rate: int) -> FakeService:
+        called.append(language)
+        return FakeService()
+
+    adapter = PipecatPiperTTS(
+        voices={"vi": _voice(tmp_path, "vi_VN-vais1000-medium")},
+        service_factory=factory,
+    )
+
+    adapter.warmup()
+    assert asyncio.run(_collect(adapter, "Hello there.")) == [b"Hello there."]
+    assert called == ["vi"]
+
+
 def test_pipecat_piper_surfaces_service_errors(tmp_path: Path) -> None:
     class FakeService:
         async def run_tts(self, text: str, context_id: str):

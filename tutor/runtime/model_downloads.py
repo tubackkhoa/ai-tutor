@@ -79,13 +79,11 @@ def model_source(path: Path) -> ModelSource | None:
 def required_model_paths(settings: Settings) -> tuple[Path, ...]:
     """Models every runtime needs; Piper stays the fallback voice for clones."""
 
-    return (
-        settings.lid_model,
-        settings.stt_model_en,
-        settings.stt_model_vi,
-        settings.tts_voice_en,
-        settings.tts_voice_vi,
-    )
+    languages = settings.spoken_languages
+    lid = (settings.lid_model,) if len(languages) > 1 else ()
+    stt = tuple(getattr(settings, f"stt_model_{language}") for language in languages)
+    voices = tuple(getattr(settings, f"tts_voice_{language}") for language in languages)
+    return lid + stt + voices
 
 
 def model_present(path: Path) -> bool:

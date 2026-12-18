@@ -193,3 +193,12 @@ def test_auto_download_is_on_by_default_and_can_be_disabled() -> None:
     assert not Settings.from_env(
         root=ROOT, env={"MODEL_AUTO_DOWNLOAD": "false"}
     ).model_auto_download
+
+
+def test_single_language_needs_no_language_id_or_other_language_models() -> None:
+    settings = Settings.from_env(root=ROOT, env={"SPOKEN_LANGUAGES": "vi"})
+
+    assert required_model_paths(settings) == (
+        settings.stt_model_vi,
+        settings.tts_voice_vi,
+    )

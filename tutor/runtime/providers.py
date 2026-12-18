@@ -87,6 +87,19 @@ def build_tool_clients(settings: Settings) -> list[ToolClient]:
 
 
 def build_stt(settings: Settings) -> SpeechToText:
+    providers = {
+        language: _build_stt_provider(
+            getattr(settings, f"stt_engine_{language}"),
+            getattr(settings, f"stt_model_{language}"),
+            language=language,
+            settings=settings,
+        )
+        for language in settings.spoken_languages
+    }
+    if len(providers) == 1:
+        # One language needs no Whisper language ID: it saves its RAM and its
+        # time on every turn (~0.5 s on a 2 vCPU server).
+        return next(iter(providers.values()))
     identifier = WhisperLanguageIdentifier(
         settings.lid_model,
         device="cpu",
@@ -95,20 +108,7 @@ def build_stt(settings: Settings) -> SpeechToText:
     )
     return LanguageRoutedSTT(
         identifier=identifier,
-        providers={
-            "en": _build_stt_provider(
-                settings.stt_engine_en,
-                settings.stt_model_en,
-                language="en",
-                settings=settings,
-            ),
-            "vi": _build_stt_provider(
-                settings.stt_engine_vi,
-                settings.stt_model_vi,
-                language="vi",
-                settings=settings,
-            ),
-        },
+        providers=providers,
         min_confidence=settings.lid_min_confidence,
         fallback_language=settings.default_language,
         preload=settings.stt_preload,
@@ -128,6 +128,7 @@ def _build_stt_provider(
             kind=ENGINE_KINDS[engine],
             language=language,
             num_threads=settings.sherpa_num_threads,
+            max_chunk_seconds=settings.stt_max_chunk_seconds,
         )
     return PipecatWhisperSTT(
         model_path,
@@ -140,8 +141,8 @@ def _build_stt_provider(
 def _build_tts(settings: Settings) -> StreamingTextToSpeech:
     piper = PipecatPiperTTS(
         voices={
-            "en": settings.tts_voice_en,
-            "vi": settings.tts_voice_vi,
+            language: getattr(settings, f"tts_voice_{language}")
+            for language in settings.spoken_languages
         }
     )
     if settings.tts_engine != "vieneu_clone":

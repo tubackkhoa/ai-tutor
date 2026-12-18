@@ -35,6 +35,7 @@ from typing import Any
 
 import numpy as np
 
+from tutor.adapters.native_memory import release_free_memory
 from tutor.domain.speech_text import clean_for_tts
 from tutor.ports.errors import ProviderUnavailableError
 
@@ -159,6 +160,7 @@ class VieneuCloneTTS:
                 )
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, _DONE)
+                release_free_memory()
 
         worker = asyncio.create_task(asyncio.to_thread(produce))
         try:
