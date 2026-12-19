@@ -105,3 +105,27 @@ def test_pipecat_piper_requires_one_stream_sample_rate(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="share one output sample rate"):
         _ = adapter.sample_rate
+
+
+def test_speaker_is_resolved_by_name_or_index(tmp_path: Path) -> None:
+    from tutor.adapters.tts.pipecat_piper import speaker_index
+
+    voice = tmp_path / "en_GB-vctk-medium.onnx"
+    voice.write_bytes(b"voice")
+    voice.with_suffix(".onnx.json").write_text(
+        json.dumps(
+            {
+                "audio": {"sample_rate": 22_050},
+                "num_speakers": 3,
+                "speaker_id_map": {"p225": 0, "p270": 2},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert speaker_index(voice, "p270") == 2
+    assert speaker_index(voice, "1") == 1
+    with pytest.raises(ValueError, match="p999"):
+        speaker_index(voice, "p999")
+    with pytest.raises(ValueError, match="3 speaker"):
+        speaker_index(voice, "7")

@@ -86,6 +86,10 @@ class Settings:
     # Languages the cloned voice speaks; the others stay on Piper. None = by
     # profile: v3turbo speaks en and vi, v3nano only vi (its English is unclear).
     tts_clone_languages: tuple[str, ...] | None = None
+    # Speaker of a multi-speaker Piper voice (e.g. en_GB-vctk-medium): its name
+    # in the voice's .onnx.json speaker_id_map, or its index. Empty = default.
+    tts_speaker_en: str = ""
+    tts_speaker_vi: str = ""
     # Languages the companion hears and speaks. One language skips Whisper
     # language ID and never loads the other language's STT or Piper voice.
     spoken_languages: tuple[str, ...] = ("en", "vi")
@@ -310,6 +314,8 @@ class Settings:
                 source.get("TTS_CLONE_LANGUAGES", "auto"), "TTS_CLONE_LANGUAGES"
             ),
             spoken_languages=spoken_languages,
+            tts_speaker_en=source.get("TTS_SPEAKER_EN", "").strip(),
+            tts_speaker_vi=source.get("TTS_SPEAKER_VI", "").strip(),
         )
 
     def ensure_runtime_dirs(self) -> None:

@@ -20,9 +20,11 @@ class PipecatPiperTTS:
         self,
         *,
         voices: dict[SupportedLanguage, Path],
+        speakers: dict[SupportedLanguage, str] | None = None,
         service_factory: Callable[[SupportedLanguage, Path, int], Any] | None = None,
     ) -> None:
         self._voices = voices
+        self._speakers = dict(speakers or {})
         self._service_factory = service_factory
         self._services: dict[SupportedLanguage, Any] = {}
         self._load_locks: dict[SupportedLanguage, threading.Lock] = {
@@ -94,6 +96,9 @@ class PipecatPiperTTS:
         if not voice_path.exists():
             raise RuntimeError(f"Missing Piper voice model: {voice_path}")
 
+        speaker = self._speakers.get(language)
+        speaker_id = speaker_index(voice_path, speaker) if speaker else None
+
         from pipecat.services.piper.tts import PiperTTSService
         from pipecat.transcriptions.language import Language
 
@@ -103,8 +108,26 @@ class PipecatPiperTTS:
             settings=PiperTTSService.Settings(
                 voice=voice_path.stem,
                 language=Language.EN if language == "en" else Language.VI,
+                speaker_id=speaker_id,
             ),
         )
+
+
+def speaker_index(voice_path: Path, speaker: str) -> int:
+    """Index of ``speaker`` (a name in the voice's speaker_id_map, or an index)."""
+
+    config_path = voice_path.with_suffix(voice_path.suffix + ".json")
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    names: dict[str, int] = data.get("speaker_id_map") or {}
+    count = int(data.get("num_speakers") or 1)
+    if speaker in names:
+        return int(names[speaker])
+    if speaker.isdigit() and int(speaker) < count:
+        return int(speaker)
+    raise ValueError(
+        f"Speaker {speaker!r} is not in {voice_path.name}, which has "
+        f"{count} speaker(s)"
+    )
 
 
 def _shared_sample_rate(

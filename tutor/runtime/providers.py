@@ -143,7 +143,12 @@ def _build_tts(settings: Settings) -> StreamingTextToSpeech:
         voices={
             language: getattr(settings, f"tts_voice_{language}")
             for language in settings.spoken_languages
-        }
+        },
+        speakers={
+            language: speaker
+            for language in settings.spoken_languages
+            if (speaker := getattr(settings, f"tts_speaker_{language}"))
+        },
     )
     if settings.tts_engine != "vieneu_clone":
         return piper

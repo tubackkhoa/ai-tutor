@@ -141,3 +141,16 @@ def test_spoken_languages_default_to_both_and_are_validated() -> None:
     assert Settings.from_env(root=root, env={}).spoken_languages == ("en", "vi")
     with pytest.raises(ValueError, match="SPOKEN_LANGUAGES"):
         Settings.from_env(root=root, env={"SPOKEN_LANGUAGES": "fr"})
+
+
+def test_piper_speakers_are_read_from_settings() -> None:
+    root = Path(__file__).parents[2]
+    settings = Settings.from_env(
+        root=root, env={"TTS_SPEAKER_EN": " p270 ", "TTS_SPEAKER_VI": ""}
+    )
+
+    providers = build_local_providers(settings)
+
+    assert settings.tts_speaker_en == "p270"
+    assert isinstance(providers.tts, PipecatPiperTTS)
+    assert providers.tts._speakers == {"en": "p270"}
