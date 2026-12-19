@@ -4,7 +4,8 @@ Sentence-level engines (VieNeu v3 Nano) return audio only once a whole piece
 is synthesized. On a small CPU a long sentence after a short one can take
 longer to synthesize than the audio already queued in the browser, so playback
 stalls. The pacer learns this turn's synthesis speed and, only when the queued
-audio would run out first, speaks a long sentence in clause-sized pieces.
+audio would run out first, speaks a long sentence in pieces: at punctuation,
+else just before a joining word such as "khi" or "and".
 Fast engines (Piper) never need it, so their sentences stay whole.
 """
 
@@ -15,6 +16,13 @@ import time
 from collections.abc import Callable
 
 CLAUSE_BREAK_RE = re.compile(r"[,;:–—]\s+")
+# Without punctuation, a speaker would breathe before a joining word. Words
+# that often sit inside a phrase ("nên", "mà", "rồi", "là") are left out.
+CONJUNCTION_BREAK_RE = re.compile(
+    r"\s(?=(?:và|nhưng|còn|khi|thì|vì|để|hoặc|nếu|"
+    r"and|but|so|because|when|or|if|then)\s)",
+    re.IGNORECASE,
+)
 # Shorter pieces cost a full synthesis call each and break the prosody.
 MIN_PIECE_CHARS = 12
 
@@ -54,13 +62,17 @@ class SpeechPacer:
         budget = self.buffered_seconds()
         if rate * len(text) <= budget:
             return text, ""
-        cuts = [
-            match.end()
-            for match in CLAUSE_BREAK_RE.finditer(text)
-            if MIN_PIECE_CHARS <= match.end() <= len(text) - MIN_PIECE_CHARS
-        ]
+        cuts = _cuts(CLAUSE_BREAK_RE, text) or _cuts(CONJUNCTION_BREAK_RE, text)
         if not cuts:
             return text, ""
         fitting = [cut for cut in cuts if rate * cut <= budget]
         cut = fitting[-1] if fitting else cuts[0]
         return text[:cut].rstrip(), text[cut:].lstrip()
+
+
+def _cuts(pattern: re.Pattern[str], text: str) -> list[int]:
+    return [
+        match.end()
+        for match in pattern.finditer(text)
+        if MIN_PIECE_CHARS <= match.end() <= len(text) - MIN_PIECE_CHARS
+    ]
