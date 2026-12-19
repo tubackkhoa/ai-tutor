@@ -24,7 +24,7 @@ SPEC = ToolSpec(
         "results, weather, events, prices, new releases, or any fact that may "
         "have changed since your training. Not for things you already know "
         "well. The query must be short and contain no personal details about "
-        "the child."
+        "the user."
     ),
     parameters={
         "type": "object",

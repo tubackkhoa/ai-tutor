@@ -287,7 +287,7 @@ def _build_guidance(
             "- The companion supports English and Vietnamese; match the user's "
             "current dominant language and do not translate unnecessarily."
         ),
-        "- Preserve the child's conversational continuity and established identity.",
+        "- Preserve the user's conversational continuity and established identity.",
         "- Use one coherent response; do not expose internal routing or module names.",
     ]
     if safety:
@@ -302,8 +302,9 @@ def _build_guidance(
         instructions.append(safety_guidance)
     elif learning:
         instructions.append(
-            "- Treat this as a learning moment: encourage the child's own attempt, "
-            "give one useful hint before the full answer, and keep language age-appropriate."
+            "- Treat this as a learning moment: encourage the user's own attempt, "
+            "give one useful hint before the full answer, and keep language "
+            "right for the user's age."
         )
     if sensitive:
         instructions.append(
