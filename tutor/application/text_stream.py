@@ -9,8 +9,8 @@ from tutor.domain.speech_text import NON_TTS_PREFIXES, clean_for_tts
 SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
 CLAUSE_END_RE = re.compile(r"[,;:\u2013\u2014]\s")
 # Only the first chunk of a reply may break at a clause: it decides how soon
-# the child hears a voice, while later clauses keep natural sentence prosody.
-FIRST_CLAUSE_MIN_CHARS = 48
+# the user hears a voice; later long sentences are paced by tts_pacing.
+FIRST_CLAUSE_MIN_CHARS = 28
 
 
 class SentenceTTSSplitter:

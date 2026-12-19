@@ -83,6 +83,15 @@ def test_sentence_splitter_keeps_short_first_clause_whole() -> None:
     ]
 
 
+def test_sentence_splitter_releases_a_mid_length_first_clause() -> None:
+    splitter = SentenceTTSSplitter()
+
+    assert splitter.feed("Cá heo là động vật có vú nhé, chúng thở bằng phổi. ") == [
+        "Cá heo là động vật có vú nhé,",
+        "chúng thở bằng phổi.",
+    ]
+
+
 def _run(deltas: list[str], *, enabled: bool = True) -> tuple[bool, str]:
     look = LookRequestFilter(enabled=enabled)
     text = ""

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import tempfile
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from tutor.application.events import (
     VisualInputRequested,
 )
 from tutor.application.text_stream import LookRequestFilter, SentenceTTSSplitter
+from tutor.application.tts_pacing import SpeechPacer
 from tutor.application.vision_orchestrator import (
     VisualInputPlan,
     VisualInputResolution,
@@ -462,23 +464,31 @@ class TurnService:
     ) -> None:
         started = False
         spoke_any = False
+        pacer = SpeechPacer()
+        # The rest of a sentence the pacer split, spoken before the next one.
+        carry = ""
+        bytes_per_second = 2 * max(sample_rate, 1)
 
         try:
             while not cancel_event.is_set():
-                if spoke_any and sentence_queue.empty():
-                    # Idle after speaking: a waiting reply may finish even if
-                    # no sentence produced audio.
-                    tts_started.set()
-                sentence = await sentence_queue.get()
-                if sentence is None or cancel_event.is_set():
-                    break
+                if carry:
+                    sentence, carry = carry, ""
+                else:
+                    if spoke_any and sentence_queue.empty():
+                        # Idle after speaking: a waiting reply may finish even
+                        # if no sentence produced audio.
+                        tts_started.set()
+                    queued = await sentence_queue.get()
+                    if queued is None or cancel_event.is_set():
+                        break
+                    sentence = clean_for_tts(queued)
+                    spoke_any = True
+                    if not sentence:
+                        continue
 
-                sentence = clean_for_tts(sentence)
-                spoke_any = True
-                if not sentence:
-                    continue
-
-                async for chunk in self._tts.stream_pcm16(sentence):
+                piece, carry = pacer.next_piece(sentence)
+                synthesis_started = time.monotonic()
+                async for chunk in self._tts.stream_pcm16(piece):
                     if cancel_event.is_set():
                         break
                     if not chunk:
@@ -488,6 +498,10 @@ class TurnService:
                         await event_queue.put(TtsStarted(sample_rate))
                         tts_started.set()
                     await event_queue.put(AudioChunk(chunk))
+                    pacer.audio_sent(len(chunk) / bytes_per_second)
+                pacer.synthesized(
+                    chars=len(piece), elapsed=time.monotonic() - synthesis_started
+                )
 
         except Exception as exc:  # noqa: BLE001 - provider boundaries vary
             if not cancel_event.is_set():

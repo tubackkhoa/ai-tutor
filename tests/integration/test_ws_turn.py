@@ -891,3 +891,41 @@ def test_short_text_turn_replies_in_previous_user_language(tmp_path: Path) -> No
         if message["role"] == "system"
     ]
     assert any("Respond in natural Vietnamese" in text for text in guidance)
+
+
+def test_slow_tts_speaks_a_long_sentence_in_clauses(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from tutor.application import turn_service
+    from tutor.application.tts_pacing import SpeechPacer
+
+    class SlowEnginePacer(SpeechPacer):
+        """Synthesis measured slower than the audio queued so far."""
+
+        def synthesized(self, *, chars: int, elapsed: float) -> None:
+            super().synthesized(chars=chars, elapsed=1.0)
+
+    monkeypatch.setattr(turn_service, "SpeechPacer", SlowEnginePacer)
+    providers = FakeProviders(
+        deltas=(
+            "Cá heo thông minh lắm. ",
+            (
+                "Chúng thở bằng phổi, phải nổi lên mặt nước để hít thở, "
+                "và khi ngủ thì chỉ cho một nửa não nghỉ thôi."
+            ),
+        )
+    )
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps({"type": "config", "input_mode": "text", "text": "Cá heo?"})
+        )
+        _receive_until_done(websocket)
+
+    assert providers.tts.texts[0] == "Cá heo thông minh lắm."
+    assert providers.tts.texts[1] == "Chúng thở bằng phổi,"
+    assert " ".join(providers.tts.texts[1:]) == (
+        "Chúng thở bằng phổi, phải nổi lên mặt nước để hít thở, "
+        "và khi ngủ thì chỉ cho một nửa não nghỉ thôi."
+    )
