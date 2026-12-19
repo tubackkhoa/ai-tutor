@@ -24,7 +24,7 @@ from tutor.domain.child_safety import (
 )
 from tutor.domain.language import (
     SupportedLanguage,
-    detect_language,
+    conversation_language,
     language_name,
     normalize_language,
 )
@@ -85,6 +85,18 @@ LEARNING_PATTERNS = (
     ),
 )
 
+# Practice and homework get a hint first; plain questions get the answer.
+PRACTICE_PATTERNS = (
+    re.compile(
+        r"\b(?:practi[cs]e|quiz|test me|homework|exercise)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:luyện tập|luyện|bài tập|đố|kiểm tra|thử thách)\b",
+        re.IGNORECASE,
+    ),
+)
+
 EXTENSION_PATTERNS = (
     re.compile(r"\b(?:elsa|duolingo|elsaspeak|stem project)\b", re.IGNORECASE),
 )
@@ -125,8 +137,12 @@ class BehaviorOrchestrator:
     def multimodal(self) -> MultimodalInputOrchestrator:
         return self._multimodal
 
-    def response_language(self, text: str) -> SupportedLanguage:
-        return detect_language(text, default=self._default_language)
+    def response_language(
+        self, text: str, previous_user_text: str | None = None
+    ) -> SupportedLanguage:
+        return conversation_language(
+            text, previous_user_text, default=self._default_language
+        )
 
     def plan(
         self,
@@ -137,6 +153,7 @@ class BehaviorOrchestrator:
         has_live_context: bool,
         recent_visual_age_ms: int | None = None,
         safety: SafetyAssessment | None = None,
+        previous_user_text: str | None = None,
     ) -> TurnBehavior:
         visual_plan = self._multimodal.plan(
             text,
@@ -145,7 +162,7 @@ class BehaviorOrchestrator:
             has_live_context=has_live_context,
             recent_visual_age_ms=recent_visual_age_ms,
         )
-        response_language = self.response_language(text)
+        response_language = self.response_language(text, previous_user_text)
         assessment = safety or assess_with_rules(
             text,
             response_language,
@@ -162,6 +179,7 @@ class BehaviorOrchestrator:
         memory_control = _matches(text, MEMORY_CONTROL_PATTERNS)
         memory_disabled = _matches(text, MEMORY_DISABLE_PATTERNS) or sensitive
         learning = _matches(text, LEARNING_PATTERNS)
+        practice = learning and _matches(text, PRACTICE_PATTERNS)
         extension = learning or _matches(text, EXTENSION_PATTERNS)
         perception = bool(attachments) or visual_plan.intent.value != "none"
 
@@ -232,6 +250,7 @@ class BehaviorOrchestrator:
                 sensitive=sensitive,
                 memory_disabled=memory_disabled,
                 learning=learning,
+                practice=practice,
                 response_language=response_language,
             ),
             reason=reason,
@@ -277,6 +296,7 @@ def _build_guidance(
     sensitive: bool,
     memory_disabled: bool,
     learning: bool,
+    practice: bool,
     response_language: SupportedLanguage,
 ) -> str:
     instructions = [
@@ -300,11 +320,17 @@ def _build_guidance(
             instructions.append(safety_guidance)
     elif safety_guidance:
         instructions.append(safety_guidance)
-    elif learning:
+    elif practice:
         instructions.append(
-            "- Treat this as a learning moment: encourage the user's own attempt, "
+            "- Treat this as practice: encourage the user's own attempt, "
             "give one useful hint before the full answer, and keep language "
             "right for the user's age."
+        )
+    elif learning:
+        instructions.append(
+            "- This is a learning question: answer it directly and clearly "
+            "first, then add at most one short example or tip. Do not quiz "
+            "the user or ask them to guess unless they ask to practise."
         )
     if sensitive:
         instructions.append(

@@ -131,7 +131,8 @@ class TurnService:
 
             yield Transcript(user_text)
 
-            safety = await self._assess_safety(user_text)
+            previous_user_text = _previous_user_text(config)
+            safety = await self._assess_safety(user_text, previous_user_text)
             turn_behavior = self._behavior_orchestrator.plan(
                 user_text,
                 attachments=config.attachments,
@@ -139,6 +140,7 @@ class TurnService:
                 has_live_context=bool(config.live_visual_context),
                 recent_visual_age_ms=config.recent_visual_age_ms,
                 safety=safety,
+                previous_user_text=previous_user_text,
             )
             self._validate_attachment_size(config)
             visual_plan = turn_behavior.visual_plan
@@ -275,11 +277,15 @@ class TurnService:
             if llm_stream is not None:
                 await llm_stream.aclose()
 
-    async def _assess_safety(self, user_text: str) -> SafetyAssessment | None:
+    async def _assess_safety(
+        self, user_text: str, previous_user_text: str | None = None
+    ) -> SafetyAssessment | None:
         """Run the child-safety flow; on failure the rules in plan() still apply."""
         if self._safety_flow is None:
             return None
-        language = self._behavior_orchestrator.response_language(user_text)
+        language = self._behavior_orchestrator.response_language(
+            user_text, previous_user_text
+        )
         try:
             return await self._safety_flow.assess(user_text, language)
         except asyncio.CancelledError:
@@ -593,3 +599,11 @@ def _capabilities(turn_behavior: TurnBehavior, *, perception: bool) -> tuple[str
 def _base64_size(value: str) -> int:
     padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
     return max(0, (len(value) * 3) // 4 - padding)
+
+
+def _previous_user_text(config: TurnConfig) -> str | None:
+    """The user's last message before this turn, for short-turn language."""
+    for message in reversed(config.history):
+        if message.role == "user" and message.content.strip():
+            return message.content
+    return None

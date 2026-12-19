@@ -863,3 +863,31 @@ def test_typed_text_is_never_gated(tmp_path: Path) -> None:
 
     kinds = [m["type"] for m in _events(_text_turn(app, "uh"))]
     assert kinds[0] == "transcript" and "text_done" in kinds
+
+
+def test_short_text_turn_replies_in_previous_user_language(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "ok",
+                    "history": [
+                        {"role": "user", "content": "Mình vừa đi đá bóng về"},
+                        {"role": "assistant", "content": "Vui không?"},
+                    ],
+                }
+            )
+        )
+        _receive_until_done(websocket)
+
+    guidance = [
+        str(message["content"])
+        for message in providers.llm.messages
+        if message["role"] == "system"
+    ]
+    assert any("Respond in natural Vietnamese" in text for text in guidance)

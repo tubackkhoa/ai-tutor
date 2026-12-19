@@ -93,3 +93,41 @@ def test_english_input_selects_english_response_language() -> None:
 
     assert plan.decision.response_language == "en"
     assert "Respond in natural English" in plan.decision.guidance
+
+
+def test_short_ambiguous_turn_keeps_previous_user_language() -> None:
+    plan = _orchestrator().plan(
+        "ok",
+        attachments=[],
+        camera_mode="off",
+        has_live_context=False,
+        previous_user_text="Mình vừa đi đá bóng về",
+    )
+
+    assert plan.decision.response_language == "vi"
+    assert "Respond in natural Vietnamese" in plan.decision.guidance
+
+
+def test_learning_question_is_answered_directly() -> None:
+    plan = _orchestrator().plan(
+        "Phi tiêu tiếng Anh là gì?",
+        attachments=[],
+        camera_mode="off",
+        has_live_context=False,
+    )
+
+    assert plan.decision.mode is BehaviorMode.LEARNING
+    assert "answer it directly" in plan.decision.guidance
+    assert "hint before the full answer" not in plan.decision.guidance
+
+
+def test_practice_request_encourages_own_attempt() -> None:
+    plan = _orchestrator().plan(
+        "Can you help me practice my homework?",
+        attachments=[],
+        camera_mode="off",
+        has_live_context=False,
+    )
+
+    assert plan.decision.mode is BehaviorMode.LEARNING
+    assert "hint before the full answer" in plan.decision.guidance

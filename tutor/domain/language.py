@@ -99,5 +99,31 @@ def detect_language(
     return default
 
 
+# A turn this short with no Vietnamese signal ("ok", "yeah", a misheard
+# fragment like "See you?") says little about the language being spoken.
+SHORT_TURN_MAX_WORDS = 2
+
+
+def conversation_language(
+    text: str,
+    previous_user_text: str | None,
+    *,
+    default: SupportedLanguage = "en",
+) -> SupportedLanguage:
+    """Reply language for a turn, keeping the conversation's language on short turns.
+
+    A Vietnamese signal in the turn always wins. Otherwise a turn of at most
+    ``SHORT_TURN_MAX_WORDS`` words follows the user's previous turn, so "ok"
+    in a Vietnamese conversation is not answered in English.
+    """
+    if detect_language(text, default="en") == "vi":
+        return "vi"
+    words = _WORD_PATTERN.findall(unicodedata.normalize("NFC", text).casefold())
+    has_previous = bool(previous_user_text and previous_user_text.strip())
+    if has_previous and len(words) <= SHORT_TURN_MAX_WORDS:
+        return detect_language(previous_user_text or "", default=default)
+    return detect_language(text, default=default)
+
+
 def language_name(language: SupportedLanguage) -> str:
     return "Vietnamese" if language == "vi" else "English"
