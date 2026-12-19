@@ -106,6 +106,8 @@ class TurnService:
         config: TurnConfig,
         audio_bytes: bytes | None,
         visual_resolver: VisualResolver,
+        *,
+        commit: Callable[[], Awaitable[bool]] | None = None,
     ) -> AsyncIterator[
         Transcript
         | TextDelta
@@ -126,7 +128,15 @@ class TurnService:
         llm_stream: _DeltaStream | None = None
 
         try:
-            user_text = await self._read_user_text(config, audio_bytes)
+            if commit is None:
+                user_text = await self._read_user_text(config, audio_bytes)
+            else:
+                committed_text = await self._read_committed_text(
+                    config, audio_bytes, commit
+                )
+                if committed_text is None:
+                    return
+                user_text = committed_text
             if not user_text:
                 yield EmptyTranscript()
                 return
@@ -312,6 +322,26 @@ class TurnService:
             raise ValueError(
                 f"Attachments exceed the {self._max_attachment_bytes} byte limit."
             )
+
+    async def _read_committed_text(
+        self,
+        config: TurnConfig,
+        audio_bytes: bytes | None,
+        commit: Callable[[], Awaitable[bool]],
+    ) -> str | None:
+        """Transcribe a provisional turn now; report it only once committed.
+
+        The audio arrived when the speaker paused. Recognition runs during the
+        rest of the end-of-speech silence; the transcript, or a failure, is
+        used only if the browser commits. None means the turn was dropped.
+        """
+        try:
+            user_text = await self._read_user_text(config, audio_bytes)
+        except Exception:
+            if not await commit():
+                return None
+            raise
+        return user_text if await commit() else None
 
     async def _read_user_text(
         self,

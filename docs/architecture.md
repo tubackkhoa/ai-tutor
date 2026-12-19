@@ -330,6 +330,21 @@ Preserved:
 - `vision_request` / `vision_response` on the same socket;
 - disconnect, stop-audio, barge-in, and queue shutdown behavior.
 
+Added without changing the above:
+
+- Early speech recognition. When the speaker first pauses (350 ms of
+  silence), the browser may send the utterance so far with
+  `"await_commit": true`. The server transcribes it during the rest of the
+  end-of-speech silence but emits nothing, not even an error, until the
+  browser sends `{"type":"commit"}`; `{"type":"cancel"}`, a closed socket,
+  or 20 s without a commit drops the turn. If the speaker goes on, the
+  browser cancels and later sends the full utterance as usual. This saves
+  about 0.65 s plus connection and upload time; measured word error rate
+  is unchanged (6.86% vs 6.60% on 23 clips, within noise-to-noise variation).
+- TTS pacing. Sentence-level engines may receive a long sentence in clause
+  pieces when it would not be synthesized before the queued audio ends
+  (`application/tts_pacing.py`). Event order and PCM framing are unchanged.
+
 ## Vision And Privacy
 
 - Camera and microphone require explicit user actions.

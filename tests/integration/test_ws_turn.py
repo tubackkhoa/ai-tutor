@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -893,6 +894,74 @@ def test_short_text_turn_replies_in_previous_user_language(tmp_path: Path) -> No
     assert any("Respond in natural Vietnamese" in text for text in guidance)
 
 
+def _wait_until(condition, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.01)
+
+
+def _provisional_config() -> str:
+    return json.dumps({"type": "config", "input_mode": "audio", "await_commit": True})
+
+
+def test_provisional_audio_is_transcribed_before_commit(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(_provisional_config())
+        websocket.send_bytes(b"fake-wav")
+        # Speech recognition runs while the browser is still waiting for silence,
+        # but nothing reaches the conversation until the turn is committed.
+        _wait_until(lambda: providers.stt.calls == 1)
+        assert providers.llm.messages == []
+
+        websocket.send_text(json.dumps({"type": "commit"}))
+        messages = _receive_until_done(websocket)
+
+    types = [message["type"] for message in messages if isinstance(message, dict)]
+    assert types[0] == "transcript"
+    assert types[-1] == "tts_done"
+    assert providers.stt.calls == 1
+    assert providers.llm.messages
+
+
+def test_cancelled_provisional_turn_never_reaches_the_model(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(_provisional_config())
+        websocket.send_bytes(b"fake-wav")
+        websocket.send_text(json.dumps({"type": "cancel"}))
+        message = websocket.receive()
+
+    assert message["type"] == "websocket.close"
+    assert providers.llm.messages == []
+    assert app.state.memory_manager.list() == []
+
+
+def test_await_commit_requires_audio_input(tmp_path: Path) -> None:
+    app = create_app(settings=_settings(tmp_path), providers=FakeProviders())
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(
+            json.dumps(
+                {
+                    "type": "config",
+                    "input_mode": "text",
+                    "text": "hi",
+                    "await_commit": True,
+                }
+            )
+        )
+        payload = websocket.receive_json()
+
+    assert payload["type"] == "error"
+    assert "Invalid turn config" in payload["message"]
+
+
 def test_slow_tts_speaks_a_long_sentence_in_clauses(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -929,3 +998,28 @@ def test_slow_tts_speaks_a_long_sentence_in_clauses(
         "Chúng thở bằng phổi, phải nổi lên mặt nước để hít thở, "
         "và khi ngủ thì chỉ cho một nửa não nghỉ thôi."
     )
+
+
+def test_provisional_audio_error_waits_for_commit(tmp_path: Path) -> None:
+    providers = FakeProviders()
+
+    def broken_prepare(*_args, **_kwargs):
+        raise ValueError("bad audio")
+
+    providers.audio.prepare = broken_prepare
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(_provisional_config())
+        websocket.send_bytes(b"fake-wav")
+        websocket.send_text(json.dumps({"type": "cancel"}))
+        dropped = websocket.receive()
+
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(_provisional_config())
+        websocket.send_bytes(b"fake-wav")
+        websocket.send_text(json.dumps({"type": "commit"}))
+        committed = websocket.receive_json()
+
+    assert dropped["type"] == "websocket.close"
+    assert committed["type"] == "error"

@@ -26,11 +26,13 @@ class FakeSTT:
     def __init__(self, transcript: str = "Hello tutor") -> None:
         self.transcript = transcript
         self.warmed_up = False
+        self.calls = 0
 
     def warmup(self) -> None:
         self.warmed_up = True
 
     async def transcribe(self, wav_path: Path) -> str:
+        self.calls += 1
         return self.transcript
 
 

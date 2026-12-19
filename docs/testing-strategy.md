@@ -48,6 +48,11 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - `text_done` and `tts_done` each arrive exactly once on success.
 - Provider errors emit a typed error event and close queued work.
 - Text-only ordinary conversation never emits `vision_request`.
+- A provisional (`await_commit`) audio turn is transcribed before the commit,
+  reaches the model only after it, and emits nothing (errors included) when
+  cancelled.
+- A slow sentence-level TTS speaks a long sentence in clause pieces whose
+  concatenation is the whole sentence.
 - Visual intent emits one request and uses the returned image with the original text.
 - Missing image emits an explicit error and never calls the vision model.
 - A model reply of exactly `[[LOOK]]` emits one `vision_request`, streams the

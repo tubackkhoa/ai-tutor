@@ -10,7 +10,13 @@ export const VAD_DEFAULTS = Object.freeze({
   // A cough or speaker echo must not cut the companion off mid-reply.
   bargeInMinSpeechMs: 320,
   minUtteranceMs: 350,
-  maxUtteranceMs: 45000
+  maxUtteranceMs: 45000,
+  // After this much silence the utterance so far is sent for early speech
+  // recognition; the turn is committed only when the full end-of-speech
+  // silence passes, or dropped if the speaker goes on.
+  prefetchSilenceMs: 350,
+  // Prefetching only pays off when it starts well before the turn ends.
+  prefetchMinGainMs: 200
 });
 
 export class VadDetector {
@@ -31,6 +37,7 @@ export class VadDetector {
     this.speechDurationMs = 0;
     this.totalUtteranceMs = 0;
     this.silenceDurationMs = 0;
+    this.prefetchPending = false;
   }
 
   processFrame(rawFrame, sampleRate, options) {
@@ -142,30 +149,58 @@ export class VadDetector {
   _processSpeaking(chunk, chunkMs, continueThreshold, silenceMs) {
     this.utteranceChunks.push(chunk);
     this.totalUtteranceMs += chunkMs;
+    let prefetch = null;
+    let prefetchCancelled = false;
 
     if (this.smoothedRms > continueThreshold) {
       this.silenceDurationMs = 0;
       this.speechDurationMs += chunkMs;
+      if (this.prefetchPending) {
+        this.prefetchPending = false;
+        prefetchCancelled = true;
+      }
     } else {
       this.silenceDurationMs += chunkMs;
+      if (this._shouldPrefetch(silenceMs)) {
+        this.prefetchPending = true;
+        prefetch = encodeWav16k(mergeFloat32Chunks(this.utteranceChunks));
+      }
     }
 
     if (
       this.silenceDurationMs >= silenceMs ||
       this.totalUtteranceMs >= this.options.maxUtteranceMs
     ) {
+      // Only silence followed the prefetch, so it holds the whole utterance.
+      const prefetchValid = this.prefetchPending;
       const utteranceReady = this.commit();
       return {
         level: this._level(),
         speaking: false,
         utteranceReady,
+        prefetchValid: Boolean(utteranceReady) && prefetchValid,
         // Speech ended but was too short to send: callers must leave the
         // "speaking" UI state instead of waiting for a turn that never comes.
         speechDiscarded: !utteranceReady
       };
     }
 
-    return { level: this._level(), speaking: true };
+    const result = { level: this._level(), speaking: true };
+    if (prefetch) result.prefetch = prefetch;
+    if (prefetchCancelled) result.prefetchCancelled = true;
+    return result;
+  }
+
+  _shouldPrefetch(silenceMs) {
+    const { prefetchSilenceMs, prefetchMinGainMs, minUtteranceMs } =
+      this.options;
+    return (
+      !this.prefetchPending &&
+      prefetchSilenceMs > 0 &&
+      silenceMs - prefetchSilenceMs >= prefetchMinGainMs &&
+      this.silenceDurationMs >= prefetchSilenceMs &&
+      this.speechDurationMs >= minUtteranceMs
+    );
   }
 
   _thresholds(sensitivityValue) {

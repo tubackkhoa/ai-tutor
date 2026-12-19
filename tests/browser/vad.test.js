@@ -92,3 +92,68 @@ test('VAD needs a longer onset before barging in on AI speech', () => {
   }
   assert.equal(started, true);
 });
+
+function speakThenPause(vad, { speechFrames = 50, silenceFrames = 0, opts = options }) {
+  const results = [];
+  for (let i = 0; i < speechFrames; i++) {
+    results.push(vad.processFrame(frame(0.2), 16000, opts));
+  }
+  for (let i = 0; i < silenceFrames; i++) {
+    results.push(vad.processFrame(frame(0), 16000, opts));
+  }
+  return results;
+}
+
+const longSilence = { ...options, silenceMs: 1000 };
+
+test('VAD prefetches the utterance once the speaker pauses', () => {
+  const vad = new VadDetector({ prefetchSilenceMs: 350 });
+  // 10 ms frames: 500 ms of speech, then 450 ms of silence (the level
+  // meter takes ~70 ms to fall below the speech threshold).
+  const results = speakThenPause(vad, { silenceFrames: 45, opts: longSilence });
+  const prefetches = results.filter((result) => result.prefetch);
+
+  assert.equal(prefetches.length, 1);
+  assert.ok(prefetches[0].prefetch instanceof ArrayBuffer);
+  assert.equal(vad.state, 'speaking');
+});
+
+test('VAD cancels the prefetch when speech resumes', () => {
+  const vad = new VadDetector({ prefetchSilenceMs: 350 });
+  speakThenPause(vad, { silenceFrames: 45, opts: longSilence });
+  const resumed = speakThenPause(vad, { speechFrames: 5, opts: longSilence });
+
+  assert.equal(resumed.some((result) => result.prefetchCancelled), true);
+});
+
+test('VAD marks the final utterance as matching the last prefetch', () => {
+  const vad = new VadDetector({ prefetchSilenceMs: 350 });
+  const results = speakThenPause(vad, { silenceFrames: 110, opts: longSilence });
+  const ready = results.find((result) => result.utteranceReady);
+
+  assert.ok(ready);
+  assert.equal(ready.prefetchValid, true);
+});
+
+test('VAD final utterance after resumed speech has no valid prefetch', () => {
+  const vad = new VadDetector({ prefetchSilenceMs: 350 });
+  speakThenPause(vad, { silenceFrames: 45, opts: longSilence });
+  speakThenPause(vad, { speechFrames: 20, opts: longSilence });
+  // End by the length limit while still speaking: nothing was prefetched.
+  const capped = new VadDetector({ prefetchSilenceMs: 350, maxUtteranceMs: 600 });
+  const results = speakThenPause(capped, { speechFrames: 80, opts: longSilence });
+  const ready = results.find((result) => result.utteranceReady);
+
+  assert.ok(ready);
+  assert.equal(ready.prefetchValid, false);
+});
+
+test('VAD skips prefetching when the end-of-speech silence is too short to gain', () => {
+  const vad = new VadDetector({ prefetchSilenceMs: 350 });
+  const results = speakThenPause(vad, {
+    silenceFrames: 100,
+    opts: { ...options, silenceMs: 500 }
+  });
+
+  assert.equal(results.some((result) => result.prefetch), false);
+});

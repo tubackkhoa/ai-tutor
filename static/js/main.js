@@ -41,6 +41,8 @@ let currentTtsInitialized = false;
 let currentTtsFinished = false;
 let pendingAttachment = null;
 let pendingVision = null;
+// An early (awaitCommit) speech turn waiting for the end of the pause.
+let provisionalTurn = null;
 let uploadForVision = false;
 let liveVisualContext = null;
 let liveVisualUpdatedAt = null;
@@ -179,6 +181,7 @@ const turnSocket = new TurnSocketClient({
   },
   onVisionRequest: handleVisionRequest,
   onSocketError: () => {
+    if (provisionalTurn) return;
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -189,6 +192,12 @@ const turnSocket = new TurnSocketClient({
     refreshSessionUI();
   },
   onClose: ({ wasClean, opened, turnHadStarted }) => {
+    if (provisionalTurn) {
+      // An uncommitted early turn ended (server timeout or network): the
+      // speaker is still talking, so the full utterance is sent as usual.
+      provisionalTurn = null;
+      return;
+    }
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -566,7 +575,7 @@ async function startSession() {
     micPaused = false;
     vad.noiseFloor = 0.006;
     vad.smoothedRms = 0;
-    vad.reset();
+    resetVad();
 
     view.setStatus(
       'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
@@ -591,7 +600,7 @@ function stopSession() {
   interruptPlayback();
   playback.stop(true);
   capture.stop();
-  vad.reset();
+  resetVad();
   view.setStatus('Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
   refreshSessionUI();
 }
@@ -643,9 +652,15 @@ function processMicFrame(rawFrame, sampleRate) {
     refreshSessionUI();
   }
 
+  if (result.prefetchCancelled) cancelProvisionalTurn();
+  if (result.prefetch) startProvisionalTurn(result.prefetch);
+
   if (result.utteranceReady) {
-    sendTurnStreaming(result.utteranceReady);
+    if (!(result.prefetchValid && commitProvisionalTurn())) {
+      sendTurnStreaming(result.utteranceReady);
+    }
   } else if (result.speechDiscarded) {
+    cancelProvisionalTurn();
     // Too short to be speech (cough, click, echo tail): go back to listening
     // visibly instead of showing "listening to you" forever.
     showIdleStatus();
@@ -716,7 +731,62 @@ function beginTurn({
 }) {
   abortActiveTurn();
   interruptPlayback();
+  showTurnInProgress(status);
+  turnSocket.start(
+    turnRequest({ inputMode, text, audio, filename, attachments })
+  );
+}
 
+// Early speech recognition: when the speaker pauses, the utterance so far is
+// sent with awaitCommit. The server transcribes it during the rest of the
+// end-of-speech silence; the turn starts on commit or is dropped if the
+// speaker goes on. Nothing on screen changes until the commit.
+
+function startProvisionalTurn(wavBuffer) {
+  if (isProcessingTurn || pendingVision || isAISpeaking) return;
+  const supplementalText = view.messageInput.value.trim();
+  provisionalTurn = { supplementalText };
+  turnSocket.start(
+    turnRequest({
+      inputMode: 'audio',
+      text: supplementalText || null,
+      audio: wavBuffer,
+      filename: 'vad.wav',
+      attachments: pendingAttachment ? [pendingAttachment] : [],
+      awaitCommit: true
+    })
+  );
+}
+
+function resetVad() {
+  cancelProvisionalTurn();
+  vad.reset();
+}
+
+function cancelProvisionalTurn() {
+  if (!provisionalTurn) return;
+  provisionalTurn = null;
+  turnSocket.abort();
+}
+
+// True when the early turn was confirmed; false means send the turn again.
+function commitProvisionalTurn() {
+  const turn = provisionalTurn;
+  provisionalTurn = null;
+  if (!turn || !turnSocket.commit()) return false;
+  consumePendingAttachment();
+  if (
+    turn.supplementalText &&
+    view.messageInput.value.trim() === turn.supplementalText
+  ) {
+    view.messageInput.value = '';
+  }
+  interruptPlayback();
+  showTurnInProgress('Đang nhận diện giọng nói...');
+  return true;
+}
+
+function showTurnInProgress(status) {
   cancelReplyRender();
   currentUserTranscript = '';
   currentStreamedText = '';
@@ -730,8 +800,18 @@ function beginTurn({
   view.setTextBusy(true);
   view.setStatus(status, 'busy');
   refreshSessionUI();
+}
+
+function turnRequest({
+  inputMode,
+  text,
+  audio,
+  filename = null,
+  attachments,
+  awaitCommit = false
+}) {
   const currentLiveContext = freshLiveVisualContext();
-  turnSocket.start({
+  return {
     inputMode,
     text,
     history: conversation.history,
@@ -745,8 +825,9 @@ function beginTurn({
     liveVisualUpdatedAt: currentLiveContext?.timestamp || null,
     // Lets "what color is it?" reuse a photo taken moments ago, while the
     // same words without a recent photo stay a general-knowledge question.
-    recentVisualAgeMs: recentVisualAgeMs()
-  });
+    recentVisualAgeMs: recentVisualAgeMs(),
+    awaitCommit
+  };
 }
 
 function recentVisualAgeMs() {
@@ -771,6 +852,7 @@ function freshLiveVisualContext() {
 }
 
 function abortActiveTurn() {
+  provisionalTurn = null;
   turnSocket.abort();
   isProcessingTurn = false;
   retryAllowed = false;
@@ -950,7 +1032,7 @@ view.sessionBtn.addEventListener('click', () => {
 view.pauseMicBtn.addEventListener('click', () => {
   if (!sessionActive) return;
   micPaused = !micPaused;
-  vad.reset();
+  resetVad();
   if (micPaused) {
     view.setStatus('Mic đang tạm dừng.');
   } else {
@@ -991,7 +1073,7 @@ view.clearBtn.addEventListener('click', () => {
 document.addEventListener('visibilitychange', async () => {
   pageIsVisible = !document.hidden;
   if (!pageIsVisible) {
-    vad.reset();
+    resetVad();
     interruptionNoticeShown = true;
     return;
   }
@@ -1033,7 +1115,7 @@ window.addEventListener('pageshow', () => {
 
 window.addEventListener('pagehide', () => {
   pageIsVisible = false;
-  vad.reset();
+  resetVad();
 });
 
 window.addEventListener('beforeunload', () => {

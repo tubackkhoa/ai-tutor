@@ -94,6 +94,10 @@ class TurnConfig(BaseModel):
     # Age of the browser's newest cached frame; lets follow-ups ("what color is
     # it?") reuse a photo without treating general questions as visual.
     recent_visual_age_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    # Audio sent early, when the speaker first pauses: transcribe it now, but
+    # start the reply only after a TurnCommit "commit" (the pause was the end
+    # of the utterance). "cancel" or a closed socket drops the turn.
+    await_commit: bool = False
 
     @field_validator("filename")
     @classmethod
@@ -104,6 +108,8 @@ class TurnConfig(BaseModel):
     def validate_input(self) -> TurnConfig:
         if self.input_mode == "text" and not (self.text or "").strip():
             raise ValueError("Text input cannot be empty")
+        if self.await_commit and self.input_mode != "audio":
+            raise ValueError("await_commit needs audio input")
         return self
 
     @property
@@ -167,6 +173,14 @@ class VisionRequestEvent(BaseModel):
     allow_upload: bool = True
     timeout_seconds: float = 30.0
     message: str
+
+
+class TurnCommit(BaseModel):
+    """Ends a provisional audio turn: go on with the reply, or drop the turn."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["commit", "cancel"]
 
 
 class VisionResponse(BaseModel):
