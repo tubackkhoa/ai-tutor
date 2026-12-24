@@ -110,7 +110,11 @@ def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
 
     assert scene.listen(clip).speaker is Speaker.OWNER
     voices.vector = (0.55, 0.835)
-    assert scene.listen(clip).speaker is Speaker.UNSURE
+    # Similar is not enough in a clear clip; a short or noisy one proves little.
+    assert scene.listen(clip).speaker is Speaker.OTHER
+    for voiced, noise in ((1.0, 0.0), (2.0, 0.6)):
+        speaker = identity.who_spoke(clip, voiced_seconds=voiced, noise_ratio=noise)
+        assert speaker is Speaker.UNSURE
     voices.vector = (0.0, 1.0)
     stranger = scene.listen(clip)
     assert stranger.stranger

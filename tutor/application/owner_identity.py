@@ -19,9 +19,13 @@ from tutor.ports.identity import (
 
 # Cosine to the average owner voice, measured on 22 speakers (2026-12-24): the
 # same speaker scored 0.68 or more in 95% of clips of 1.5 s and longer, another
-# speaker below 0.50 in 95%. In between DORA does not claim to know.
+# speaker below 0.50 in 95%. DORA's own synthetic voice reached 0.58 against a
+# real owner, so a clear, long enough clip is the owner's from 0.60 or not at all.
 VOICE_OWNER_MIN = 0.60
-VOICE_OTHER_MAX = 0.50
+CLEAR_VOICED_SECONDS = 1.2
+CLEAR_NOISE_RATIO = 0.2
+# In a short or slightly noisy clip only a low score rules the owner out.
+UNCLEAR_VOICE_OTHER_MAX = 0.40
 # A new sample this far from the others is not the same person.
 VOICE_SAMPLE_MIN = 0.40
 # Noise pulls every score down (same speaker: 5% of clips fell under 0.46).
@@ -134,10 +138,13 @@ class OwnerIdentity:
         score = _cosine(_mean(known), self._voices.embed(wav_path))
         if score >= VOICE_OWNER_MIN:
             return Speaker.OWNER
-        noisy = noise_ratio >= NOISY_RATIO
-        if score < (NOISY_VOICE_OTHER_MAX if noisy else VOICE_OTHER_MAX):
-            return Speaker.OTHER
-        return Speaker.UNSURE
+        if noise_ratio >= NOISY_RATIO:
+            other_max = NOISY_VOICE_OTHER_MAX
+        elif voiced_seconds < CLEAR_VOICED_SECONDS or noise_ratio >= CLEAR_NOISE_RATIO:
+            other_max = UNCLEAR_VOICE_OTHER_MAX
+        else:
+            other_max = VOICE_OWNER_MIN
+        return Speaker.OTHER if score < other_max else Speaker.UNSURE
 
     def who_is_visible(self, image: bytes) -> FacesSeen | None:
         """None until a face is enrolled; pictures are then not analyzed at all."""
