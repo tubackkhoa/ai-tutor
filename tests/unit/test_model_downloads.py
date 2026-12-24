@@ -70,6 +70,7 @@ def test_required_models_follow_settings() -> None:
         settings.speaker_model,
         settings.face_detector_model,
         settings.face_model,
+        settings.expression_model,
     )
 
 

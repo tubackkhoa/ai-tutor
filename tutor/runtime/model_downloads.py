@@ -33,6 +33,10 @@ logger = logging.getLogger(__name__)
 SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 # Owner recognition: CAM++ speaker model, YuNet and SFace face models.
 IDENTITY_MODEL_URLS = {
+    "face_expression.onnx": (
+        "https://huggingface.co/opencv/facial_expression_recognition/resolve/main/"
+        "facial_expression_recognition_mobilefacenet_2022july.onnx"
+    ),
     "speaker_campplus_zh_en.onnx": (
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
         "speaker-recongition-models/"
@@ -104,7 +108,12 @@ def required_model_paths(settings: Settings) -> tuple[Path, ...]:
     stt = tuple(getattr(settings, f"stt_model_{language}") for language in languages)
     voices = tuple(getattr(settings, f"tts_voice_{language}") for language in languages)
     identity = (
-        (settings.speaker_model, settings.face_detector_model, settings.face_model)
+        (
+            settings.speaker_model,
+            settings.face_detector_model,
+            settings.face_model,
+            settings.expression_model,
+        )
         if settings.owner_recognition
         else ()
     )

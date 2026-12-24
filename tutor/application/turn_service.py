@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import re
 import tempfile
@@ -31,11 +32,13 @@ from tutor.application.events import (
     TurnError,
     VisualInputRequested,
 )
+from tutor.application.owner_identity import Mood
 from tutor.application.scene import (
     UNHEARD_REPLY_SECONDS,
     UNHEARD_TRANSCRIPT,
     Hearing,
     SceneTracker,
+    describe_faces,
 )
 from tutor.application.text_stream import LookRequestFilter, SentenceTTSSplitter
 from tutor.application.tts_pacing import SpeechPacer
@@ -44,10 +47,15 @@ from tutor.application.vision_orchestrator import (
     VisualInputResolution,
     resolve_visual_images,
 )
-from tutor.contracts.ws_turn import TurnConfig
+from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
 from tutor.domain.child_safety import SafetyAssessment
 from tutor.domain.language import SupportedLanguage
+from tutor.domain.prompts import (
+    INITIATIVE_USER_TEXT,
+    SILENT_MARKER,
+    initiative_guidance,
+)
 from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
@@ -95,6 +103,7 @@ class TurnService:
         safety_flow: SafetyAssessor | None = None,
         transcript_min_confidence: Mapping[str, float] | None = None,
         scene: SceneTracker | None = None,
+        owner_only: bool = False,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -108,6 +117,7 @@ class TurnService:
         self._safety_flow = safety_flow
         self._transcript_min_confidence = transcript_min_confidence
         self._scene = scene or SceneTracker()
+        self._owner_only = owner_only
 
     async def stream(
         self,
@@ -143,6 +153,10 @@ class TurnService:
                 if committed is None:
                     return
                 user_text, hearing = committed
+            if self._owner_only and hearing.stranger:
+                self._scene.heard(config.conversation_id, hearing)
+                yield EmptyTranscript("not_owner")
+                return
             # Too noisy to understand anything: say so instead of staying silent.
             unheard = not user_text and self._scene.should_remind_noise(
                 config.conversation_id, hearing, every=UNHEARD_REPLY_SECONDS
@@ -153,10 +167,13 @@ class TurnService:
                 yield EmptyTranscript()
                 return
 
-            yield Transcript(user_text)
-
             previous_user_text = _previous_user_text(config)
-            safety = await self._assess_safety(user_text, previous_user_text)
+            safety = None
+            if config.initiative is None:
+                yield Transcript(user_text)
+                safety = await self._assess_safety(user_text, previous_user_text)
+            else:
+                self._scene.asked_about(config.conversation_id, Mood(config.initiative))
             turn_behavior = self._behavior_orchestrator.plan(
                 user_text,
                 attachments=config.attachments,
@@ -180,6 +197,14 @@ class TurnService:
                 and pending_plan is None
                 and turn_behavior.decision.mode is not BehaviorMode.SAFETY
             )
+            guidance = turn_behavior.decision.guidance
+            if config.initiative is not None:
+                images, pending_plan, can_ask = (
+                    tuple(config.attachments[:1]),
+                    None,
+                    False,
+                )
+                guidance = initiative_guidance(config.initiative)
             model_requested = False
             fixed_reply = turn_behavior.safety.reply
             scene_guidance = self._scene.guidance(
@@ -187,6 +212,8 @@ class TurnService:
             )
             # A stranger neither hears the owner's memories nor adds to them.
             private = hearing.stranger or unheard
+            # What a face showed is not something the owner said: never a memory.
+            forgettable = private or config.initiative is not None
 
             while fixed_reply is None:
                 if pending_plan is not None:
@@ -202,6 +229,7 @@ class TurnService:
                         return
                     can_ask = False
 
+                faces_note = await self._recognize_faces(config, images)
                 prepared = await self._conversation.prepare(
                     user_text,
                     config,
@@ -211,7 +239,11 @@ class TurnService:
                     ),
                     behavior_guidance="\n\n".join(
                         part
-                        for part in (turn_behavior.decision.guidance, scene_guidance)
+                        for part in (
+                            guidance,
+                            scene_guidance,
+                            faces_note,
+                        )
                         if part
                     ),
                     allow_memory=(
@@ -224,6 +256,16 @@ class TurnService:
                 llm_stream = _DeltaStream(self._conversation.stream(prepared))
                 look = LookRequestFilter(enabled=can_ask)
                 opening = ""
+                if config.initiative is not None:
+                    look = LookRequestFilter(enabled=True, marker=SILENT_MARKER)
+                    try:
+                        opening, silent = await _probe_for_look(llm_stream, look)
+                    except Exception:  # noqa: BLE001 - the producer reports it
+                        break
+                    if silent:
+                        self._scene.mood_was_wrong(config.conversation_id)
+                        yield EmptyTranscript("nothing_to_say")
+                        return
                 if not can_ask:
                     break
                 try:
@@ -274,7 +316,7 @@ class TurnService:
                             model_requested_visual=model_requested,
                             allow_memory=(
                                 turn_behavior.decision.memory_storage_allowed
-                                and not private
+                                and not forgettable
                             ),
                         ),
                         sentence_queue,
@@ -315,6 +357,24 @@ class TurnService:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if llm_stream is not None:
                 await llm_stream.aclose()
+
+    async def _recognize_faces(
+        self, config: TurnConfig, images: tuple[ImageAttachment, ...]
+    ) -> str:
+        """Tell the model whether the owner is in the newest picture of the turn."""
+        if not images:
+            return ""
+        newest = max(images, key=lambda image: image.captured_at)
+        faces = await asyncio.to_thread(
+            self._scene.look,
+            config.conversation_id,
+            base64.b64decode(newest.data),
+            live=newest.source != "upload",
+        )
+        note = describe_faces(faces)
+        if not note:
+            return ""
+        return f"Face check of the picture, by your own face matching: {note}"
 
     async def _assess_safety(
         self, user_text: str, previous_user_text: str | None = None
@@ -375,6 +435,8 @@ class TurnService:
         config: TurnConfig,
         audio_bytes: bytes | None,
     ) -> tuple[str, Hearing]:
+        if config.initiative is not None:
+            return INITIATIVE_USER_TEXT[config.initiative], Hearing()
         if config.input_mode == "text":
             return (config.text or "").strip(), Hearing()
         if not audio_bytes:

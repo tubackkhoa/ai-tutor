@@ -108,8 +108,9 @@ class LookRequestFilter:
     screen, TTS, or history.
     """
 
-    def __init__(self, *, enabled: bool) -> None:
+    def __init__(self, *, enabled: bool, marker: str = LOOK_MARKER) -> None:
         self._probing = enabled
+        self._marker = marker
         self._held = ""
 
     def feed(self, delta: str) -> LookResult:
@@ -117,27 +118,27 @@ class LookRequestFilter:
         if self._probing:
             opening = self._held.lstrip()
             if not opening or (
-                LOOK_MARKER.startswith(opening) and opening != LOOK_MARKER
+                self._marker.startswith(opening) and opening != self._marker
             ):
                 return LookResult(text="", decided=False)
             self._probing = False
-            if opening.startswith(LOOK_MARKER):
+            if opening.startswith(self._marker):
                 self._held = ""
                 return LookResult(text="", requested=True)
         return LookResult(text=self._release())
 
     def flush(self) -> str:
         self._probing = False
-        text = self._held.replace(LOOK_MARKER, "")
+        text = self._held.replace(self._marker, "")
         self._held = ""
         return text
 
     def _release(self) -> str:
-        text = self._held.replace(LOOK_MARKER, "")
+        text = self._held.replace(self._marker, "")
         # Keep a trailing partial marker until the next delta completes it.
         keep = 0
-        for size in range(min(len(LOOK_MARKER) - 1, len(text)), 0, -1):
-            if LOOK_MARKER.startswith(text[-size:]):
+        for size in range(min(len(self._marker) - 1, len(text)), 0, -1):
+            if self._marker.startswith(text[-size:]):
                 keep = size
                 break
         self._held = text[len(text) - keep :] if keep else ""

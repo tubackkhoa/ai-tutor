@@ -109,10 +109,15 @@ class Settings:
     # Recognize the owner by voice and face. Nothing is analyzed until someone
     # enrolls; only embeddings are stored, in one local file.
     owner_recognition: bool = True
+    # Once a voice is enrolled, ignore speech from anyone else.
+    owner_only: bool = True
+    # In Live Vision, DORA may ask by herself why the owner laughs or cries.
+    speak_first: bool = True
     owner_profile: Path = Path("data/identity/owner.json")
     speaker_model: Path = Path("models/identity/speaker_campplus_zh_en.onnx")
     face_detector_model: Path = Path("models/identity/face_yunet.onnx")
     face_model: Path = Path("models/identity/face_sface.onnx")
+    expression_model: Path = Path("models/identity/face_expression.onnx")
 
     @classmethod
     def from_env(
@@ -359,10 +364,15 @@ class Settings:
             owner_recognition=_normalize_bool(
                 source.get("OWNER_RECOGNITION", "true"), "OWNER_RECOGNITION"
             ),
+            owner_only=_normalize_bool(source.get("OWNER_ONLY", "true"), "OWNER_ONLY"),
+            speak_first=_normalize_bool(
+                source.get("SPEAK_FIRST", "true"), "SPEAK_FIRST"
+            ),
             owner_profile=data_dir / "identity" / "owner.json",
             speaker_model=models_dir / "identity" / "speaker_campplus_zh_en.onnx",
             face_detector_model=models_dir / "identity" / "face_yunet.onnx",
             face_model=models_dir / "identity" / "face_sface.onnx",
+            expression_model=models_dir / "identity" / "face_expression.onnx",
             tts_speaker_en=source.get("TTS_SPEAKER_EN", "").strip(),
             tts_speaker_vi=source.get("TTS_SPEAKER_VI", "").strip(),
         )

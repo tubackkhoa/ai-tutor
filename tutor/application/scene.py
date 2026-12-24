@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tutor.application.owner_identity import FacesSeen, OwnerIdentity, Speaker
+from tutor.application.owner_identity import FacesSeen, Mood, OwnerIdentity, Speaker
 from tutor.domain.sound import SoundLevels, measure_sound
 
 logger = logging.getLogger(__name__)
@@ -28,8 +28,15 @@ NOISE_REMINDER_SECONDS = 180.0
 # A turn without a single clear word needs an answer sooner than a reminder.
 UNHEARD_REPLY_SECONDS = 30.0
 VOICES_SECONDS = 180.0
-FACES_SECONDS = 45.0
+# As long as the browser keeps a live observation; a still scene is refreshed
+# every 60 s.
+FACES_SECONDS = 90.0
 MAX_CONVERSATIONS = 64
+# One odd frame is not a mood; and after asking once, leave the owner in peace.
+MOOD_FRAMES = 2
+MOOD_REST_SECONDS = 180.0
+# When the vision model saw no such mood, look again sooner.
+MOOD_RETRY_SECONDS = 45.0
 
 # Gipformer's mean token log-probability on Vietnamese speech in babble noise
 # (2026-12-24): -0.08 in quiet, -0.17 with noise at 75% of the voice, -0.24 with
@@ -69,6 +76,11 @@ class _Scene:
     voices: dict[Speaker, float] = field(default_factory=dict)
     faces: FacesSeen | None = None
     faces_at: float = 0.0
+    mood: Mood | None = None
+    mood_frames: int = 0
+    asked_mood: Mood | None = None
+    asked_at: float = 0.0
+    ask_again_after: float = MOOD_REST_SECONDS
 
 
 class SceneTracker:
@@ -102,8 +114,13 @@ class SceneTracker:
             logger.warning("Scene listening failed: %s", type(exc).__name__)
             return Hearing()
 
-    def look(self, conversation_id: str, image: bytes) -> FacesSeen | None:
-        """Count faces in a Live Vision frame once the owner enrolled a face."""
+    def look(
+        self, conversation_id: str, image: bytes, *, live: bool = True
+    ) -> FacesSeen | None:
+        """Who is in a picture, once the owner enrolled a face.
+
+        ``live``: the picture shows what is in front of the camera now.
+        """
         if self._identity is None:
             return None
         try:
@@ -111,10 +128,39 @@ class SceneTracker:
         except Exception as exc:  # noqa: BLE001 - awareness is optional
             logger.warning("Scene looking failed: %s", type(exc).__name__)
             return None
-        if faces is not None:
+        if faces is not None and live:
             scene = self._scene(conversation_id)
             scene.faces, scene.faces_at = faces, self._clock()
+            same = faces.mood is scene.mood
+            scene.mood_frames = scene.mood_frames + 1 if same else 1
+            scene.mood = faces.mood
         return faces
+
+    def mood_to_ask_about(self, conversation_id: str) -> Mood | None:
+        """A lasting expression of the owner that DORA has not reacted to lately."""
+        scene = self._scene(conversation_id)
+        if scene.mood is None or scene.mood_frames < MOOD_FRAMES:
+            return None
+        # Turning sad right after a laugh still deserves attention.
+        turned_sad = scene.mood is Mood.SAD and scene.asked_mood is Mood.LAUGHING
+        resting = (
+            scene.asked_mood is not None
+            and self._clock() - scene.asked_at < scene.ask_again_after
+        )
+        return None if resting and not turned_sad else scene.mood
+
+    def asked_about(self, conversation_id: str, mood: Mood) -> None:
+        scene = self._scene(conversation_id)
+        scene.asked_mood, scene.asked_at = mood, self._clock()
+        scene.ask_again_after = MOOD_REST_SECONDS
+
+    def mood_was_wrong(self, conversation_id: str) -> None:
+        self._scene(conversation_id).ask_again_after = MOOD_RETRY_SECONDS
+
+    def heard(self, conversation_id: str, hearing: Hearing) -> None:
+        """Remember who spoke, also when the turn itself is ignored."""
+        if hearing.speaker is not None:
+            self._scene(conversation_id).voices[hearing.speaker] = self._clock()
 
     def should_remind_noise(
         self,
@@ -140,8 +186,7 @@ class SceneTracker:
         ``unheard``: sound came in but no words could be made out.
         """
         scene, now = self._scene(conversation_id), self._clock()
-        if hearing.speaker is not None:
-            scene.voices[hearing.speaker] = now
+        self.heard(conversation_id, hearing)
         faces = scene.faces if now - scene.faces_at < FACES_SECONDS else None
         heard_other = now - scene.voices.get(Speaker.OTHER, -1e9) < VOICES_SECONDS
         others = heard_other or bool(faces and faces.count > (1 if faces.owner else 0))
@@ -166,6 +211,11 @@ class SceneTracker:
             )
         elif faces and faces.owner:
             lines.append("- Your owner seems to be alone with you; relax and chat.")
+        if faces and faces.count:
+            lines.append(
+                f"- Face check: {describe_faces(faces)} If they ask whether you "
+                "recognize them, answer from this."
+            )
         if unheard:
             lines.append(
                 "- It is so noisy that you could not make out any words this time. "
@@ -202,6 +252,17 @@ class SceneTracker:
         while len(self._scenes) > MAX_CONVERSATIONS:
             self._scenes.popitem(last=False)
         return scene
+
+
+def describe_faces(faces: FacesSeen | None) -> str:
+    """One sentence for the user and the model; empty when no face was found."""
+    if faces is None or not faces.count:
+        return ""
+    if not faces.owner:
+        return "Không thấy chủ nhân, chỉ có người chưa đăng ký khuôn mặt."
+    if faces.count == 1:
+        return "Người trong hình là chủ nhân (khớp khuôn mặt đã đăng ký)."
+    return f"Trong hình có chủ nhân và {faces.count - 1} người khác."
 
 
 def read_levels(wav_path: Path) -> SoundLevels | None:

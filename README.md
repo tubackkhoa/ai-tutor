@@ -91,6 +91,8 @@ COMPANION_LANGUAGE=auto
 SPOKEN_LANGUAGES=vi
 COMPANION_TIMEZONE=Asia/Ho_Chi_Minh
 OWNER_RECOGNITION=true
+OWNER_ONLY=true
+SPEAK_FIRST=true
 
 LID_MODEL=models/faster-whisper/tiny
 LID_COMPUTE_TYPE=int8
@@ -169,9 +171,12 @@ Without them, Piper speaks. English-only sentences are less clear than Piper's
 - SQLite long-term memory supports local retrieval, deduplication, expiry,
   edit/delete controls, and sensitive-data rejection. It remembers where things
   are and dated events ("nhớ giúp mình..."), and replaces facts that changed.
-- The "Nhận diện chủ nhân" panel enrolls the owner's voice and face. DORA then
-  keeps the owner's memories from other speakers and adapts to a group. Only
+- The "Nhận diện chủ nhân" panel enrolls the owner's voice and face. Once
+  a voice is enrolled DORA ignores speech from anyone else (`OWNER_ONLY=false`:
+  it answers everyone but keeps the owner's memories private). Only
   embeddings are stored, and one button deletes them.
+- In Live Vision DORA notices when the enrolled owner laughs or cries and asks
+  about it herself (`SPEAK_FIRST=false` turns this off).
 - In a noisy room DORA says so in conversation and suggests a fix.
 - No image is persisted by the memory repository.
 - A LangGraph child-safety flow checks every turn. A child who may be hurt or

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +39,9 @@ class TtsDone:
 
 @dataclass(frozen=True, slots=True)
 class EmptyTranscript:
-    pass
+    # "not_owner": someone else spoke. "nothing_to_say": DORA chose not to open
+    # a conversation herself.
+    reason: Literal["not_owner", "nothing_to_say"] | None = None
 
 
 @dataclass(frozen=True, slots=True)

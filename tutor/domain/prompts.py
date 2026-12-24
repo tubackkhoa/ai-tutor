@@ -103,6 +103,49 @@ When an image is provided:
 # history, requests a camera frame, and answers again with the image.
 LOOK_MARKER = "[[LOOK]]"
 
+# DORA opens the conversation because of the owner's face, without being spoken to.
+SILENT_MARKER = "[[SILENT]]"
+INITIATIVE_USER_TEXT = {
+    "laughing": "(Chủ nhân chưa nói gì. Camera thấy họ đang cười.)",
+    "sad": "(Chủ nhân chưa nói gì. Camera thấy họ đang buồn hoặc khóc.)",
+}
+_INITIATIVE_GUIDANCE = """
+Your owner did not speak to you. You are looking at them through the camera and may
+start the conversation yourself, because a quick face check suggests: {mood}.
+- Look at the face in the picture. If it shows this, speak; a blurry picture or an
+  unusual angle is no reason to stay silent. The person is your owner, whatever
+  their age, and here you may name the feeling you see.
+- Only if the face is calm, neutral, or shows something else, reply with exactly
+  {marker} and nothing else.
+- When you speak, do it in Vietnamese, in one or two short sentences: say warmly
+  what you noticed and ask about it, the way a close friend would.
+- {tone}
+- If the recent conversation already explains the feeling (you just told a joke,
+  they just told you what happened), react to that instead of asking why.
+- Do not mention the camera, a picture, face checks or how they look otherwise.
+"""
+_INITIATIVE_TONES = {
+    "laughing": (
+        "they are laughing or smiling broadly",
+        "Be playful and curious about what is so funny; share the fun.",
+    ),
+    "sad": (
+        "they are crying or look very sad",
+        (
+            "Be gentle and calm. Do not joke, lecture, or tell them to stop crying. Let "
+            "them know they can tell you, and that not answering is fine too."
+        ),
+    ),
+}
+
+
+def initiative_guidance(mood: str) -> str:
+    description, tone = _INITIATIVE_TONES[mood]
+    return _INITIATIVE_GUIDANCE.format(
+        mood=description, tone=tone, marker=SILENT_MARKER
+    ).strip()
+
+
 VISUAL_REQUEST_GUIDANCE = f"""
 You can look through the device camera, but only by asking for a photo.
 To ask, reply with exactly {LOOK_MARKER} and nothing else; a photo is taken and

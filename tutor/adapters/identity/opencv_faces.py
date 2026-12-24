@@ -7,25 +7,32 @@ from typing import Any
 import numpy as np
 
 from tutor.ports.errors import ProviderUnavailableError
-from tutor.ports.identity import Embedding
+from tutor.ports.identity import FaceReading
 
 MAX_SIDE = 640
 MIN_FACE_PIXELS = 40
 MAX_FACES = 6
+EXPRESSIONS = ("angry", "disgust", "fear", "happy", "neutral", "sad", "surprise")
 
 
 class OpenCvFaceEmbedder:
-    """YuNet face detection and SFace embeddings, both local ONNX models."""
+    """YuNet detection, SFace embeddings, expressions: small local ONNX models."""
 
-    def __init__(self, detector_path: Path, recognizer_path: Path) -> None:
+    def __init__(
+        self,
+        detector_path: Path,
+        recognizer_path: Path,
+        expression_path: Path | None = None,
+    ) -> None:
         self._detector_path = detector_path
         self._recognizer_path = recognizer_path
-        self._models: tuple[Any, Any] | None = None
+        self._expression_path = expression_path
+        self._models: tuple[Any, Any, Any] | None = None
         self._lock = threading.Lock()
 
-    def embed_faces(self, image: bytes) -> list[Embedding]:
+    def read_faces(self, image: bytes) -> list[FaceReading]:
         with self._lock:
-            detector, recognizer = self._load()
+            detector, recognizer, expression = self._load()
             import cv2
 
             picture = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR)
@@ -44,17 +51,18 @@ class OpenCvFaceEmbedder:
                 if min(face[2], face[3]) >= MIN_FACE_PIXELS
             ]
             faces.sort(key=lambda face: float(face[2] * face[3]), reverse=True)
+            crops = [recognizer.alignCrop(picture, face) for face in faces[:MAX_FACES]]
             return [
-                tuple(
-                    float(value)
-                    for value in recognizer.feature(
-                        recognizer.alignCrop(picture, face)
-                    ).reshape(-1)
+                FaceReading(
+                    embedding=tuple(
+                        float(value) for value in recognizer.feature(crop).reshape(-1)
+                    ),
+                    expressions=_expressions(expression, crop),
                 )
-                for face in faces[:MAX_FACES]
+                for crop in crops
             ]
 
-    def _load(self) -> tuple[Any, Any]:
+    def _load(self) -> tuple[Any, Any, Any]:
         if self._models is None:
             for path in (self._detector_path, self._recognizer_path):
                 if not path.exists():
@@ -71,5 +79,21 @@ class OpenCvFaceEmbedder:
                     str(self._detector_path), "", (320, 320), score_threshold=0.8
                 ),
                 cv2.FaceRecognizerSF.create(str(self._recognizer_path), ""),
+                (
+                    cv2.dnn.readNet(str(self._expression_path))
+                    if self._expression_path and self._expression_path.exists()
+                    else None
+                ),
             )
         return self._models
+
+
+def _expressions(network: Any, crop: np.ndarray) -> dict[str, float]:
+    """The aligned 112x112 BGR crop SFace uses fits the expression model too."""
+    if network is None:
+        return {}
+    rgb = crop[:, :, ::-1].astype(np.float32) / 127.5 - 1.0
+    network.setInput(np.ascontiguousarray(rgb.transpose(2, 0, 1)[None]))
+    scores = network.forward().reshape(-1)
+    weights = np.exp(scores - scores.max())
+    return dict(zip(EXPRESSIONS, (weights / weights.sum()).tolist(), strict=True))

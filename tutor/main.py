@@ -91,7 +91,9 @@ def create_app(
             JsonOwnerProfileRepository(app_settings.owner_profile),
             SherpaVoiceEmbedder(app_settings.speaker_model),
             OpenCvFaceEmbedder(
-                app_settings.face_detector_model, app_settings.face_model
+                app_settings.face_detector_model,
+                app_settings.face_model,
+                app_settings.expression_model,
             ),
         )
         if app_settings.owner_recognition
@@ -126,6 +128,7 @@ def create_app(
             else None
         ),
         scene=scene,
+        owner_only=app_settings.owner_only,
     )
 
     @asynccontextmanager

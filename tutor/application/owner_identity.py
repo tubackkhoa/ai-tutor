@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -20,7 +21,9 @@ from tutor.ports.identity import (
 # same speaker scored 0.68 or more in 95% of clips of 1.5 s and longer, another
 # speaker below 0.50 in 95%. In between DORA does not claim to know.
 VOICE_OWNER_MIN = 0.60
-VOICE_OTHER_MAX = 0.40
+VOICE_OTHER_MAX = 0.50
+# A new sample this far from the others is not the same person.
+VOICE_SAMPLE_MIN = 0.40
 # Noise pulls every score down (same speaker: 5% of clips fell under 0.46).
 NOISY_RATIO = 0.4
 NOISY_VOICE_OTHER_MAX = 0.25
@@ -30,6 +33,11 @@ MIN_VOICED_SECONDS = 0.8
 # Published SFace threshold for "same person".
 FACE_OWNER_MIN = 0.363
 MAX_SAMPLES = 5
+# Checked on 480 labelled faces (2026-12-24): happy 0.80 found 93% of the happy
+# faces but also 30% of the neutral ones; sad 0.60 found 47% and 2%. So this is
+# only a first filter; the vision model confirms before DORA says anything.
+HAPPY_MIN = 0.85
+SAD_MIN = 0.60
 
 
 class Speaker(str, Enum):
@@ -38,10 +46,18 @@ class Speaker(str, Enum):
     UNSURE = "unsure"
 
 
+class Mood(str, Enum):
+    """The owner's expressions that DORA may ask about without being spoken to."""
+
+    LAUGHING = "laughing"
+    SAD = "sad"
+
+
 @dataclass(frozen=True, slots=True)
 class FacesSeen:
     count: int
     owner: bool
+    mood: Mood | None = None
 
 
 class OwnerIdentity:
@@ -70,7 +86,7 @@ class OwnerIdentity:
         embedding = self._voices.embed(wav_path)
         with self._lock:
             known = self.profile.voices
-            if known and _cosine(_mean(known), embedding) < VOICE_OTHER_MAX:
+            if known and _cosine(_mean(known), embedding) < VOICE_SAMPLE_MIN:
                 raise ValueError(
                     "Giọng này khác các mẫu trước. Hãy để một người nói ở chỗ yên "
                     "tĩnh, hoặc xóa mẫu cũ rồi đăng ký lại."
@@ -82,7 +98,7 @@ class OwnerIdentity:
             )
 
     def enroll_face(self, image: bytes) -> int:
-        faces = self._faces.embed_faces(image)
+        faces = [face.embedding for face in self._faces.read_faces(image)]
         if len(faces) != 1:
             raise ValueError(
                 "Chưa thấy khuôn mặt nào. Bạn lại gần và nhìn thẳng vào camera nhé."
@@ -128,16 +144,24 @@ class OwnerIdentity:
         known = self.profile.faces
         if not known:
             return None
-        faces = self._faces.embed_faces(image)
-        return FacesSeen(
-            count=len(faces),
-            owner=any(_best(known, face) >= FACE_OWNER_MIN for face in faces),
-        )
+        faces = self._faces.read_faces(image)
+        owner = max(faces, key=lambda face: _best(known, face.embedding), default=None)
+        if owner is None or _best(known, owner.embedding) < FACE_OWNER_MIN:
+            return FacesSeen(count=len(faces), owner=False)
+        return FacesSeen(count=len(faces), owner=True, mood=_mood(owner.expressions))
 
     def _save(self, profile: OwnerProfile) -> OwnerProfile:
         self._repository.save(profile)
         self._profile = profile
         return profile
+
+
+def _mood(expressions: Mapping[str, float]) -> Mood | None:
+    if expressions.get("happy", 0.0) >= HAPPY_MIN:
+        return Mood.LAUGHING
+    if expressions.get("sad", 0.0) >= SAD_MIN:
+        return Mood.SAD
+    return None
 
 
 def _unit(vector: Embedding) -> Embedding:

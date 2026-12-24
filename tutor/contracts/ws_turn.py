@@ -98,6 +98,9 @@ class TurnConfig(BaseModel):
     # start the reply only after a TurnCommit "commit" (the pause was the end
     # of the utterance). "cancel" or a closed socket drops the turn.
     await_commit: bool = False
+    # DORA speaks first: the owner said nothing, but Live Vision saw this mood in
+    # the attached frame. No transcript event is sent for such a turn.
+    initiative: Literal["laughing", "sad"] | None = None
 
     @field_validator("filename")
     @classmethod
@@ -106,7 +109,13 @@ class TurnConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_input(self) -> TurnConfig:
-        if self.input_mode == "text" and not (self.text or "").strip():
+        if self.initiative and (self.input_mode != "text" or not self.attachments):
+            raise ValueError("initiative needs text mode and the camera frame")
+        if (
+            self.input_mode == "text"
+            and not self.initiative
+            and not (self.text or "").strip()
+        ):
             raise ValueError("Text input cannot be empty")
         if self.await_commit and self.input_mode != "audio":
             raise ValueError("await_commit needs audio input")
@@ -151,6 +160,8 @@ class TtsDoneEvent(BaseModel):
 
 class EmptyTranscriptEvent(BaseModel):
     type: Literal["empty_transcript"] = "empty_transcript"
+    # Sent only when the turn was ignored on purpose.
+    reason: Literal["not_owner", "nothing_to_say"] | None = None
 
 
 class ErrorEvent(BaseModel):

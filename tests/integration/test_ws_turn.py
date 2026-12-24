@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from tests.fakes import FakeLLM, FakeProviders, FakeSTT, FakeTTS
-from tutor.application.owner_identity import Speaker
+from tutor.application.owner_identity import FacesSeen, Speaker
 from tutor.application.scene import UNHEARD_TRANSCRIPT, Hearing, SceneTracker
 from tutor.config import Settings
 from tutor.main import create_app
@@ -42,7 +42,7 @@ def _receive_until_done(websocket) -> list[dict[str, object] | bytes]:
 
         payload = json.loads(text)
         messages.append(payload)
-        if payload.get("type") == "tts_done":
+        if payload.get("type") in ("tts_done", "empty_transcript"):
             return messages
 
 
@@ -1056,9 +1056,25 @@ def test_unheard_noisy_turn_is_answered_from_the_scene(tmp_path: Path) -> None:
     assert _audio_turn(app) == [{"type": "empty_transcript"}]
 
 
+def test_only_the_owner_is_answered_once_enrolled(tmp_path: Path) -> None:
+    providers = FakeProviders(transcript="Mở cửa cho tôi vào đi")
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    service = app.state.turn_service
+
+    service._scene = _Listener(Hearing(speaker=Speaker.OTHER))
+    assert _audio_turn(app) == [{"type": "empty_transcript", "reason": "not_owner"}]
+    assert providers.llm.messages == []
+
+    # Too short or noisy to tell: the owner must not be ignored.
+    for speaker in (Speaker.OWNER, Speaker.UNSURE):
+        service._scene = _Listener(Hearing(speaker=speaker))
+        assert _events(_audio_turn(app))[0]["type"] == "transcript"
+
+
 def test_stranger_does_not_reach_the_owners_memories(tmp_path: Path) -> None:
     providers = FakeProviders(transcript="Nhớ giúp mình là kính ở trên tủ lạnh")
     app = create_app(settings=_settings(tmp_path), providers=providers)
+    app.state.turn_service._owner_only = False
     app.state.memory_manager.remember("Kính của chủ nhân ở trong túi", kind="object")
     app.state.turn_service._scene = _Listener(Hearing(speaker=Speaker.OTHER))
 
@@ -1068,3 +1084,78 @@ def test_stranger_does_not_reach_the_owners_memories(tmp_path: Path) -> None:
     assert "does not sound like your owner" in prompt
     assert "Kính của chủ nhân" not in prompt
     assert len(app.state.memory_manager.list()) == 1
+
+
+def test_picture_turn_tells_the_model_it_shows_the_owner(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    looked: list[bool] = []
+
+    class _Watcher(SceneTracker):
+        def look(self, conversation_id, image, *, live=True):
+            looked.append(live)
+            return FacesSeen(count=1, owner=True)
+
+    app.state.turn_service._scene = _Watcher()
+    image = {
+        "mime_type": "image/jpeg",
+        "data": _test_image_data(),
+        "source": "upload",
+        "captured_at": 1_700_000_000_000,
+    }
+    config = {
+        "type": "config",
+        "input_mode": "text",
+        "text": "Bạn có nhận ra mình trong ảnh này không?",
+        "attachments": [image],
+    }
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(json.dumps(config))
+        _receive_until_done(websocket)
+
+    # An uploaded picture does not say who is in front of the camera now.
+    assert looked == [False]
+    assert "là chủ nhân" in str(providers.vision.requests[-1])
+
+
+def _initiative_turn(app) -> list[dict]:
+    image = {
+        "mime_type": "image/jpeg",
+        "data": _test_image_data(),
+        "source": "live",
+        "captured_at": 1_700_000_000_000,
+    }
+    config = {
+        "type": "config",
+        "input_mode": "text",
+        "initiative": "sad",
+        "attachments": [image],
+    }
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(json.dumps(config))
+        return _receive_until_done(websocket)
+
+
+def test_dora_speaks_first_and_keeps_the_mood_out_of_memory(tmp_path: Path) -> None:
+    providers = FakeProviders(memory_replies=['{"memories": []}'])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    types = [event["type"] for event in _events(_initiative_turn(app))]
+
+    assert "transcript" not in types
+    assert (
+        types.index("text_delta") < types.index("tts_start") < types.index("tts_done")
+    )
+    assert "did not speak to you" in str(providers.vision.requests[-1])
+    assert providers.memory_llm.messages == []
+    assert app.state.memory_manager.list() == []
+
+
+def test_dora_stays_silent_when_the_picture_disagrees(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.vision.response = "[[SILENT]]"
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    events = _events(_initiative_turn(app))
+
+    assert events == [{"type": "empty_transcript", "reason": "nothing_to_say"}]

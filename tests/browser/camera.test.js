@@ -208,3 +208,56 @@ test('large uploaded images are resized and re-encoded before attachment', async
   }
 });
 
+
+test('a still scene is sent again before its observation goes stale', () => {
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    let sent = 0;
+    const manager = new CameraManager({ video: { readyState: 4 } });
+    manager.mode = 'live';
+    manager.isReady = () => true;
+    manager.capture = () => { sent += 1; return {}; };
+    manager._frameSignature = () => Float32Array.from([0.5]);
+    const sample = () => {
+      manager._sampleLiveFrame();
+      manager.liveBusy = false;
+    };
+    sample();
+    now += 8_000;
+    sample();
+    assert.equal(sent, 1);
+    now += 56_000;
+    sample();
+    assert.equal(sent, 2);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test('faces are watched only in Live Vision and one look at a time', async () => {
+  let looks = 0;
+  let release;
+  const manager = new CameraManager({
+    video: { readyState: 4 },
+    onWatchFrame: () => {
+      looks += 1;
+      return new Promise((resolve) => { release = resolve; });
+    }
+  });
+  manager.isReady = () => true;
+  manager.mode = 'ready';
+  await manager._watch();
+  assert.equal(looks, 0);
+
+  manager.mode = 'live';
+  const first = manager._watch();
+  await manager._watch();
+  assert.equal(looks, 1);
+  release();
+  await first;
+  manager.onWatchFrame = async () => { throw new Error('offline'); };
+  await manager._watch();
+  assert.equal(manager.watchBusy, false);
+});

@@ -175,7 +175,7 @@ def _wire_payload(
     if isinstance(event, TtsDone):
         return TtsDoneEvent().model_dump()
     if isinstance(event, EmptyTranscript):
-        return EmptyTranscriptEvent().model_dump()
+        return EmptyTranscriptEvent(reason=event.reason).model_dump(exclude_none=True)
     if isinstance(event, VisualInputRequested):
         return VisionRequestEvent(
             request_id=event.request_id,

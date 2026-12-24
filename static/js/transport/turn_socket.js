@@ -104,7 +104,8 @@ export class TurnSocketClient {
           recent_visual_age_ms: Number.isFinite(turn.recentVisualAgeMs)
             ? Math.max(0, Math.round(turn.recentVisualAgeMs))
             : null,
-          await_commit: Boolean(turn.awaitCommit && turn.audio)
+          await_commit: Boolean(turn.awaitCommit && turn.audio),
+          initiative: turn.initiative || null
         })
       );
       if (turn.audio) socket.send(turn.audio);
@@ -187,7 +188,7 @@ export class TurnSocketClient {
 
     switch (message.type) {
       case 'empty_transcript':
-        this.handlers.onEmptyTranscript?.();
+        this.handlers.onEmptyTranscript?.(message);
         break;
       case 'transcript':
         this.handlers.onTranscript?.(message.text);

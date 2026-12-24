@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
-from tutor.application.owner_identity import OwnerIdentity, Speaker
+from tutor.application.owner_identity import Mood, OwnerIdentity, Speaker
 from tutor.application.scene import Hearing, SceneTracker, read_levels
+from tutor.ports.identity import FaceReading
 
 RATE = 16_000
 
@@ -44,11 +45,12 @@ class _Voices:
 class _Faces:
     def __init__(self) -> None:
         self.found: list[tuple[float, ...]] = [(1.0, 0.0)]
+        self.expressions: dict[str, float] = {}
         self.calls = 0
 
-    def embed_faces(self, image: bytes) -> list[tuple[float, ...]]:
+    def read_faces(self, image: bytes) -> list[FaceReading]:
         self.calls += 1
-        return self.found
+        return [FaceReading(vector, self.expressions) for vector in self.found]
 
 
 def _identity(tmp_path: Path) -> tuple[OwnerIdentity, _Voices, _Faces]:
@@ -107,7 +109,7 @@ def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
     assert identity.enroll_voice(clip, voiced_seconds=2.0) == 1
 
     assert scene.listen(clip).speaker is Speaker.OWNER
-    voices.vector = (0.5, 0.87)
+    voices.vector = (0.55, 0.835)
     assert scene.listen(clip).speaker is Speaker.UNSURE
     voices.vector = (0.0, 1.0)
     stranger = scene.listen(clip)
@@ -140,10 +142,15 @@ def test_faces_in_view_change_how_dora_talks(tmp_path: Path) -> None:
 
     scene.look("c", b"jpeg")
     assert "alone with you" in scene.guidance("c", Hearing())
+    assert "là chủ nhân" in scene.guidance("c", Hearing())
     faces.found = [(1.0, 0.0), (0.0, 1.0)]
     scene.look("c", b"jpeg")
     assert "Other people are around" in scene.guidance("c", Hearing())
-    now[0] += 60
+    # An uploaded picture says nothing about who is there now.
+    faces.found = [(1.0, 0.0)]
+    scene.look("c", b"jpeg", live=False)
+    assert "1 người khác" in scene.guidance("c", Hearing())
+    now[0] += 91
     assert scene.guidance("c", Hearing()) == ""
 
 
@@ -157,3 +164,37 @@ def test_profile_file_is_private_and_can_be_deleted(tmp_path: Path) -> None:
     identity.forget()
 
     assert not path.exists() and identity.profile.voices == ()
+
+
+def test_dora_asks_once_about_a_lasting_mood_of_the_owner(tmp_path: Path) -> None:
+    now = [100.0]
+    identity, _, faces = _identity(tmp_path)
+    scene = SceneTracker(identity, clock=lambda: now[0])
+    identity.enroll_face(b"jpeg")
+
+    def look(**expressions: float) -> Mood | None:
+        faces.expressions = expressions
+        scene.look("c", b"jpeg")
+        return scene.mood_to_ask_about("c")
+
+    assert look(happy=0.95) is None  # one frame is not a mood
+    assert look(happy=0.95) is Mood.LAUGHING
+    scene.asked_about("c", Mood.LAUGHING)
+    assert look(happy=0.95) is None
+    # Laughter that turns to tears is worth asking about right away, but once.
+    look(sad=0.7)
+    assert look(sad=0.7) is Mood.SAD
+    scene.asked_about("c", Mood.SAD)
+    assert look(sad=0.7) is None
+    now[0] += 200
+    assert look(sad=0.7) is Mood.SAD
+    # The vision model disagreed: check again sooner than after a real question.
+    scene.asked_about("c", Mood.SAD)
+    scene.mood_was_wrong("c")
+    now[0] += 50
+    assert look(sad=0.7) is Mood.SAD
+
+    # Someone else's face never makes DORA speak up.
+    faces.found = [(0.0, 1.0)]
+    look(sad=0.9)
+    assert look(sad=0.9) is None

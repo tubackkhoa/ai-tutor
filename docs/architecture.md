@@ -345,10 +345,22 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   suggests a way to reduce noise, at most every 3 minutes. A noisy turn with no
   recognizable word is answered at most every 30 seconds.
 - Voice: `application/owner_identity.py` compares a CAM++ embedding (sherpa-onnx)
-  with the enrolled samples: owner, other, or unsure. Another speaker's turn
+  with the enrolled samples: owner, other, or unsure. With `OWNER_ONLY=true` (the
+  default) another speaker's turn ends as `empty_transcript` with
+  `reason: not_owner`, before any LLM call. With `false`, another speaker's turn
   neither reads nor writes the owner's memories. Unsure is treated as the owner.
 - Faces: YuNet + SFace (OpenCV) count faces and look for the owner, only in
-  frames Live Vision already sends.
+  Live Vision frames and in pictures a turn already uses. The result is added to
+  the live description and the prompt, since the vision model cannot know who
+  the owner is. Live Vision resends a still scene every 60 s.
+- Speaking first (`SPEAK_FIRST=true`): in Live Vision the browser posts a frame to
+  `/api/vision/look` every 3 s, once a face is enrolled. The check is local. When
+  the owner's face looks happy or sad in two looks in a row, the browser starts a
+  turn with `initiative: laughing|sad` and that frame, if nobody is talking. The
+  vision model confirms the mood, or answers `[[SILENT]]` and the turn ends as
+  `empty_transcript` with `reason: nothing_to_say`. DORA asks at most every 3
+  minutes (tears after a laugh count anew); the mood never becomes a memory. Such
+  a turn has no `transcript` event.
 - Nothing is analyzed before the owner enrolls. `data/identity/owner.json`
   (mode 0600) holds embeddings only, never audio or pictures.
 - `GET/DELETE /api/identity`, `POST /api/identity/voice`, `POST

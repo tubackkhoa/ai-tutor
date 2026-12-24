@@ -15,7 +15,7 @@ import {
   shouldAbortForSpeechStart
 } from './state/turn_control.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
-import { observeLiveFrame } from './transport/vision_api.js';
+import { lookAtFaces, observeLiveFrame } from './transport/vision_api.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
@@ -52,6 +52,8 @@ let uploadForVision = false;
 let liveVisualContext = null;
 let liveVisualUpdatedAt = null;
 let liveVisionBusy = false;
+let ownerFaceSamples = 0;
+let quietSince = Date.now();
 
 const playback = new PcmPlayback({
   onProgress: (percent) => view.setTtsProgress(percent),
@@ -63,6 +65,7 @@ const camera = new CameraManager({
   video: view.cameraPreview,
   onModeChange: handleCameraModeChange,
   onLiveFrame: handleLiveVisionFrame,
+  onWatchFrame: watchOwner,
   onError: (error) => {
     view.setCameraState(camera.mode, cameraErrorMessage(error));
   }
@@ -74,13 +77,15 @@ const turnSocket = new TurnSocketClient({
     view.setStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
     refreshSessionUI();
   },
-  onEmptyTranscript: () => {
+  onEmptyTranscript: ({ reason } = {}) => {
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Mời bạn nói.',
+        reason === 'not_owner'
+          ? 'Đã bỏ qua: không phải giọng chủ nhân.'
+          : 'Phiên đang bật. Mời bạn nói.',
         'listening'
       );
     } else {
@@ -95,6 +100,8 @@ const turnSocket = new TurnSocketClient({
     view.setStatus('AI đang suy nghĩ & trả lời...', 'busy');
   },
   onTextDelta: (delta) => {
+    // DORA speaking first has no user message to open the exchange.
+    currentAiBubble ||= view.appendMessage('ai', '', { pending: true });
     currentStreamedText += delta;
     scheduleReplyRender();
   },
@@ -357,7 +364,7 @@ async function handleLiveVisionFrame(frame) {
       conversationId: conversation.id,
       image: frame,
       question:
-        'Describe the important visible details briefly and accurately.',
+        'Mô tả ngắn gọn, chính xác điều quan trọng đang thấy, tối đa 2 câu, bằng tiếng Việt.',
       priorContext: liveVisualContext
     });
     liveVisualContext = observation.summary;
@@ -376,6 +383,43 @@ async function handleLiveVisionFrame(frame) {
   } finally {
     liveVisionBusy = false;
   }
+}
+
+// What DORA reacts to on her own: the owner laughing or crying in Live Vision.
+const INITIATIVE_HISTORY = {
+  laughing: '(Chủ nhân đang cười, chưa nói gì.)',
+  sad: '(Chủ nhân đang buồn hoặc khóc, chưa nói gì.)'
+};
+const QUIET_BEFORE_SPEAKING_FIRST_MS = 4000;
+
+function canSpeakFirst() {
+  return (
+    !isProcessingTurn &&
+    !isAISpeaking &&
+    !pendingVision &&
+    !provisionalTurn &&
+    !voiceSamplesLeft &&
+    !micPaused &&
+    vad.state === 'listening' &&
+    !document.hidden &&
+    !view.messageInput.value.trim() &&
+    Date.now() - quietSince >= QUIET_BEFORE_SPEAKING_FIRST_MS
+  );
+}
+
+async function watchOwner(captureFrame) {
+  if (!ownerFaceSamples) return;
+  const frame = captureFrame();
+  const seen = await lookAtFaces({ conversationId: conversation.id, image: frame });
+  if (!seen.ask_about || !canSpeakFirst()) return;
+  beginTurn({
+    inputMode: 'text',
+    text: null,
+    attachments: [frame],
+    status: 'DORA đang để ý đến bạn...',
+    initiative: seen.ask_about
+  });
+  currentUserTranscript = INITIATIVE_HISTORY[seen.ask_about];
 }
 
 async function captureForVisionRequest(request) {
@@ -654,6 +698,7 @@ function processMicFrame(rawFrame, sampleRate) {
   }
 
   if (result.speechStarted) {
+    quietSince = Date.now();
     view.setStatus('Đang nghe bạn nói...', 'speaking');
     refreshSessionUI();
   }
@@ -706,9 +751,14 @@ function promptVoiceSample(note = '') {
   );
 }
 
+function showOwnerSamples(samples) {
+  ownerFaceSamples = samples.face_samples;
+  view.setOwnerSamples(samples);
+}
+
 async function loadOwnerSamples() {
   try {
-    view.setOwnerSamples(await identityClient.status());
+    showOwnerSamples(await identityClient.status());
   } catch (error) {
     view.setOwnerStatus(error.message, { error: true });
   }
@@ -743,7 +793,7 @@ async function enrollVoiceSample(wavBuffer) {
   voiceSampleBusy = true;
   view.setOwnerStatus('Đang ghi nhận giọng...');
   try {
-    view.setOwnerSamples(await identityClient.enrollVoice(wavBuffer));
+    showOwnerSamples(await identityClient.enrollVoice(wavBuffer));
     if (!voiceSamplesLeft) return;
     voiceSamplesLeft -= 1;
     if (voiceSamplesLeft) promptVoiceSample('Tốt lắm. ');
@@ -764,7 +814,7 @@ async function enrollFaceSample() {
     if (!camera.isReady()) throw new Error('Hãy cho phép camera để đăng ký mặt.');
     const image = camera.capture({ source: 'camera', maxDimension: 960 });
     const samples = await identityClient.enrollFace(image);
-    view.setOwnerSamples(samples);
+    showOwnerSamples(samples);
     view.setOwnerStatus(
       samples.face_samples < 3
         ? 'Đã nhận mẫu. Quay mặt nhẹ sang bên rồi bấm thêm lần nữa để nhận chuẩn hơn.'
@@ -832,13 +882,14 @@ function beginTurn({
   audio,
   filename = null,
   attachments,
-  status
+  status,
+  initiative = null
 }) {
   abortActiveTurn();
   interruptPlayback();
   showTurnInProgress(status);
   turnSocket.start(
-    turnRequest({ inputMode, text, audio, filename, attachments })
+    turnRequest({ inputMode, text, audio, filename, attachments, initiative })
   );
 }
 
@@ -913,7 +964,8 @@ function turnRequest({
   audio,
   filename = null,
   attachments,
-  awaitCommit = false
+  awaitCommit = false,
+  initiative = null
 }) {
   const currentLiveContext = freshLiveVisualContext();
   return {
@@ -931,7 +983,8 @@ function turnRequest({
     // Lets "what color is it?" reuse a photo taken moments ago, while the
     // same words without a recent photo stay a general-knowledge question.
     recentVisualAgeMs: recentVisualAgeMs(),
-    awaitCommit
+    awaitCommit,
+    initiative
   };
 }
 
@@ -967,6 +1020,7 @@ function abortActiveTurn() {
 
 function onTTSFullyEnded() {
   isAISpeaking = false;
+  quietSince = Date.now();
   echoGuardUntil = Date.now() + 180;
   view.stopAudioBtn.disabled = true;
   showIdleStatus('Phiên đang bật. Mời bạn nói tiếp.');
