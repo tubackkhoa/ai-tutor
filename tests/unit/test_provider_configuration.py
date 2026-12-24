@@ -7,12 +7,14 @@ from tutor.adapters.openai_compatible import (
     OpenAICompatibleVisionProvider,
 )
 from tutor.adapters.stt.routed import LanguageRoutedSTT
+from tutor.adapters.tts.chotu_onnx import ChotuOnnxTTS
 from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
+from tutor.adapters.tts.routed import LanguageRoutedTTS
 from tutor.config import Settings
 from tutor.runtime.providers import build_local_providers
 
 
-def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
+def test_edge_runtime_defaults_to_pipecat_whisper_and_chotu() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={},
@@ -36,8 +38,48 @@ def test_edge_runtime_defaults_to_pipecat_whisper_and_piper() -> None:
     assert settings.default_language == "en"
     assert settings.tts_voice_en.name == "en_US-lessac-high.onnx"
     assert settings.tts_voice_vi.name == "vi_VN-vais1000-medium.onnx"
+    assert settings.tts_engine == "chotu"
+    assert settings.tts_chotu_languages == ("en", "vi")
+    assert settings.tts_chotu_english == "en-us"
     assert isinstance(providers.stt, LanguageRoutedSTT)
-    assert isinstance(providers.tts, PipecatPiperTTS)
+
+
+def _chotu_files(root: Path) -> None:
+    (root / "models/chotu").mkdir(parents=True)
+    for name in ("chotu_vi_int8.onnx", "vocab.json", "vn_clone.bin"):
+        (root / "models/chotu" / name).write_bytes(b"x")
+
+
+def test_chotu_speaks_every_language_when_its_files_exist(tmp_path: Path) -> None:
+    _chotu_files(tmp_path)
+    settings = Settings.from_env(root=tmp_path, env={})
+
+    tts = build_local_providers(settings).tts
+
+    assert isinstance(tts, ChotuOnnxTTS)
+    assert tts.sample_rate == 24_000
+
+
+def test_chotu_shares_replies_with_piper_for_its_unlisted_languages(
+    tmp_path: Path,
+) -> None:
+    _chotu_files(tmp_path)
+    settings = Settings.from_env(root=tmp_path, env={"TTS_CHOTU_LANGUAGES": "vi"})
+
+    tts = build_local_providers(settings).tts
+
+    assert isinstance(tts, LanguageRoutedTTS)
+
+
+def test_missing_chotu_files_keep_piper(tmp_path: Path) -> None:
+    settings = Settings.from_env(root=tmp_path, env={"TTS_ENGINE": "chotu"})
+
+    assert isinstance(build_local_providers(settings).tts, PipecatPiperTTS)
+
+
+def test_chotu_english_phonemes_are_validated() -> None:
+    with pytest.raises(ValueError, match="TTS_CHOTU_ENGLISH"):
+        Settings.from_env(root=Path("/tmp"), env={"TTS_CHOTU_ENGLISH": "fr"})
 
 
 def test_deepseek_flash_is_the_only_llm_backend() -> None:
@@ -123,7 +165,11 @@ def test_single_spoken_language_skips_language_id_and_english_models() -> None:
     root = Path(__file__).parents[2]
     settings = Settings.from_env(
         root=root,
-        env={"SPOKEN_LANGUAGES": "vi", "STT_ENGINE_VI": "sherpa_zipformer"},
+        env={
+            "SPOKEN_LANGUAGES": "vi",
+            "STT_ENGINE_VI": "sherpa_zipformer",
+            "TTS_ENGINE": "piper",
+        },
     )
 
     providers = build_local_providers(settings)
@@ -146,7 +192,8 @@ def test_spoken_languages_default_to_both_and_are_validated() -> None:
 def test_piper_speakers_are_read_from_settings() -> None:
     root = Path(__file__).parents[2]
     settings = Settings.from_env(
-        root=root, env={"TTS_SPEAKER_EN": " p270 ", "TTS_SPEAKER_VI": ""}
+        root=root,
+        env={"TTS_ENGINE": "piper", "TTS_SPEAKER_EN": " p270 ", "TTS_SPEAKER_VI": ""},
     )
 
     providers = build_local_providers(settings)

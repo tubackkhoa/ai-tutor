@@ -134,6 +134,22 @@ python -m uvicorn app:app \
 
 Open `http://127.0.0.1:8000`.
 
+
+## Default Voice: Chotu-TTS
+
+DORA speaks with Chotu-TTS (`TTS_ENGINE=chotu`): a ~1 MB ONNX voice that reads
+Vietnamese with English words in one voice, about 140x faster than real time on
+one CPU core and ~100 MB of RAM. Put the files exported by the Chotu-TTS
+Vietnamese fork in `models/chotu/`:
+
+```text
+models/chotu/chotu_vi_int8.onnx   # streaming graph (int8)
+models/chotu/vocab.json           # its phoneme vocabulary
+models/chotu/vn_clone.bin         # voice vector (vn_* Northern, vs_* Southern)
+```
+
+Without them, Piper speaks. English-only sentences are less clear than Piper's
+(about 11% vs 1% word errors); `TTS_CHOTU_LANGUAGES=vi` keeps English on Piper.
 ## Behavior
 
 - The browser runs continuous VAD and automatically submits one turn after

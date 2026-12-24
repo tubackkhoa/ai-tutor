@@ -126,7 +126,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── adapters/
 │   │   ├── audio/pyav.py
 │   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
-│   │   ├── tts/{pipecat_piper,vieneu_clone,routed}.py
+│   │   ├── tts/{chotu_onnx,chotu_g2p,pipecat_piper,vieneu_clone,routed}.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   ├── mcp/{client,config}.py
 │   │   └── memory/{hashing,sqlite}.py
@@ -216,6 +216,30 @@ than 2.0.4. Young children's speech stays hard for every model tested.
 - Both voice configs must advertise the same sample rate because the WebSocket
   turn sends one `tts_start.sample_rate`.
 - Pipecat audio frames are reduced to raw bytes at the adapter boundary.
+
+### Chotu-TTS (default)
+
+`TTS_ENGINE=chotu` (the default) selects `ChotuOnnxTTS`: a ~1.2 MB int8
+streaming ONNX graph exported by the Chotu-TTS Vietnamese fork, one voice
+vector, and `vocab.json`. One voice speaks both languages, so a reply never
+switches models mid-sentence. Text goes through `chotu_g2p` (the fork's
+phonemizer, `uccharan==1.2.2`): Vietnamese syllables get tone tokens and
+English words inside them are read as US English; all-English sentences use
+US English phonemes (`TTS_CHOTU_ENGLISH`). The graph runs chunk by chunk with
+its recurrent state (first chunk 2 phonemes, +8 per step, 16 phonemes of
+lookahead). Each sentence starts from fresh state; barge-in stops between
+sentences, which take milliseconds.
+
+| Engine (Mac M1, 1 thread) | RSS | Synthesis | WER vi / vi+en / en |
+|---------------------------|-----|-----------|---------------------|
+| Chotu int8 | ~100 MB | RTF 0.007, 15-30 ms a sentence | 2% / 19% / 11% |
+| VieNeu v3 Nano + Piper p270 | ~630 MB | RTF 0.26 | 2% / 38% / 1% |
+
+WER from Whisper large-v3-turbo on 4 Vietnamese, 5 mixed and 15 English DORA
+sentences (2026-12-24). English is the weak side: the voice was fine-tuned on
+Vietnamese conversation. `TTS_CHOTU_LANGUAGES=vi` keeps English on Piper.
+Missing files log a warning and keep Piper, which stays downloaded as the
+fallback.
 
 ### Optional Cloned Voice
 

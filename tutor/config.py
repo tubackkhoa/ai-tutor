@@ -78,8 +78,17 @@ class Settings:
     # the default follows the engine because each scores on its own scale.
     stt_min_confidence_en: float = -1.0
     stt_min_confidence_vi: float = -0.45
-    # TTS engine: piper (default) or vieneu_clone (optional cloned voice).
-    tts_engine: str = "piper"
+    # TTS engine: chotu (default; ~1 MB ONNX voice for en and vi), piper, or
+    # vieneu_clone (optional cloned voice). Missing files fall back to Piper.
+    tts_engine: str = "chotu"
+    tts_chotu_model: Path = Path("models/chotu/chotu_vi_int8.onnx")
+    tts_chotu_voice: Path = Path("models/chotu/vn_clone.bin")
+    tts_chotu_threads: int = 1
+    # Languages the Chotu voice speaks; the others stay on Piper.
+    tts_chotu_languages: tuple[str, ...] = ("en", "vi")
+    # Phonemes for all-English sentences: en-us (clearest), en-gb, or
+    # code-switch (the Vietnamese phonemizer's English words).
+    tts_chotu_english: str = "en-us"
     tts_clone_profile: Path | None = None
     tts_clone_threads: int = 2
     tts_clone_steps: int = 16
@@ -294,9 +303,28 @@ class Settings:
                 source.get("STT_ENGINE_VI", "sherpa_zipformer"),
             ),
             tts_engine=_normalize_choice(
-                source.get("TTS_ENGINE", "piper").replace("-", "_"),
+                source.get("TTS_ENGINE", "chotu").replace("-", "_"),
                 "TTS_ENGINE",
-                ("piper", "vieneu_clone"),
+                ("chotu", "piper", "vieneu_clone"),
+            ),
+            tts_chotu_model=_resolve_path(
+                root,
+                source.get("TTS_CHOTU_MODEL", "models/chotu/chotu_vi_int8.onnx"),
+            ),
+            tts_chotu_voice=_resolve_path(
+                root, source.get("TTS_CHOTU_VOICE", "models/chotu/vn_clone.bin")
+            ),
+            tts_chotu_threads=_normalize_positive_int(
+                source.get("TTS_CHOTU_THREADS", "1"), "TTS_CHOTU_THREADS"
+            ),
+            tts_chotu_languages=_normalize_languages(
+                source.get("TTS_CHOTU_LANGUAGES", "en,vi"), "TTS_CHOTU_LANGUAGES"
+            )
+            or ("en", "vi"),
+            tts_chotu_english=_normalize_choice(
+                source.get("TTS_CHOTU_ENGLISH", "en-us").replace("_", "-"),
+                "TTS_CHOTU_ENGLISH",
+                ("en-us", "en-gb", "code-switch"),
             ),
             tts_clone_profile=_resolve_path(
                 root,

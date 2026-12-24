@@ -6,6 +6,8 @@ numpy
 av>=14
 pipecat-ai[whisper,piper]>=1.18,<2
 sherpa-onnx>=2.0,<3
+# Chotu-TTS phonemizer; pinned to the version the Chotu voice was trained with.
+uccharan==1.2.2
 huggingface-hub>=0.30
 python-dotenv
 mcp>=1.9,<3

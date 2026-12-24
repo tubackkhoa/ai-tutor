@@ -16,6 +16,7 @@ from tutor.adapters.stt.pipecat_whisper import PipecatWhisperSTT
 from tutor.adapters.stt.routed import LanguageRoutedSTT
 from tutor.adapters.stt.sherpa_offline import ENGINE_KINDS, SherpaOfflineSTT
 from tutor.adapters.stt.whisper_language_id import WhisperLanguageIdentifier
+from tutor.adapters.tts.chotu_onnx import ChotuOnnxTTS
 from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 from tutor.adapters.tts.routed import LanguageRoutedTTS
 from tutor.adapters.tts.vieneu_clone import VieneuCloneTTS, load_voice_profile
@@ -150,19 +151,51 @@ def _build_tts(settings: Settings) -> StreamingTextToSpeech:
             if (speaker := getattr(settings, f"tts_speaker_{language}"))
         },
     )
-    if settings.tts_engine != "vieneu_clone":
+    if settings.tts_engine == "chotu":
+        built = _build_chotu_tts(settings)
+    elif settings.tts_engine == "vieneu_clone":
+        built = _build_clone_tts(settings)
+    else:
         return piper
-    built = _build_clone_tts(settings)
     if built is None:
         return piper
     clone, languages = built
-    if set(languages) == {"en", "vi"}:
+    if set(settings.spoken_languages) <= set(languages):
         return clone
     return LanguageRoutedTTS(
         clone=clone,
         fallback=piper,
         clone_languages=languages,  # type: ignore[arg-type]
     )
+
+
+def _build_chotu_tts(
+    settings: Settings,
+) -> tuple[StreamingTextToSpeech, tuple[str, ...]] | None:
+    """The Chotu voice and its languages, or None (Piper keeps speaking)."""
+    missing = [
+        path
+        for path in (
+            settings.tts_chotu_model,
+            settings.tts_chotu_model.with_name("vocab.json"),
+            settings.tts_chotu_voice,
+        )
+        if not path.exists()
+    ]
+    if missing:
+        logger.warning(
+            "TTS_ENGINE=chotu but %s is missing; using Piper.",
+            ", ".join(str(path) for path in missing),
+        )
+        return None
+    english = settings.tts_chotu_english
+    chotu = ChotuOnnxTTS(
+        settings.tts_chotu_model,
+        settings.tts_chotu_voice,
+        threads=settings.tts_chotu_threads,
+        english_accent=None if english == "code-switch" else english,  # type: ignore[arg-type]
+    )
+    return chotu, settings.tts_chotu_languages
 
 
 # What each VieNeu model speaks clearly (round-trip STT WER, 2026-12-16):
