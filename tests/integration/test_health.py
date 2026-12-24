@@ -36,6 +36,11 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
 
     with TestClient(app) as client:
         response = client.get("/api/health")
+        page = client.get("/")
+        script = client.get("/static/js/main.js")
+        cached = client.get(
+            "/static/js/main.js", headers={"If-None-Match": script.headers["etag"]}
+        )
 
     assert response.status_code == 200
     payload = response.json()
@@ -56,3 +61,7 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     assert payload["vision_available"] is True
     assert payload["voice_files_present"] is True
     assert payload["stt_available"] is True
+    # An update must never pair the new page with scripts cached from the old one.
+    for fresh in (page, script, cached):
+        assert fresh.headers["cache-control"] == "no-cache"
+    assert cached.status_code == 304

@@ -8,6 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
@@ -165,7 +166,7 @@ def create_app(
 
     app.mount(
         "/static",
-        StaticFiles(directory=app_settings.static_dir),
+        _FreshStaticFiles(directory=app_settings.static_dir),
         name="static",
     )
     app.include_router(http_router)
@@ -174,6 +175,15 @@ def create_app(
     app.include_router(vision_router)
     app.include_router(ws_router)
     return app
+
+
+class _FreshStaticFiles(StaticFiles):
+    """Browsers must revalidate, or an update pairs a new page with old scripts."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def _build_tool_agent(settings: Settings, providers: ProviderSet) -> ToolAgent | None:

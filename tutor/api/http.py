@@ -13,7 +13,9 @@ router = APIRouter()
 @router.get("/")
 def home(request: Request) -> FileResponse:
     settings = request.app.state.settings
-    return FileResponse(settings.static_dir / "index.html")
+    return FileResponse(
+        settings.static_dir / "index.html", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @router.get("/api/health", response_model=HealthResponse)
