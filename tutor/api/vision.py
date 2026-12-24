@@ -1,3 +1,6 @@
+import asyncio
+import base64
+
 from fastapi import APIRouter, HTTPException, Request
 
 from tutor.contracts.vision import (
@@ -29,6 +32,12 @@ async def observe_frame(
             ),
         ) from exc
 
+    # Who is around, from the same frame; the picture itself is not kept.
+    await asyncio.to_thread(
+        request.app.state.scene.look,
+        payload.conversation_id,
+        base64.b64decode(payload.image.data),
+    )
     return LiveVisionObservationResponse(
         summary=summary,
         frame_id=payload.image.id or "frame",

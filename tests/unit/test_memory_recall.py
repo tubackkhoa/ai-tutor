@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -95,3 +96,69 @@ def test_expired_episode_is_not_recalled(tmp_path: Path) -> None:
     )
 
     assert manager.search("What did we practise last time?") == []
+
+
+def test_recall_survives_a_misheard_tone(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    manager.remember("Chìa khóa xe ở trong ngăn kéo", kind="object")
+    manager.remember("Người dùng thích bóng đá", kind="preference")
+
+    results = manager.search("chia khoá xe đâu rồi", limit=1)
+
+    assert results[0].kind == "object"
+
+
+def test_recall_follows_shared_entities(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    manager.remember("Bạn Lan học cùng lớp", entities=("Lan",))
+    manager.remember("Sinh nhật nhận một cây đàn", entities=("lan", "đàn"))
+    manager.remember("Người dùng thích bóng đá", kind="preference")
+
+    texts = [memory.text for memory in manager.search("kể về Lan", limit=2)]
+
+    assert "Sinh nhật nhận một cây đàn" in texts
+
+
+def test_recall_by_day_and_upcoming_events(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    now = datetime.now(timezone.utc)
+    manager.remember("Đi sở thú", kind="event", event_at=now - timedelta(days=1))
+    manager.remember("Có tiết bơi", kind="event", event_at=now + timedelta(hours=2))
+    for index in range(4):
+        manager.remember(f"Chuyện số {index} rất khác nhau {index * 7}")
+
+    assert "Đi sở thú" in [m.text for m in manager.search("hôm qua mình làm gì")]
+    assert "Có tiết bơi" in manager.context_for_prompt("chào bạn")
+
+
+def test_vietnamese_remember_commands(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+
+    stored = manager.extract_and_store("Nhớ giúp mình là kính ở trên tủ lạnh nhé")
+    assert stored[0].text == "kính ở trên tủ lạnh nhé"
+    for text in (
+        "Bạn có nhớ giúp mình để kính ở đâu không?",
+        "Con nhớ mẹ quá",
+        "Nhớ là mình để kính ở đâu không",
+    ):
+        assert manager.extract_and_store(text) == []
+
+
+def test_older_database_gains_new_columns(tmp_path: Path) -> None:
+    path = tmp_path / "memory.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE memories (id TEXT PRIMARY KEY, kind TEXT, text TEXT, "
+            "normalized_text TEXT, embedding TEXT, importance REAL, source TEXT, "
+            "created_at TEXT, updated_at TEXT, last_used_at TEXT, expires_at TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO memories VALUES ('a', 'fact', 'Có mèo tên Mimi', "
+            "'có mèo tên mimi', '[]', 0.7, 'user', '2026-01-01T00:00:00+00:00', "
+            "'2026-01-01T00:00:00+00:00', NULL, NULL)"
+        )
+
+    memory = _manager(tmp_path).search("Mimi")[0]
+
+    assert memory.text == "Có mèo tên Mimi"
+    assert memory.entities == () and memory.event_at is None

@@ -101,6 +101,8 @@ UI uses them only for a compact behavior-state indicator.
 - Sensitive credentials are never stored and must not be repeated.
 - Relevant memories are used only when the behavior plan allows retrieval.
 - Camera and microphone consent behavior is unchanged.
+- When the voice is not the owner's, retrieval and storage are disabled for the
+  turn. When other people are around, memories come up only if the owner asks.
 
 ## Future Adapter Boundaries
 

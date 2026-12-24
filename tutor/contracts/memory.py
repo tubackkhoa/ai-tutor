@@ -2,7 +2,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-MemoryKind = Literal["preference", "fact", "profile", "episode", "summary"]
+MemoryKind = Literal[
+    "preference", "fact", "profile", "object", "event", "episode", "summary"
+]
 
 
 class MemoryItemResponse(BaseModel):
@@ -16,6 +18,8 @@ class MemoryItemResponse(BaseModel):
     updated_at: str
     last_used_at: str | None
     expires_at: str | None
+    entities: list[str] = Field(default_factory=list)
+    event_at: str | None = None
 
 
 class MemoryListResponse(BaseModel):

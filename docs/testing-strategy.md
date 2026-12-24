@@ -116,6 +116,17 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Visual turns never pass the reply to retain; memory-control turns skip it.
 - Recall fuses semantic, keyword, temporal, and pinned rankings; the reflected
   summary is unique and always present in context.
+- Recall also follows shared entities, named days, and events in the next 36 h.
+- A newer fact replaces the memory it contradicts; "forget" removes only
+  memories the model was shown.
+
+### Scene And Owner
+
+- Noise ratio matches a known background/voice mix; reminders are rate limited.
+- Nothing is embedded before enrollment; the profile file is private, deletable.
+- Another speaker's turn neither reads nor writes memories.
+- A noisy turn without words is answered through the LLM; a quiet one is not.
+- Steady background noise alone never becomes a turn (browser VAD).
 
 ### History And Configuration
 

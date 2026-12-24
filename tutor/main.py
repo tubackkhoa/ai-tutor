@@ -4,13 +4,19 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
+from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
+from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
 from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.api.http import router as http_router
+from tutor.api.identity import router as identity_router
 from tutor.api.memory import router as memory_router
 from tutor.api.vision import router as vision_router
 from tutor.api.ws_turn import router as ws_router
@@ -18,6 +24,8 @@ from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
+from tutor.application.owner_identity import OwnerIdentity
+from tutor.application.scene import SceneTracker
 from tutor.application.turn_service import TurnService
 from tutor.application.vision_orchestrator import (
     MultimodalInputOrchestrator,
@@ -44,10 +52,12 @@ def create_app(
     # Injected providers (tests) never trigger network downloads.
     auto_download = providers is None and app_settings.model_auto_download
     app_providers = providers or build_local_providers(app_settings)
+    companion_zone = ZoneInfo(app_settings.companion_timezone)
     memory_manager = MemoryManager(
         SQLiteMemoryRepository(app_settings.memory_db),
         HashingEmbeddingProvider(),
         max_items=app_settings.memory_max_items,
+        timezone=companion_zone,
     )
     memory_consolidator = MemoryConsolidator(
         memory_manager,
@@ -75,6 +85,18 @@ def create_app(
         modal_orchestrator,
     )
     tool_agent = _build_tool_agent(app_settings, app_providers)
+    owner_identity = (
+        OwnerIdentity(
+            JsonOwnerProfileRepository(app_settings.owner_profile),
+            SherpaVoiceEmbedder(app_settings.speaker_model),
+            OpenCvFaceEmbedder(
+                app_settings.face_detector_model, app_settings.face_model
+            ),
+        )
+        if app_settings.owner_recognition
+        else None
+    )
+    scene = SceneTracker(owner_identity)
     conversation = ConversationOrchestrator(
         llm=app_providers.llm,
         vision=app_providers.vision,
@@ -82,6 +104,7 @@ def create_app(
         history_limit=app_settings.history_limit,
         consolidator=memory_consolidator,
         tool_agent=tool_agent,
+        today=lambda: datetime.now(companion_zone).date(),
     )
     turn_service = TurnService(
         audio=app_providers.audio,
@@ -101,6 +124,7 @@ def create_app(
             if app_settings.transcript_gate
             else None
         ),
+        scene=scene,
     )
 
     @asynccontextmanager
@@ -134,6 +158,8 @@ def create_app(
     app.state.vision_manager = vision_manager
     app.state.conversation_orchestrator = conversation
     app.state.turn_service = turn_service
+    app.state.owner_identity = owner_identity
+    app.state.scene = scene
     app.state.tool_agent = tool_agent
     app.state.safety_flow = safety_flow
 
@@ -144,6 +170,7 @@ def create_app(
     )
     app.include_router(http_router)
     app.include_router(memory_router)
+    app.include_router(identity_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
     return app

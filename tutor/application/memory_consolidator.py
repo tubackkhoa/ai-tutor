@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 from tutor.application.memory_manager import MemoryManager
@@ -36,8 +36,22 @@ MIN_RETAIN_CHARS = 12
 MAX_CANDIDATE_CHARS = 240
 # Extraction proposes, the policy caps: only explicit rule-based facts (such as
 # "my name is") reach the always-included pinned importance.
-IMPORTANCE_CAPS = {"profile": 0.85, "preference": 0.8, "fact": 0.8, "episode": 0.6}
-DEFAULT_IMPORTANCE = {"profile": 0.8, "preference": 0.7, "fact": 0.7, "episode": 0.45}
+IMPORTANCE_CAPS = {
+    "profile": 0.85,
+    "preference": 0.8,
+    "fact": 0.8,
+    "object": 0.85,
+    "event": 0.85,
+    "episode": 0.6,
+}
+DEFAULT_IMPORTANCE = {
+    "profile": 0.8,
+    "preference": 0.7,
+    "fact": 0.7,
+    "object": 0.75,
+    "event": 0.75,
+    "episode": 0.45,
+}
 
 
 class MemoryConsolidator:
@@ -84,12 +98,22 @@ class MemoryConsolidator:
             return []
 
         async with self._lock:
-            known = await asyncio.to_thread(self._memory.related_texts, user_text)
+            known = await asyncio.to_thread(self._memory.related, user_text)
+            zone = self._memory.timezone
+            # Short labels: models copy "M2" reliably, long ids less so.
+            labels = {f"M{n}": memory.id for n, memory in enumerate(known, 1)}
             raw = await self._complete(
-                build_retain_messages(user_text, assistant_text, known)
+                build_retain_messages(
+                    user_text,
+                    assistant_text,
+                    [f"[M{n}] {memory.text}" for n, memory in enumerate(known, 1)],
+                    now=datetime.now(zone),
+                )
             )
-            candidates = parse_candidates(raw)
+            candidates = parse_candidates(raw, labels=labels, zone=zone)
             stored = await asyncio.to_thread(self._store, candidates)
+            for memory_id in parse_forgotten(raw, labels):
+                await asyncio.to_thread(self._memory.delete, memory_id)
 
         if stored:
             changes = await asyncio.to_thread(self._memory.changes_since_summary)
@@ -105,7 +129,12 @@ class MemoryConsolidator:
             if not memories:
                 return None
             raw = await self._complete(
-                build_reflect_messages([memory.text for memory in memories])
+                build_reflect_messages(
+                    [
+                        f"({memory.updated_at.date().isoformat()}) {memory.text}"
+                        for memory in memories
+                    ]
+                )
             )
             summary = parse_summary(raw)
             if not summary:
@@ -157,13 +186,22 @@ class MemoryConsolidator:
                 expires_at=(
                     now + self._episode_ttl if candidate.kind == "episode" else None
                 ),
+                entities=candidate.entities,
+                event_at=candidate.event_at,
+                replaces=candidate.replaces,
             )
             if memory:
                 stored.append(memory)
         return stored
 
 
-def parse_candidates(raw: str) -> list[MemoryCandidate]:
+def parse_candidates(
+    raw: str,
+    *,
+    labels: Mapping[str, str] | None = None,
+    zone: tzinfo = timezone.utc,
+) -> list[MemoryCandidate]:
+    """Validated memories; ``labels`` maps the prompt's M1, M2... to stored ids."""
     payload = _json_object(raw)
     items = payload.get("memories") if payload else None
     if not isinstance(items, list):
@@ -185,11 +223,45 @@ def parse_candidates(raw: str) -> list[MemoryCandidate]:
                 kind=kind,
                 text=text,
                 importance=_importance(kind, item.get("importance")),
+                entities=_entities(item.get("entities")),
+                event_at=_event_time(item.get("event_at"), zone),
+                replaces=_known_ids(item.get("replaces"), labels),
             )
         )
         if len(candidates) >= MAX_RETAINED_PER_TURN:
             break
     return candidates
+
+
+def parse_forgotten(raw: str, labels: Mapping[str, str]) -> tuple[str, ...]:
+    """Ids the user asked to forget; only memories shown to the model count."""
+    payload = _json_object(raw)
+    return _known_ids(payload.get("forget") if payload else None, labels)
+
+
+def _known_ids(value: Any, labels: Mapping[str, str] | None) -> tuple[str, ...]:
+    if not isinstance(value, list) or not labels:
+        return ()
+    return tuple(
+        labels[label] for label in value if isinstance(label, str) and label in labels
+    )
+
+
+def _entities(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    cleaned = (" ".join(item.split()) for item in value if isinstance(item, str))
+    return tuple(dict.fromkeys(item for item in cleaned if 1 < len(item) <= 40))
+
+
+def _event_time(value: Any, zone: tzinfo) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=zone)
 
 
 def parse_summary(raw: str) -> str | None:

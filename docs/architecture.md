@@ -166,12 +166,12 @@ audio from escaping the turn.
 
 ### STT
 
-- `WhisperLanguageIdentifier` uses `models/faster-whisper/tiny` and
+- With `SPOKEN_LANGUAGES=en,vi`, `WhisperLanguageIdentifier` uses `models/faster-whisper/tiny` and
   `detect_language` before any STT model runs.
 - `LanguageRoutedSTT` accepts only `en` and `vi` above the configured minimum
   confidence. Unsupported languages return an empty transcript without calling
   an STT provider, DeepSeek, memory, or TTS.
-- English uses `models/faster-whisper/base.en` by default, or NVIDIA Parakeet
+- English (only with `SPOKEN_LANGUAGES=en,vi`) uses `models/faster-whisper/base.en` by default, or NVIDIA Parakeet
   TDT 0.6B v3 (`STT_ENGINE_EN=sherpa_parakeet`) where RAM allows.
 - Vietnamese uses the local Gipformer 1.5 68M INT8 Zipformer transducer
   through the Sherpa adapter.
@@ -315,7 +315,16 @@ a voice transcript is worth answering; a rejected voice turn ends with
 - Thinking/reasoning-only fields are never returned to users or TTS.
 - Local model files and provider SDK objects stay out of application code.
 
-## Bilingual Language Policy
+## Spoken Language Policy
+
+- `SPOKEN_LANGUAGES=vi` (the default) sends every voice turn straight to the
+  Vietnamese engine. No language-ID or English model is loaded. On the 1 vCPU
+  server Whisper Tiny language ID cost 1.1-1.4 s per spoken turn against
+  0.2-0.4 s for Gipformer, which is why typing felt instant and speaking did not.
+- `SPOKEN_LANGUAGES=en,vi` restores language ID and routing. A bilingual STT
+  model can later replace the Vietnamese one behind the same `SpeechToText` port.
+
+The rest of this section applies to typed text and to replies.
 
 - `tutor/domain/language.py` detects the dominant supported language using
   Vietnamese characters and deterministic word signals.
@@ -325,6 +334,29 @@ a voice transcript is worth answering; a rejected voice turn ends with
 - Behavior guidance instructs the model to answer in the detected language and
   mirror the dominant language when the child mixes English and Vietnamese.
 - TTS cleans Markdown/URLs and suppresses scripts neither Piper voice supports.
+
+## Scene And Owner Awareness
+
+`application/scene.py` runs next to STT on each voice turn and turns what it
+finds into prompt guidance. It adds no WebSocket events and no fixed replies.
+
+- Noise: `domain/sound.py` compares background with voice level inside the clip.
+  From 75%, or from 40% when Gipformer's own confidence is low, the reply
+  suggests a way to reduce noise, at most every 3 minutes. A noisy turn with no
+  recognizable word is answered at most every 30 seconds.
+- Voice: `application/owner_identity.py` compares a CAM++ embedding (sherpa-onnx)
+  with the enrolled samples: owner, other, or unsure. Another speaker's turn
+  neither reads nor writes the owner's memories. Unsure is treated as the owner.
+- Faces: YuNet + SFace (OpenCV) count faces and look for the owner, only in
+  frames Live Vision already sends.
+- Nothing is analyzed before the owner enrolls. `data/identity/owner.json`
+  (mode 0600) holds embeddings only, never audio or pictures.
+- `GET/DELETE /api/identity`, `POST /api/identity/voice`, `POST
+  /api/identity/face` back the "Nhận diện chủ nhân" panel. Like the memory API
+  they have no login: protect the host before exposing it.
+- This is a convenience, not authentication: a recording can pass as the owner.
+
+Denoising (GTCRN) was tried and left out: it made Gipformer's errors worse.
 
 ## General Behavior Orchestration
 
@@ -405,7 +437,8 @@ TTS, or history is produced:
   server keeps the newest 20 and uses `HISTORY_LIMIT` of them.
 - SQLite stores only permitted long-term memories. Kinds follow Hindsight's
   memory networks, adapted for a child companion: `profile`, `preference`,
-  `fact` (about the user), `episode` (a shared moment or learning progress,
+  `fact` (about the user), `object` (where a thing is), `event` (with a date),
+  `episode` (a shared moment or learning progress,
   expires after `MEMORY_EPISODE_TTL_DAYS`), and one `summary` (reflected
   profile).
 - **Retain** (`application/memory_consolidator.py`): explicit commands ("remember
@@ -414,13 +447,16 @@ TTS, or history is produced:
   low-temperature JSON completion through the `StreamingChatModel` port
   (`ProviderSet.memory_llm`). Candidates pass the same sensitive filter,
   deduplication, and item limit. One model call runs at a time; excess work is
-  dropped; failures never reach the turn.
+  dropped; failures never reach the turn. Each candidate may carry entities and
+  an event time, replace a known memory it contradicts, or forget one; the model
+  can only point at memories it was shown.
 - Visual turns (image or live-camera context) never pass the reply to retain,
   so scene details cannot enter long-term memory. Memory-control and safety
   turns skip retain entirely.
 - **Recall**: reciprocal-rank fusion of semantic (hashing embeddings), keyword
   (BM25), temporal ("last time", "hôm qua" -> recent episodes), and pinned
-  (importance >= 0.9) rankings. The summary is always included as context.
+  (importance >= 0.9), shared-entity, named-day, and upcoming-event (36 h)
+  rankings. Dates use `COMPANION_TIMEZONE`. The summary is always included as context.
 - **Reflect**: after `MEMORY_REFLECT_EVERY` changed memories, or on
   `POST /api/memories/reflect`, the memories are consolidated into the single
   summary. It is editable and deletable like any memory.

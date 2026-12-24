@@ -21,6 +21,7 @@ def test_health_reports_provider_capabilities(tmp_path: Path) -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
         env={
+            "SPOKEN_LANGUAGES": "en,vi",
             "TTS_VOICE_EN": str(english_voice),
             "TTS_VOICE_VI": str(vietnamese_voice),
             "LID_MODEL": str(lid_model),

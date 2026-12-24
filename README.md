@@ -9,10 +9,9 @@ DeepSeek Flash is the only text and image model.
 ```text
 Browser microphone
   -> browser VAD + 16 kHz PCM16 WAV
-  -> Whisper Tiny language identification
-     -> en: English Base STT
-     -> vi: Gipformer 1.5 68M INT8 (Sherpa Zipformer)
-     -> anything else or low confidence: stop with empty transcript
+  -> Gipformer 1.5 68M INT8 (Sherpa Zipformer), Vietnamese
+     (SPOKEN_LANGUAGES=en,vi adds Whisper Tiny language ID + an English model)
+  -> noise level and owner recognition, as context for the reply
   -> DORA behavior, visual intent, memory, and conversation orchestration
   -> DeepSeek Flash text or image completion
   -> sentence splitter
@@ -35,7 +34,9 @@ optional binary audio, then `transcript`, `text_delta`, `tts_start`, binary PCM,
 - A DeepSeek API key for text and vision
 - About 500 MB of local speech model storage
 
-The default runs a small local language-ID model first. English then uses the
+By default DORA listens for Vietnamese only (`SPOKEN_LANGUAGES=vi`), which skips
+language ID and saves over a second per spoken turn on a small server. With
+`SPOKEN_LANGUAGES=en,vi` a local language-ID model runs first. English then uses the
 faster English-only Base model; Vietnamese uses the Gipformer 1.5 68M INT8
 Zipformer transducer. Each STT model loads lazily, so only languages actually used
 occupy RAM. On a desktop or a board with 4 GB or more, NVIDIA Parakeet TDT
@@ -87,6 +88,9 @@ DEEPSEEK_API_KEY=your_deepseek_api_key
 DEEPSEEK_THINKING_MODE=disabled
 
 COMPANION_LANGUAGE=auto
+SPOKEN_LANGUAGES=vi
+COMPANION_TIMEZONE=Asia/Ho_Chi_Minh
+OWNER_RECOGNITION=true
 
 LID_MODEL=models/faster-whisper/tiny
 LID_COMPUTE_TYPE=int8
@@ -154,7 +158,7 @@ Without them, Piper speaks. English-only sentences are less clear than Piper's
 
 - The browser runs continuous VAD and automatically submits one turn after
   trailing silence.
-- English and Vietnamese turns can be mixed in one conversation. The companion
+- With `SPOKEN_LANGUAGES=en,vi`, English and Vietnamese speech can be mixed. The companion
   responds in the user's current dominant language.
 - Each completed sentence starts local TTS before the full text response ends.
 - The correct Piper voice is selected per sentence.
@@ -163,7 +167,12 @@ Without them, Piper speaks. English-only sentences are less clear than Piper's
 - Camera Off, Camera Ready, Live Vision, uploaded images, multi-image context,
   visual-intent requests, and client-session-only frame expiry remain enabled.
 - SQLite long-term memory supports local retrieval, deduplication, expiry,
-  edit/delete controls, and sensitive-data rejection.
+  edit/delete controls, and sensitive-data rejection. It remembers where things
+  are and dated events ("nhớ giúp mình..."), and replaces facts that changed.
+- The "Nhận diện chủ nhân" panel enrolls the owner's voice and face. DORA then
+  keeps the owner's memories from other speakers and adapts to a group. Only
+  embeddings are stored, and one button deletes them.
+- In a noisy room DORA says so in conversation and suggests a fix.
 - No image is persisted by the memory repository.
 - A LangGraph child-safety flow checks every turn. A child who may be hurt or
   in danger gets a fixed, warm reply that points to a trusted adult and a free

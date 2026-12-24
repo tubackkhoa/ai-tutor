@@ -7,6 +7,7 @@ import {
   attachmentDataUrl,
   imageFileToAttachment
 } from './camera/upload.js';
+import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { ConversationStore, PromptStore } from './state/store.js';
 import {
@@ -22,6 +23,7 @@ const conversation = new ConversationStore({ storage: window.localStorage });
 const prompts = new PromptStore();
 const vad = new VadDetector();
 const memoryClient = new MemoryClient();
+const identityClient = new IdentityClient();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
 
 let sessionActive = false;
@@ -43,6 +45,9 @@ let pendingAttachment = null;
 let pendingVision = null;
 // An early (awaitCommit) speech turn waiting for the end of the pause.
 let provisionalTurn = null;
+// Voice samples still to record; the next utterances enroll instead of chatting.
+let voiceSamplesLeft = 0;
+let voiceSampleBusy = false;
 let uploadForVision = false;
 let liveVisualContext = null;
 let liveVisualUpdatedAt = null;
@@ -75,7 +80,7 @@ const turnSocket = new TurnSocketClient({
     view.setTextBusy(false);
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+        'Phiên đang bật. Mời bạn nói.',
         'listening'
       );
     } else {
@@ -578,7 +583,7 @@ async function startSession() {
     resetVad();
 
     view.setStatus(
-      'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+      'Phiên đang bật. Mời bạn nói.',
       'listening'
     );
     refreshSessionUI();
@@ -596,6 +601,7 @@ async function startSession() {
 function stopSession() {
   sessionActive = false;
   micPaused = false;
+  if (voiceSamplesLeft) stopVoiceEnrollment();
   abortActiveTurn();
   interruptPlayback();
   playback.stop(true);
@@ -653,9 +659,11 @@ function processMicFrame(rawFrame, sampleRate) {
   }
 
   if (result.prefetchCancelled) cancelProvisionalTurn();
-  if (result.prefetch) startProvisionalTurn(result.prefetch);
+  if (result.prefetch && !voiceSamplesLeft) startProvisionalTurn(result.prefetch);
 
-  if (result.utteranceReady) {
+  if (result.utteranceReady && voiceSamplesLeft) {
+    enrollVoiceSample(result.utteranceReady);
+  } else if (result.utteranceReady) {
     if (!(result.prefetchValid && commitProvisionalTurn())) {
       sendTurnStreaming(result.utteranceReady);
     }
@@ -672,7 +680,7 @@ function commitUtterance(force = false) {
   if (!wavBuffer) {
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+        'Phiên đang bật. Mời bạn nói.',
         'listening'
       );
       refreshSessionUI();
@@ -680,7 +688,104 @@ function commitUtterance(force = false) {
     return;
   }
 
-  sendTurnStreaming(wavBuffer);
+  if (voiceSamplesLeft) enrollVoiceSample(wavBuffer);
+  else sendTurnStreaming(wavBuffer);
+}
+
+const VOICE_SAMPLES = 3;
+const VOICE_PROMPTS = [
+  'Xin chào DORA, mình là chủ nhân của bạn đây.',
+  'Hôm nay trời đẹp, mình muốn kể cho bạn nghe một chuyện vui.',
+  'Từ giờ hễ nghe giọng này thì bạn biết ngay là mình nhé.'
+];
+
+function promptVoiceSample(note = '') {
+  const done = VOICE_SAMPLES - voiceSamplesLeft;
+  view.setOwnerStatus(
+    `${note}Câu ${done + 1}/${VOICE_SAMPLES}, hãy đọc: “${VOICE_PROMPTS[done]}”`
+  );
+}
+
+async function loadOwnerSamples() {
+  try {
+    view.setOwnerSamples(await identityClient.status());
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  }
+}
+
+function stopVoiceEnrollment(text = 'Đã hủy đăng ký giọng.') {
+  voiceSamplesLeft = 0;
+  view.setVoiceEnrolling(false);
+  view.setOwnerStatus(text);
+}
+
+async function toggleVoiceEnrollment() {
+  if (voiceSamplesLeft) {
+    stopVoiceEnrollment();
+    return;
+  }
+  if (!sessionActive) await startSession();
+  if (!sessionActive || micPaused) {
+    view.setOwnerStatus('Hãy bật micro trước khi đăng ký giọng.', { error: true });
+    return;
+  }
+  abortActiveTurn();
+  interruptPlayback();
+  resetVad();
+  voiceSamplesLeft = VOICE_SAMPLES;
+  view.setVoiceEnrolling(true);
+  promptVoiceSample('Ở chỗ yên tĩnh. ');
+}
+
+async function enrollVoiceSample(wavBuffer) {
+  if (voiceSampleBusy) return;
+  voiceSampleBusy = true;
+  view.setOwnerStatus('Đang ghi nhận giọng...');
+  try {
+    view.setOwnerSamples(await identityClient.enrollVoice(wavBuffer));
+    if (!voiceSamplesLeft) return;
+    voiceSamplesLeft -= 1;
+    if (voiceSamplesLeft) promptVoiceSample('Tốt lắm. ');
+    else stopVoiceEnrollment('Xong! DORA đã nhận ra giọng của bạn.');
+  } catch (error) {
+    if (voiceSamplesLeft) promptVoiceSample(`${error.message} `);
+  } finally {
+    voiceSampleBusy = false;
+    showIdleStatus();
+  }
+}
+
+async function enrollFaceSample() {
+  view.enrollFaceBtn.disabled = true;
+  try {
+    // The click is the explicit permission to open the camera.
+    if (!camera.isReady()) await enableCameraReady();
+    if (!camera.isReady()) throw new Error('Hãy cho phép camera để đăng ký mặt.');
+    const image = camera.capture({ source: 'camera', maxDimension: 960 });
+    const samples = await identityClient.enrollFace(image);
+    view.setOwnerSamples(samples);
+    view.setOwnerStatus(
+      samples.face_samples < 3
+        ? 'Đã nhận mẫu. Quay mặt nhẹ sang bên rồi bấm thêm lần nữa để nhận chuẩn hơn.'
+        : 'Xong! Bật Live Vision để DORA biết khi nào bạn ở trước camera.'
+    );
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  } finally {
+    view.enrollFaceBtn.disabled = false;
+  }
+}
+
+async function forgetOwner() {
+  if (!window.confirm('Xóa toàn bộ mẫu giọng và khuôn mặt của chủ nhân?')) return;
+  try {
+    await identityClient.forget();
+    stopVoiceEnrollment('Đã xóa mẫu nhận diện.');
+    await loadOwnerSamples();
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  }
 }
 
 function sendTurnStreaming(wavBuffer) {
@@ -880,7 +985,7 @@ function interruptPlayback() {
   }
 }
 
-function showIdleStatus(listeningText = 'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.') {
+function showIdleStatus(listeningText = 'Phiên đang bật. Mời bạn nói.') {
   if (isProcessingTurn) {
     view.setStatus('AI đang xử lý...', 'busy');
   } else if (isAISpeaking) {
@@ -987,6 +1092,11 @@ view.messageInput.addEventListener('keydown', (event) => {
   view.textComposer.requestSubmit();
 });
 
+view.enrollVoiceBtn.addEventListener('click', toggleVoiceEnrollment);
+view.enrollFaceBtn.addEventListener('click', enrollFaceSample);
+view.forgetOwnerBtn.addEventListener('click', forgetOwner);
+loadOwnerSamples();
+
 view.memoryBtn.addEventListener('click', async () => {
   view.memoryPanel.classList.toggle('open');
   if (view.memoryPanel.classList.contains('open')) {
@@ -1037,7 +1147,7 @@ view.pauseMicBtn.addEventListener('click', () => {
     view.setStatus('Mic đang tạm dừng.');
   } else {
     view.setStatus(
-      'Phiên đang bật. Hãy nói tiếng Anh hoặc tiếng Việt.',
+      'Phiên đang bật. Mời bạn nói.',
       'listening'
     );
   }
@@ -1093,7 +1203,7 @@ document.addEventListener('visibilitychange', async () => {
     await capture.resume();
     await playback.resumeIfSuspended();
     view.setStatus(
-      'Đã quay lại phiên. Hãy nói tiếng Anh hoặc tiếng Việt.',
+      'Đã quay lại phiên. Mời bạn nói.',
       'listening'
     );
   } catch (_) {

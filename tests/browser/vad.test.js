@@ -157,3 +157,35 @@ test('VAD skips prefetching when the end-of-speech silence is too short to gain'
 
   assert.equal(results.some((result) => result.prefetch), false);
 });
+
+test('steady loud noise is dropped instead of being recorded for 45 s or sent', () => {
+  const vad = new VadDetector();
+  let endedAtMs = null;
+
+  for (let i = 0; i < 1000 && endedAtMs === null; i++) {
+    const result = vad.processFrame(frame(0.08), 16000, options);
+    assert.ok(!result.utteranceReady);
+    if (result.speechDiscarded) endedAtMs = i * 10;
+  }
+
+  assert.ok(endedAtMs !== null && endedAtMs < 4000);
+});
+
+test('a voice over loud steady noise still starts and ends a turn', () => {
+  const vad = new VadDetector();
+  for (let i = 0; i < 400; i++) vad.processFrame(frame(0.05), 16000, options);
+  assert.equal(vad.state, 'listening');
+
+  let started = false;
+  let ready = false;
+  for (let i = 0; i < 150; i++) {
+    const result = vad.processFrame(frame(0.12), 16000, options);
+    started ||= Boolean(result.speechStarted);
+  }
+  for (let i = 0; i < 100; i++) {
+    const result = vad.processFrame(frame(0.05), 16000, options);
+    ready ||= Boolean(result.utteranceReady);
+  }
+
+  assert.ok(started && ready);
+});

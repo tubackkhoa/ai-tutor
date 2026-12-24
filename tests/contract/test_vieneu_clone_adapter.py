@@ -120,6 +120,7 @@ def test_unusable_clone_config_keeps_piper(tmp_path: Path) -> None:
         root=Path(__file__).parents[2],
         env={
             "TTS_ENGINE": "vieneu_clone",
+            "SPOKEN_LANGUAGES": "en,vi",
             "TTS_CLONE_PROFILE": str(tmp_path / "missing.json"),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
@@ -191,6 +192,7 @@ def test_nano_profile_for_english_logs_a_clear_warning(tmp_path: Path, caplog) -
         root=Path(__file__).parents[2],
         env={
             "TTS_ENGINE": "vieneu_clone",
+            "SPOKEN_LANGUAGES": "en,vi",
             "TTS_CLONE_PROFILE": str(_profile(tmp_path, "v3nano")),
             "TTS_CLONE_LANGUAGES": "en",
             "MEMORY_DB": str(tmp_path / "memory.db"),
@@ -218,6 +220,7 @@ def test_clone_languages_follow_the_profile_model_unless_listed(
         root=Path(__file__).parents[2],
         env={
             "TTS_ENGINE": "vieneu_clone",
+            "SPOKEN_LANGUAGES": "en,vi",
             "TTS_CLONE_PROFILE": str(_profile(tmp_path, mode)),
             "TTS_CLONE_LANGUAGES": languages,
             "MEMORY_DB": str(tmp_path / "memory.db"),

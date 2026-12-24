@@ -19,8 +19,9 @@ Local:
 
 - FastAPI and one Uvicorn worker;
 - Chromium browser VAD, microphone capture, and PCM playback;
-- Whisper Tiny language identification;
-- English Faster Whisper Base through Pipecat;
+- Whisper Tiny language identification and English Faster Whisper Base, only with
+  `SPOKEN_LANGUAGES=en,vi` (the default is `vi`);
+- owner recognition: CAM++ voice, YuNet/SFace faces, loaded once enrolled;
 - Vietnamese Gipformer 1.5 68M INT8 through sherpa-onnx;
 - Pipecat `PiperTTSService` with cached English and Vietnamese voices;
 - PyAV/libav for non-contract audio normalization;

@@ -53,6 +53,7 @@ async def health(request: Request) -> HealthResponse:
         stt_model_vi=str(settings.stt_model_vi),
         stt_engine_en=settings.stt_engine_en,
         stt_engine_vi=settings.stt_engine_vi,
+        supported_languages=list(languages),
         stt_available=stt_files_present and "stt" not in startup_errors,
         stt_error=startup_errors.get("stt"),
         tts_model=providers.tts.name,

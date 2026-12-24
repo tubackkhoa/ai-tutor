@@ -59,7 +59,7 @@ def test_gipformer_uses_the_pinned_repo_and_files() -> None:
 
 
 def test_required_models_follow_settings() -> None:
-    settings = Settings.from_env(root=ROOT, env={})
+    settings = Settings.from_env(root=ROOT, env={"SPOKEN_LANGUAGES": "en,vi"})
 
     assert required_model_paths(settings) == (
         settings.lid_model,
@@ -67,6 +67,9 @@ def test_required_models_follow_settings() -> None:
         settings.stt_model_vi,
         settings.tts_voice_en,
         settings.tts_voice_vi,
+        settings.speaker_model,
+        settings.face_detector_model,
+        settings.face_model,
     )
 
 
@@ -196,7 +199,9 @@ def test_auto_download_is_on_by_default_and_can_be_disabled() -> None:
 
 
 def test_single_language_needs_no_language_id_or_other_language_models() -> None:
-    settings = Settings.from_env(root=ROOT, env={"SPOKEN_LANGUAGES": "vi"})
+    settings = Settings.from_env(
+        root=ROOT, env={"SPOKEN_LANGUAGES": "vi", "OWNER_RECOGNITION": "false"}
+    )
 
     assert required_model_paths(settings) == (
         settings.stt_model_vi,

@@ -17,7 +17,7 @@ from tutor.runtime.providers import build_local_providers
 def test_edge_runtime_defaults_to_pipecat_whisper_and_chotu() -> None:
     settings = Settings.from_env(
         root=Path(__file__).parents[2],
-        env={},
+        env={"SPOKEN_LANGUAGES": "en,vi"},
     )
 
     providers = build_local_providers(settings)
@@ -64,7 +64,9 @@ def test_chotu_shares_replies_with_piper_for_its_unlisted_languages(
     tmp_path: Path,
 ) -> None:
     _chotu_files(tmp_path)
-    settings = Settings.from_env(root=tmp_path, env={"TTS_CHOTU_LANGUAGES": "vi"})
+    settings = Settings.from_env(
+        root=tmp_path, env={"SPOKEN_LANGUAGES": "en,vi", "TTS_CHOTU_LANGUAGES": "vi"}
+    )
 
     tts = build_local_providers(settings).tts
 
@@ -136,7 +138,7 @@ def test_companion_default_language_supports_bilingual_mode() -> None:
     for configured, expected in (("auto", "en"), ("en", "en"), ("vi", "vi")):
         settings = Settings.from_env(
             root=Path(__file__).parents[2],
-            env={"COMPANION_LANGUAGE": configured},
+            env={"COMPANION_LANGUAGE": configured, "SPOKEN_LANGUAGES": "en,vi"},
         )
         assert settings.default_language == expected
 
@@ -181,10 +183,16 @@ def test_single_spoken_language_skips_language_id_and_english_models() -> None:
     assert providers.tts.name == "Pipecat Piper (Vietnamese)"
 
 
-def test_spoken_languages_default_to_both_and_are_validated() -> None:
+def test_spoken_languages_default_to_vietnamese_and_are_validated() -> None:
     root = Path(__file__).parents[2]
 
-    assert Settings.from_env(root=root, env={}).spoken_languages == ("en", "vi")
+    defaults = Settings.from_env(root=root, env={})
+    assert defaults.spoken_languages == ("vi",)
+    assert defaults.default_language == "vi"
+    # No language ID before every voice turn: Vietnamese speech recognition only.
+    assert not isinstance(build_local_providers(defaults).stt, LanguageRoutedSTT)
+    with pytest.raises(ValueError, match="COMPANION_TIMEZONE"):
+        Settings.from_env(root=root, env={"COMPANION_TIMEZONE": "Mars/Base"})
     with pytest.raises(ValueError, match="SPOKEN_LANGUAGES"):
         Settings.from_env(root=root, env={"SPOKEN_LANGUAGES": "fr"})
 
@@ -193,7 +201,12 @@ def test_piper_speakers_are_read_from_settings() -> None:
     root = Path(__file__).parents[2]
     settings = Settings.from_env(
         root=root,
-        env={"TTS_ENGINE": "piper", "TTS_SPEAKER_EN": " p270 ", "TTS_SPEAKER_VI": ""},
+        env={
+            "SPOKEN_LANGUAGES": "en,vi",
+            "TTS_ENGINE": "piper",
+            "TTS_SPEAKER_EN": " p270 ",
+            "TTS_SPEAKER_VI": "",
+        },
     )
 
     providers = build_local_providers(settings)

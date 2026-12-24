@@ -162,3 +162,43 @@ def test_short_turns_are_not_sent_to_the_model(tmp_path: Path) -> None:
 
     assert model.messages == []
     assert manager.list() == []
+
+
+def test_moved_object_replaces_the_old_place(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    manager.remember("Chìa khóa ở trong ngăn kéo", kind="object")
+    manager.remember("Người dùng thích chìa khóa cổ", kind="preference")
+    known = [memory.text for memory in manager.related("chìa khóa")]
+    old = f"M{known.index('Chìa khóa ở trong ngăn kéo') + 1}"
+    model = _reply(
+        [
+            {
+                "kind": "object",
+                "text": "Chìa khóa ở trên bàn học",
+                "entities": ["chìa khóa", "bàn học"],
+                "event_at": "not a date",
+                "replaces": [old, "M99", 3],
+            }
+        ]
+    )
+
+    asyncio.run(
+        MemoryConsolidator(manager, model).retain("chìa khóa giờ để trên bàn học", None)
+    )
+
+    stored = {memory.text: memory for memory in manager.list()}
+    assert set(stored) == {"Chìa khóa ở trên bàn học", "Người dùng thích chìa khóa cổ"}
+    assert stored["Chìa khóa ở trên bàn học"].entities == ("chìa khóa", "bàn học")
+    assert f"[{old}] Chìa khóa ở trong ngăn kéo" in model.messages[-1]["content"]
+
+
+def test_forget_only_removes_memories_the_model_was_shown(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    manager.remember("Người dùng thích bóng đá", kind="preference")
+    model = FakeLLM([json.dumps({"memories": [], "forget": ["M1", "M7"]})])
+
+    asyncio.run(
+        MemoryConsolidator(manager, model).retain("quên chuyện bóng đá đi nhé", None)
+    )
+
+    assert manager.list() == []

@@ -9,6 +9,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from tests.fakes import FakeLLM, FakeProviders, FakeSTT, FakeTTS
+from tutor.application.owner_identity import Speaker
+from tutor.application.scene import UNHEARD_TRANSCRIPT, Hearing, SceneTracker
 from tutor.config import Settings
 from tutor.main import create_app
 from tutor.ports.errors import ProviderUnavailableError
@@ -20,6 +22,7 @@ def _settings(tmp_path: Path) -> Settings:
         root=Path(__file__).parents[2],
         env={
             "STT_MODEL": "fake-stt",
+            "SPOKEN_LANGUAGES": "en,vi",
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )
@@ -1023,3 +1026,45 @@ def test_provisional_audio_error_waits_for_commit(tmp_path: Path) -> None:
 
     assert dropped["type"] == "websocket.close"
     assert committed["type"] == "error"
+
+
+class _Listener(SceneTracker):
+    """A scene whose hearing is scripted."""
+
+    def __init__(self, hearing: Hearing) -> None:
+        super().__init__()
+        self._hearing = hearing
+
+    def listen(self, wav_path: Path) -> Hearing:
+        return self._hearing
+
+
+def test_unheard_noisy_turn_is_answered_from_the_scene(tmp_path: Path) -> None:
+    providers = FakeProviders(transcript="")
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    app.state.turn_service._scene = _Listener(Hearing(noise_ratio=0.9))
+
+    events = _events(_audio_turn(app))
+
+    assert events[0] == {"type": "transcript", "text": UNHEARD_TRANSCRIPT}
+    assert "text_done" in [event["type"] for event in events]
+    assert any(
+        "could not make out any words" in str(message["content"])
+        for message in providers.llm.messages
+    )
+    # Once is enough: more noise right after stays unanswered.
+    assert _audio_turn(app) == [{"type": "empty_transcript"}]
+
+
+def test_stranger_does_not_reach_the_owners_memories(tmp_path: Path) -> None:
+    providers = FakeProviders(transcript="Nhớ giúp mình là kính ở trên tủ lạnh")
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    app.state.memory_manager.remember("Kính của chủ nhân ở trong túi", kind="object")
+    app.state.turn_service._scene = _Listener(Hearing(speaker=Speaker.OTHER))
+
+    _audio_turn(app)
+
+    prompt = " ".join(str(m["content"]) for m in providers.llm.messages)
+    assert "does not sound like your owner" in prompt
+    assert "Kính của chủ nhân" not in prompt
+    assert len(app.state.memory_manager.list()) == 1

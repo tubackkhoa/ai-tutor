@@ -150,6 +150,8 @@ def _response(memory: MemoryRecord) -> MemoryItemResponse:
         updated_at=memory.updated_at.isoformat(),
         last_used_at=(memory.last_used_at.isoformat() if memory.last_used_at else None),
         expires_at=memory.expires_at.isoformat() if memory.expires_at else None,
+        entities=list(memory.entities),
+        event_at=memory.event_at.isoformat() if memory.event_at else None,
     )
 
 

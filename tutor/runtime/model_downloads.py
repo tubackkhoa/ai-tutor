@@ -31,6 +31,22 @@ from tutor.config import Settings
 logger = logging.getLogger(__name__)
 
 SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+# Owner recognition: CAM++ speaker model, YuNet and SFace face models.
+IDENTITY_MODEL_URLS = {
+    "speaker_campplus_zh_en.onnx": (
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+        "speaker-recongition-models/"
+        "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+    ),
+    "face_yunet.onnx": (
+        "https://huggingface.co/opencv/face_detection_yunet/resolve/main/"
+        "face_detection_yunet_2023mar.onnx"
+    ),
+    "face_sface.onnx": (
+        "https://huggingface.co/opencv/face_recognition_sface/resolve/main/"
+        "face_recognition_sface_2021dec.onnx"
+    ),
+}
 GIPFORMER_DIR_NAME = "gipformer1.5-68M-rnnt-int8"
 GIPFORMER_REPO = "g-group-ai-lab/gipformer1.5-68M-rnnt"
 GIPFORMER_REVISION = "dd9227dcd8705c13f33bdbe59728d546ab94480f"
@@ -44,7 +60,7 @@ GIPFORMER_FILES = (
 
 @dataclass(frozen=True, slots=True)
 class ModelSource:
-    kind: str  # "huggingface", "sherpa_release", or "piper_voice"
+    kind: str  # "huggingface", "sherpa_release", "piper_voice", or "url"
     name: str  # repo id, release asset, or voice name
     revision: str | None = None
     allow_patterns: tuple[str, ...] | None = None
@@ -54,6 +70,8 @@ class ModelSource:
             return f"Hugging Face {self.name}"
         if self.kind == "sherpa_release":
             return f"{SHERPA_RELEASES}/{self.name}.tar.bz2"
+        if self.kind == "url":
+            return self.name
         return f"Piper voice {self.name}"
 
 
@@ -73,6 +91,8 @@ def model_source(path: Path) -> ModelSource | None:
         return ModelSource("sherpa_release", path.name)
     if path.parent.name == "piper" and path.suffix == ".onnx":
         return ModelSource("piper_voice", path.stem)
+    if path.parent.name == "identity" and path.name in IDENTITY_MODEL_URLS:
+        return ModelSource("url", IDENTITY_MODEL_URLS[path.name])
     return None
 
 
@@ -83,7 +103,12 @@ def required_model_paths(settings: Settings) -> tuple[Path, ...]:
     lid = (settings.lid_model,) if len(languages) > 1 else ()
     stt = tuple(getattr(settings, f"stt_model_{language}") for language in languages)
     voices = tuple(getattr(settings, f"tts_voice_{language}") for language in languages)
-    return lid + stt + voices
+    identity = (
+        (settings.speaker_model, settings.face_detector_model, settings.face_model)
+        if settings.owner_recognition
+        else ()
+    )
+    return lid + stt + voices + identity
 
 
 def model_present(path: Path) -> bool:
@@ -146,6 +171,9 @@ def download_model(source: ModelSource, target: Path) -> None:
             for suffix in (".onnx.json", ".onnx"):
                 name = f"{source.name}{suffix}"
                 _install(staging / name, target.parent / name)
+        elif source.kind == "url":
+            urllib.request.urlretrieve(source.name, staging / target.name)
+            _install(staging / target.name, target)
         else:
             raise ValueError(f"Unknown model source kind {source.kind!r}")
 

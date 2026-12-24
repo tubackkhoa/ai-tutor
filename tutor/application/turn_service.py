@@ -7,7 +7,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -30,6 +30,12 @@ from tutor.application.events import (
     TtsStarted,
     TurnError,
     VisualInputRequested,
+)
+from tutor.application.scene import (
+    UNHEARD_REPLY_SECONDS,
+    UNHEARD_TRANSCRIPT,
+    Hearing,
+    SceneTracker,
 )
 from tutor.application.text_stream import LookRequestFilter, SentenceTTSSplitter
 from tutor.application.tts_pacing import SpeechPacer
@@ -88,6 +94,7 @@ class TurnService:
         model_visual_requests: bool = True,
         safety_flow: SafetyAssessor | None = None,
         transcript_min_confidence: Mapping[str, float] | None = None,
+        scene: SceneTracker | None = None,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -100,6 +107,7 @@ class TurnService:
         self._model_visual_requests = model_visual_requests
         self._safety_flow = safety_flow
         self._transcript_min_confidence = transcript_min_confidence
+        self._scene = scene or SceneTracker()
 
     async def stream(
         self,
@@ -129,14 +137,18 @@ class TurnService:
 
         try:
             if commit is None:
-                user_text = await self._read_user_text(config, audio_bytes)
+                user_text, hearing = await self._read_user_text(config, audio_bytes)
             else:
-                committed_text = await self._read_committed_text(
-                    config, audio_bytes, commit
-                )
-                if committed_text is None:
+                committed = await self._read_committed_text(config, audio_bytes, commit)
+                if committed is None:
                     return
-                user_text = committed_text
+                user_text, hearing = committed
+            # Too noisy to understand anything: say so instead of staying silent.
+            unheard = not user_text and self._scene.should_remind_noise(
+                config.conversation_id, hearing, every=UNHEARD_REPLY_SECONDS
+            )
+            if unheard:
+                user_text = UNHEARD_TRANSCRIPT
             if not user_text:
                 yield EmptyTranscript()
                 return
@@ -170,6 +182,11 @@ class TurnService:
             )
             model_requested = False
             fixed_reply = turn_behavior.safety.reply
+            scene_guidance = self._scene.guidance(
+                config.conversation_id, hearing, unheard=unheard
+            )
+            # A stranger neither hears the owner's memories nor adds to them.
+            private = hearing.stranger or unheard
 
             while fixed_reply is None:
                 if pending_plan is not None:
@@ -192,8 +209,14 @@ class TurnService:
                     include_live_context=(
                         visual_plan.intent.value != "none" or model_requested
                     ),
-                    behavior_guidance=turn_behavior.decision.guidance,
-                    allow_memory=turn_behavior.decision.memory_retrieval_allowed,
+                    behavior_guidance="\n\n".join(
+                        part
+                        for part in (turn_behavior.decision.guidance, scene_guidance)
+                        if part
+                    ),
+                    allow_memory=(
+                        turn_behavior.decision.memory_retrieval_allowed and not private
+                    ),
                     allow_visual_request=can_ask,
                     allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
@@ -249,6 +272,10 @@ class TurnService:
                             look=look,
                             opening=opening,
                             model_requested_visual=model_requested,
+                            allow_memory=(
+                                turn_behavior.decision.memory_storage_allowed
+                                and not private
+                            ),
                         ),
                         sentence_queue,
                         event_queue,
@@ -328,7 +355,7 @@ class TurnService:
         config: TurnConfig,
         audio_bytes: bytes | None,
         commit: Callable[[], Awaitable[bool]],
-    ) -> str | None:
+    ) -> tuple[str, Hearing] | None:
         """Transcribe a provisional turn now; report it only once committed.
 
         The audio arrived when the speaker paused. Recognition runs during the
@@ -336,22 +363,22 @@ class TurnService:
         used only if the browser commits. None means the turn was dropped.
         """
         try:
-            user_text = await self._read_user_text(config, audio_bytes)
+            heard = await self._read_user_text(config, audio_bytes)
         except Exception:
             if not await commit():
                 return None
             raise
-        return user_text if await commit() else None
+        return heard if await commit() else None
 
     async def _read_user_text(
         self,
         config: TurnConfig,
         audio_bytes: bytes | None,
-    ) -> str:
+    ) -> tuple[str, Hearing]:
         if config.input_mode == "text":
-            return (config.text or "").strip()
+            return (config.text or "").strip(), Hearing()
         if not audio_bytes:
-            return ""
+            return "", Hearing()
 
         with tempfile.TemporaryDirectory() as temp_dir:
             try:
@@ -365,23 +392,32 @@ class TurnService:
                 raise ValueError(
                     "Không đọc được audio. Hãy kiểm tra microphone và định dạng audio."
                 ) from exc
-            transcript = await self._transcribe_meaningful(wav_path)
+            (transcript, confidence), hearing = await asyncio.gather(
+                self._transcribe_meaningful(wav_path),
+                asyncio.to_thread(self._scene.listen, wav_path),
+            )
             transcript = normalize_transcript(transcript)
+            hearing = replace(hearing, confidence=confidence)
 
         supplemental_text = (config.text or "").strip()
-        return "\n".join(
+        text = "\n".join(
             part for part in (transcript.strip(), supplemental_text) if part
         )
+        return text, hearing
 
-    async def _transcribe_meaningful(self, wav_path: Path) -> str:
-        """The transcript, or "" when it is noise-like or doubted by STT."""
+    async def _transcribe_meaningful(self, wav_path: Path) -> tuple[str, float | None]:
+        """The transcript ("" when noise-like or doubted) and its confidence.
+
+        Confidence is None unless it is on the Vietnamese recognizer's scale.
+        """
         scored_transcribe = getattr(self._stt, "transcribe_scored", None)
         if scored_transcribe is None:
             scored = ScoredTranscript(text=await self._stt.transcribe(wav_path))
         else:
             scored = await scored_transcribe(wav_path)
+        confidence = scored.confidence if scored.language == "vi" else None
         if self._transcript_min_confidence is None:
-            return scored.text
+            return scored.text, confidence
         verdict = assess_transcript(
             scored.text,
             language=scored.language,
@@ -389,7 +425,7 @@ class TurnService:
             min_confidence=self._transcript_min_confidence,
         )
         if verdict.accepted:
-            return scored.text
+            return scored.text, confidence
         # Never log the child's words; the reason and scores are enough.
         logger.info(
             "Voice turn ignored: %s (language=%s confidence=%s)",
@@ -397,7 +433,7 @@ class TurnService:
             scored.language,
             None if scored.confidence is None else round(scored.confidence, 2),
         )
-        return ""
+        return "", confidence
 
     async def _produce_llm_events(
         self,
@@ -450,7 +486,7 @@ class TurnService:
             await self._conversation.record_turn(
                 user_text,
                 reply,
-                allow_memory=turn_behavior.decision.memory_storage_allowed,
+                allow_memory=llm_reply.allow_memory,
                 # Visual and tool turns never pass the reply on: it may describe
                 # the scene or repeat untrusted web text.
                 share_reply=(
@@ -607,6 +643,7 @@ class _LlmReply:
     look: LookRequestFilter
     opening: str
     model_requested_visual: bool
+    allow_memory: bool
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")

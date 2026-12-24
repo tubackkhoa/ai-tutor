@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -99,9 +100,19 @@ class Settings:
     # in the voice's .onnx.json speaker_id_map, or its index. Empty = default.
     tts_speaker_en: str = ""
     tts_speaker_vi: str = ""
-    # Languages the companion hears and speaks. One language skips Whisper
+    # Languages the companion hears; vi by default (English words inside
+    # Vietnamese still work). auto or en,vi turns the language router on. One language skips Whisper
     # language ID and never loads the other language's STT or Piper voice.
-    spoken_languages: tuple[str, ...] = ("en", "vi")
+    spoken_languages: tuple[str, ...] = ("vi",)
+    # Where the user lives: "today" and "5 pm" in memories use this clock.
+    companion_timezone: str = "Asia/Ho_Chi_Minh"
+    # Recognize the owner by voice and face. Nothing is analyzed until someone
+    # enrolls; only embeddings are stored, in one local file.
+    owner_recognition: bool = True
+    owner_profile: Path = Path("data/identity/owner.json")
+    speaker_model: Path = Path("models/identity/speaker_campplus_zh_en.onnx")
+    face_detector_model: Path = Path("models/identity/face_yunet.onnx")
+    face_model: Path = Path("models/identity/face_sface.onnx")
 
     @classmethod
     def from_env(
@@ -177,7 +188,7 @@ class Settings:
             )
         )
         spoken_languages = _normalize_languages(
-            source.get("SPOKEN_LANGUAGES", "en,vi"), "SPOKEN_LANGUAGES"
+            source.get("SPOKEN_LANGUAGES", "vi"), "SPOKEN_LANGUAGES"
         ) or ("en", "vi")
         default_language = _normalize_default_language(
             source.get("COMPANION_LANGUAGE", "auto")
@@ -342,6 +353,16 @@ class Settings:
                 source.get("TTS_CLONE_LANGUAGES", "auto"), "TTS_CLONE_LANGUAGES"
             ),
             spoken_languages=spoken_languages,
+            companion_timezone=_normalize_timezone(
+                source.get("COMPANION_TIMEZONE", "Asia/Ho_Chi_Minh")
+            ),
+            owner_recognition=_normalize_bool(
+                source.get("OWNER_RECOGNITION", "true"), "OWNER_RECOGNITION"
+            ),
+            owner_profile=data_dir / "identity" / "owner.json",
+            speaker_model=models_dir / "identity" / "speaker_campplus_zh_en.onnx",
+            face_detector_model=models_dir / "identity" / "face_yunet.onnx",
+            face_model=models_dir / "identity" / "face_sface.onnx",
             tts_speaker_en=source.get("TTS_SPEAKER_EN", "").strip(),
             tts_speaker_vi=source.get("TTS_SPEAKER_VI", "").strip(),
         )
@@ -507,6 +528,17 @@ def _normalize_confidence(value: str) -> float:
             "LID_MIN_CONFIDENCE must be between 0 and 1 " f"(received {value!r})"
         )
     return confidence
+
+
+def _normalize_timezone(value: str) -> str:
+    name = value.strip()
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(
+            f"COMPANION_TIMEZONE must be an IANA zone (received {value!r})"
+        ) from exc
+    return name
 
 
 def _normalize_default_language(value: str) -> str:

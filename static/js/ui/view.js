@@ -49,6 +49,12 @@ export class TutorView {
     this.cameraReadyBtn = query('#cameraReadyBtn');
     this.cameraLiveBtn = query('#cameraLiveBtn');
     this.cameraOffBtn = query('#cameraOffBtn');
+    this.enrollVoiceBtn = query('#enrollVoiceBtn');
+    this.enrollFaceBtn = query('#enrollFaceBtn');
+    this.forgetOwnerBtn = query('#forgetOwnerBtn');
+    this.ownerVoiceState = query('#ownerVoiceState');
+    this.ownerFaceState = query('#ownerFaceState');
+    this.ownerStatus = query('#ownerStatus');
     this.liveVisionInterval = query('#liveVisionInterval');
     this.imageUploadInput = query('#imageUploadInput');
     this.pendingImageWrap = query('#pendingImageWrap');
@@ -178,6 +184,22 @@ export class TutorView {
       ? 'SYSTEM PROMPT / CUSTOM'
       : 'SYSTEM PROMPT';
     this.togglePromptBtn.classList.toggle('active', isCustom);
+  }
+
+  setOwnerSamples({ voice_samples: voice, face_samples: face }) {
+    const label = (count) => (count ? `Đã đăng ký (${count} mẫu)` : 'Chưa đăng ký');
+    this.ownerVoiceState.textContent = label(voice);
+    this.ownerFaceState.textContent = label(face);
+    this.forgetOwnerBtn.hidden = !voice && !face;
+  }
+
+  setOwnerStatus(text, { error = false } = {}) {
+    this.ownerStatus.textContent = text;
+    this.ownerStatus.classList.toggle('error', error);
+  }
+
+  setVoiceEnrolling(active) {
+    this.enrollVoiceBtn.textContent = active ? 'HỦY' : 'ĐĂNG KÝ GIỌNG';
   }
 
   setCameraState(mode, statusText) {

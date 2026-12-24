@@ -323,6 +323,35 @@
             </div>
           </section>
 
+          <section class="panel owner-panel" id="ownerSection">
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG III / CHỦ NHÂN</div>
+                <h2>Nhận diện chủ nhân</h2>
+              </div>
+              <button class="text-control danger-text" id="forgetOwnerBtn" hidden>
+                XÓA MẪU
+              </button>
+            </div>
+            <div class="owner-row">
+              <div>
+                <strong>Giọng nói</strong>
+                <span id="ownerVoiceState">Chưa đăng ký</span>
+              </div>
+              <button class="secondary" id="enrollVoiceBtn">ĐĂNG KÝ GIỌNG</button>
+            </div>
+            <div class="owner-row">
+              <div>
+                <strong>Khuôn mặt</strong>
+                <span id="ownerFaceState">Chưa đăng ký</span>
+              </div>
+              <button class="secondary" id="enrollFaceBtn">ĐĂNG KÝ MẶT</button>
+            </div>
+            <p class="owner-status" id="ownerStatus" role="status" aria-live="polite">
+              DORA chỉ lưu dãy số đặc trưng, không lưu ghi âm hay ảnh.
+            </p>
+          </section>
+
           <section class="prompt-panel memory-panel" id="memoryPanel">
             <div class="panel-heading">
               <div>
@@ -370,6 +399,8 @@
                   <option value="fact">fact</option>
                   <option value="preference">preference</option>
                   <option value="profile">profile</option>
+                  <option value="object">object</option>
+                  <option value="event">event</option>
                   <option value="episode">episode</option>
                 </select>
                 <button class="primary-sm" id="saveMemoryBtn" type="submit">
