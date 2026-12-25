@@ -35,7 +35,7 @@ export class TestBench {
       capture, playback, face, view, prompts, promptKey, state, activeTurn,
       channel, now, page
     });
-    this.options = { respond_to: null, remember_simulated: false };
+    this.options = { respond_to: 'everyone', remember_simulated: false };
     // null until the page reports one, so "0" always means "counted, none".
     this.counts = { pauses: null, resumes: null };
     this.turns = new WeakMap();
@@ -208,6 +208,10 @@ export class TestBench {
     if (!turn) return;
     if (turn.testFields?.simulated.length) this._markSimulated();
     else if (turn.audio) this.mixer.heardVoice(turn.audio);
+  }
+
+  interruptionShown(request) {
+    if (request?.testFields?.simulated.length) this._markSimulated();
   }
 
   onTextDone({ reply = '' } = {}) {

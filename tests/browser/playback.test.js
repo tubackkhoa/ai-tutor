@@ -169,3 +169,43 @@ test('a reply stopped while the device starts never begins', () =>
     assert.equal(await starting, false);
     assert.equal(playback.started, false);
   }));
+
+test('a noisy room raises the voice by 3 dB over two seconds, and back', async () => {
+  const originalWindow = globalThis.window;
+  const node = () => ({ connect() {} });
+  const ramps = [];
+  const limiter = { ...node(), curve: null };
+  class Context extends FakeContext {
+    createAnalyser() {
+      return node();
+    }
+
+    createWaveShaper() {
+      return limiter;
+    }
+
+    createGain() {
+      const gain = {
+        value: 1,
+        cancelScheduledValues() {},
+        setValueAtTime() {},
+        linearRampToValueAtTime: (value, at) => ramps.push([value.toFixed(2), at])
+      };
+      return { ...node(), gain };
+    }
+  }
+  globalThis.window = { AudioContext: Context };
+  try {
+    const playback = new PcmPlayback();
+    await playback.start(24000);
+    await playback.playChunk(new Int16Array(2400).buffer);
+    assert.equal(limiter.curve, null);
+    playback.setBoost(3);
+    playback.setBoost(3);
+    playback.setBoost(0);
+    assert.deepEqual(ramps, [['1.41', 2], ['1.00', 2]]);
+    playback.stop(true);
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});

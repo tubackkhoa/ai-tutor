@@ -49,6 +49,11 @@ export function openTestLink({ enabled, ...options }) {
       bench?.stopSimulation();
     },
 
+    /** A request for silence is shown without becoming a turn. */
+    interruptionShown(request) {
+      bench?.interruptionShown(request);
+    },
+
     replyPaused() {
       bench?.count('pauses');
     },

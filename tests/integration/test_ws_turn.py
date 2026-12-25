@@ -1349,6 +1349,19 @@ def test_dora_stays_out_of_talk_between_other_people(tmp_path: Path) -> None:
     assert app.state.memory_manager.list() == []
 
 
+def test_a_simulated_voice_over_the_owner_never_opens_private_memories(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Bé kể gì thế?"
+    owner = Hearing(speaker=Speaker.OWNER, speaker_score=0.8)
+    for simulated, scope in ((["dog"], "all"), (["dog", "voice_low"], "open")):
+        info = _speak(app, owner, debug=True, simulated=simulated)[-1]
+        assert info["memory_scope"] == scope
+    assert info["speaker"] == "other"
+
+
 def test_turn_info_explains_a_turn_without_its_words(tmp_path: Path) -> None:
     providers = FakeProviders()
     app = create_app(settings=_settings(tmp_path), providers=providers)

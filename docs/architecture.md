@@ -450,6 +450,17 @@ In the browser `state/session.js` reads `GET /api/auth/me` before the page start
 adds the profile to the `localStorage` keys, and opens `/login` when a request or a
 socket fails because the session ended.
 
+## Noisy Rooms
+
+- `static/js/audio/vad.js` starts and ends utterances by loudness in a quiet room. In a
+  loud one (steady noise above 0.015 RMS) the voice model decides instead, and once it
+  has recognised a voice, its "no voice" ends the utterance even while a dog barks on.
+  Sound without any voice is dropped after 3 s. A TV as loud as the speaker still fails.
+- `state/noise_level.js` averages the room without voices. After 20 s above index 5
+  DORA speaks 3 dB louder, and returns after 20 s of calm; `audio/playback.js` ramps
+  over 2 s and bends peaks instead of clipping them.
+- A turn with a simulated voice is never the owner's, even when the two are mixed.
+
 ## Test Page
 
 `/admin` (`static/admin.html`, `static/js/admin/`) exists only with
@@ -534,7 +545,8 @@ first and decides later:
   ends the reply without a new one.
 - `static/js/audio/speech_gate.js` keeps barks, birds and fans from pausing her:
   the sound must also score at least 0.5 in three 32 ms windows in a row of a
-  Silero model, run in a worker and only while there is a reply to interrupt.
+  Silero model, run in a worker while there is a reply to interrupt or anything to
+  hear at all.
   Until the model is loaded, or if it fails or falls behind, loudness decides
   alone. A sneeze, a crying child or a talking TV is a voice and still pauses.
 - Turning barge-in off restores the closed microphone and the echo guard.

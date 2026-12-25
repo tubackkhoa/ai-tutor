@@ -38,7 +38,7 @@ from tutor.application.events import (
     VisualInputRequested,
 )
 from tutor.application.expression_tags import ExpressionTagFilter
-from tutor.application.owner_identity import Mood
+from tutor.application.owner_identity import Mood, Speaker
 from tutor.application.scene import (
     UNHEARD_REPLY_SECONDS,
     UNHEARD_TRANSCRIPT,
@@ -643,6 +643,10 @@ class TurnService:
                 confidence=confidence,
                 listened_ms=round((time.monotonic() - started) * 1000),
             )
+            if any(source.startswith("voice_") for source in config.simulated):
+                # The test page played somebody else's voice; mixed with the
+                # owner's own it can still sound like the owner.
+                hearing = replace(hearing, speaker=Speaker.OTHER)
 
         supplemental_text = (config.text or "").strip()
         text = "\n".join(
