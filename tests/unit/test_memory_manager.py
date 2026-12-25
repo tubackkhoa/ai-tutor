@@ -1,4 +1,6 @@
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -172,3 +174,17 @@ def test_explicit_only_extraction_leaves_preferences_to_the_model(
     assert manager.extract_and_store("I love dinosaurs", explicit_only=True) == []
     stored = manager.extract_and_store("My name is An", explicit_only=True)
     assert [memory.kind for memory in stored] == ["profile"]
+
+
+def test_a_new_store_can_be_read_by_several_threads_at_once(tmp_path: Path) -> None:
+    for attempt in range(20):
+        repository = SQLiteMemoryRepository(tmp_path / f"{attempt}.db")
+        start = threading.Barrier(4)
+
+        def read(repository=repository, start=start) -> list:
+            start.wait()
+            return repository.list_memories()
+
+        with ThreadPoolExecutor(4) as pool:
+            readers = [pool.submit(read) for _ in range(4)]
+            assert [reader.result() for reader in readers] == [[]] * 4

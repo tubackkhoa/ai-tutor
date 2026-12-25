@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,8 @@ class SQLiteMemoryRepository:
         self._path = db_path
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._initialized = False
+        # Two first users at once must not both create the file and its columns.
+        self._initialize_lock = threading.Lock()
 
     def list_memories(self) -> list[MemoryRecord]:
         with self._connect() as connection:
@@ -126,13 +129,20 @@ class SQLiteMemoryRepository:
             os.chmod(self._path, 0o600)
 
     def _connect(self) -> sqlite3.Connection:
+        if not self._initialized:
+            with self._initialize_lock:
+                if not self._initialized:
+                    connection = self._open()
+                    self._initialize(connection)
+                    self._initialized = True
+                    return connection
+        return self._open()
+
+    def _open(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=5000")
-        if not self._initialized:
-            self._initialize(connection)
-            self._initialized = True
         return connection
 
     def _row_to_memory(self, row: sqlite3.Row) -> MemoryRecord:
