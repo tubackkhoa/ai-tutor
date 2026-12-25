@@ -46,6 +46,11 @@ class Settings:
     llm_max_tokens: int | None = None
     llm_timeout_seconds: float = 120.0
     memory_max_items: int = 500
+    # "hashing" compares letters; "minilm" is a local model that knows meaning.
+    memory_embedding: str = "hashing"
+    memory_embedding_model: Path = Path(
+        "models/embedding/paraphrase-multilingual-MiniLM-L12-v2-quint8"
+    )
     visual_context_ttl_seconds: int = 90
     vision_request_timeout_seconds: float = 30.0
     live_vision_interval_seconds: int = 8
@@ -257,6 +262,16 @@ class Settings:
             llm_max_tokens=_optional_token_limit(source.get("LLM_MAX_TOKENS", "")),
             llm_timeout_seconds=float(source.get("LLM_TIMEOUT_SECONDS", "60")),
             memory_max_items=int(source.get("MEMORY_MAX_ITEMS", "500")),
+            memory_embedding=_normalize_memory_embedding(
+                source.get("MEMORY_EMBEDDING", "hashing")
+            ),
+            memory_embedding_model=_resolve_path(
+                root,
+                source.get(
+                    "MEMORY_EMBEDDING_MODEL",
+                    "models/embedding/paraphrase-multilingual-MiniLM-L12-v2-quint8",
+                ),
+            ),
             visual_context_ttl_seconds=int(
                 source.get("VISUAL_CONTEXT_TTL_SECONDS", "90")
             ),
@@ -531,6 +546,15 @@ def _normalize_languages(value: str, name: str) -> tuple[str, ...] | None:
             f"{name} must be auto or list en and/or vi (received {value!r})"
         )
     return languages
+
+
+def _normalize_memory_embedding(value: str) -> str:
+    normalized = value.strip().casefold()
+    if normalized not in {"hashing", "minilm"}:
+        raise ValueError(
+            f"MEMORY_EMBEDDING must be 'hashing' or 'minilm' (received {value!r})"
+        )
+    return normalized
 
 
 def _normalize_memory_reasoning(value: str) -> str:

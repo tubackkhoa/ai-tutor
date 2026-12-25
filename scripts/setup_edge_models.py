@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,21 @@ SHERPA_TRANSDUCER_FILES = (
     "joiner.int8.onnx",
     "tokens.txt",
 )
+# Apache-2.0. The quint8 file runs on both x86 and ARM.
+MINILM_REPO = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+MINILM_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+MINILM_DIR = MODELS_DIR / "embedding" / "paraphrase-multilingual-MiniLM-L12-v2-quint8"
+# Name here: (name in the repo, SHA-256)
+MINILM_FILES = {
+    "model.onnx": (
+        "onnx/model_quint8_avx2.onnx",
+        "98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f",
+    ),
+    "tokenizer.json": (
+        "tokenizer.json",
+        "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8",
+    ),
+}
 WHISPER_MODELS = (
     ("Systran/faster-whisper-tiny", MODELS_DIR / "faster-whisper" / "tiny"),
     ("Systran/faster-whisper-base.en", MODELS_DIR / "faster-whisper" / "base.en"),
@@ -45,8 +61,23 @@ def main() -> int:
         help="Also download NVIDIA Parakeet TDT 0.6B v3 (English STT_ENGINE_EN="
         "sherpa_parakeet; ~1.5 GB RAM, for boards with 4 GB or more).",
     )
+    parser.add_argument(
+        "--with-memory-embedding",
+        action="store_true",
+        help="Also download MiniLM for MEMORY_EMBEDDING=minilm (127 MB on disk, "
+        "~430 MB RAM).",
+    )
+    parser.add_argument(
+        "--only-memory-embedding",
+        action="store_true",
+        help="Download MiniLM for MEMORY_EMBEDDING=minilm and nothing else.",
+    )
     args = parser.parse_args()
 
+    if args.only_memory_embedding:
+        _download_minilm()
+        print(f"Memory embedding model: {MINILM_DIR}")
+        return 0
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     PIPER_DIR.mkdir(parents=True, exist_ok=True)
     SHERPA_DIR.mkdir(parents=True, exist_ok=True)
@@ -63,6 +94,8 @@ def main() -> int:
         _download_sherpa_release(LEGACY_VI_MODEL)
     if args.with_parakeet:
         _download_sherpa_release(PARAKEET_MODEL)
+    if args.with_memory_embedding:
+        _download_minilm()
     for voice in ("en_US-lessac-high", "vi_VN-vais1000-medium"):
         subprocess.run(
             [
@@ -114,8 +147,35 @@ def main() -> int:
         print(f"Legacy Vietnamese 30M model: {SHERPA_DIR / LEGACY_VI_MODEL}")
     if args.with_parakeet:
         print(f"English Parakeet TDT 0.6B v3: {SHERPA_DIR / PARAKEET_MODEL}")
+    if args.with_memory_embedding:
+        print(f"Memory embedding model: {MINILM_DIR}")
     print(f"Piper voices: {PIPER_DIR}")
     return 0
+
+
+def _download_minilm(folder: Path = MINILM_DIR) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, (remote, checksum) in MINILM_FILES.items():
+        target = folder / name
+        if target.exists() and _sha256(target) == checksum:
+            continue
+        partial = target.with_name(f"{name}.part")
+        urllib.request.urlretrieve(
+            f"https://huggingface.co/{MINILM_REPO}/resolve/{MINILM_REVISION}/{remote}",
+            partial,
+        )
+        if (found := _sha256(partial)) != checksum:
+            partial.unlink()
+            raise RuntimeError(f"{name}: expected SHA-256 {checksum}, got {found}")
+        partial.replace(target)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _download_sherpa_release(model: str) -> None:

@@ -11,8 +11,16 @@ TOKEN_RE = re.compile(r"[\w']+", re.UNICODE)
 class HashingEmbeddingProvider:
     """Deterministic local semantic feature hashing without model downloads."""
 
+    # It compares letters, not meaning: the keyword ranking knows more.
+    min_similarity = 0.08
+    knows_meaning = False
+
     def __init__(self, dimensions: int = 384) -> None:
         self._dimensions = dimensions
+        self.model_id = f"hashing-{dimensions}"
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed(text)
 
     def embed(self, text: str) -> list[float]:
         normalized = unicodedata.normalize("NFKC", text).casefold()

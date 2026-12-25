@@ -67,7 +67,7 @@ contracts domain      adapters
 - `ports` contain no Pipecat, DeepSeek, OpenVINO, browser, SQLite, or FastAPI
   types.
 - `adapters` own Pipecat service construction and frame translation, DeepSeek
-  SSE parsing, PyAV, SQLite, and hashing embeddings.
+  SSE parsing, PyAV, SQLite, and memory embeddings.
 - `runtime/providers.py` is the only concrete provider composition root.
 - `domain` owns bilingual language detection, prompts, history rules, behavior
   contracts, and TTS-safe text.
@@ -129,7 +129,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── tts/{chotu_onnx,chotu_g2p,pipecat_piper,vieneu_clone,routed}.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   ├── mcp/{client,config}.py
-│   │   └── memory/{hashing,sqlite}.py
+│   │   └── memory/{hashing,onnx_sentence,unigram_tokenizer,sqlite}.py
 │   └── runtime/providers.py
 ├── static/
 │   ├── index.html
@@ -591,10 +591,44 @@ TTS, or history is produced:
 - Visual turns (image or live-camera context) never pass the reply to retain,
   so scene details cannot enter long-term memory. Memory-control and safety
   turns skip retain entirely.
-- **Recall**: reciprocal-rank fusion of semantic (hashing embeddings), keyword
-  (BM25), temporal ("last time", "hôm qua" -> recent episodes), and pinned
-  (importance >= 0.9), shared-entity, named-day, and upcoming-event (36 h)
-  rankings. Dates use `COMPANION_TIMEZONE`. The summary is always included as context.
+- **Recall** (`application/memory_manager.py`, word and day matching in
+  `application/memory_recall.py`): weighted reciprocal-rank fusion of keyword
+  (BM25 over words, tone-free forms and word pairs), semantic, shared-entity,
+  temporal ("last time", "hôm qua" -> recent episodes), named-day (also
+  weekdays, weekends, months, and without accents), pinned (importance >= 0.9)
+  and upcoming-event (36 h) rankings. The keyword ranking counts more the more
+  of the question it covers; pinned and upcoming memories only fill free places.
+  Dates use `COMPANION_TIMEZONE`. The summary is always included as context.
+- An older memory about the same single-valued thing (where an object is, a
+  favourite, a plan that moved) is left out of recall when extraction forgot to
+  replace it. This is judged before the sharing filter, so someone else never
+  hears an old open fact whose newer version is private. Nothing is deleted, and
+  extraction still sees both.
+- `MEMORY_EMBEDDING=hashing` (default) compares letters. `minilm` uses
+  paraphrase-multilingual-MiniLM-L12-v2 (Apache-2.0, quint8, 118 MB) on one CPU
+  thread; `runtime/embeddings.py` falls back to hashing when its files are
+  missing or broken. Each row stores the `embedding_model` of its vector (NULL =
+  hashing). Vectors of another model are never compared: they are remade in the
+  background at startup and a few per search, only the vector is written, and
+  the words find the memory meanwhile. Duplicates under `minilm` need the same
+  words, because close meaning ("thích nước cam" / "thích nước chanh") is not a
+  duplicate.
+
+Recall on an invented child (2026-12-25, `scripts/eval_memory.py`, 60 memories,
+held-out half: 71 questions with an answer, 10 without; the best 5 returned):
+
+| | Before | Fixed rankings, `hashing` | Fixed rankings, `minilm` |
+|---|---|---|---|
+| Right memory in 5 | 72% | 80% | 96% |
+| MRR | 0.55 | 0.71 | 0.87 |
+| Asked in other words (n=20), in 5 | 35% | 35% | 85% |
+| About a day (n=8), in 5 | 38% | 100% | 100% |
+| Outdated memory returned (n=7) | 6 | 0 | 0 |
+| Memories returned when none fits | 5.0 | 5.0 | 3.8 |
+| Added memory use | - | - | ~430 MB |
+
+The set is small and by one author, so differences of a few points mean nothing.
+multilingual-e5-small (MIT, 118 MB) was close behind (90%, MRR 0.81).
 - **Reflect**: after `MEMORY_REFLECT_EVERY` changed memories, or on
   `POST /api/memories/reflect`, the memories are consolidated into the single
   summary. It is editable and deletable like any memory.

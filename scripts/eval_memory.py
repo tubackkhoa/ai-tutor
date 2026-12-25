@@ -3,6 +3,7 @@
 
   python scripts/eval_memory.py                # both halves, by question type
   python scripts/eval_memory.py --half heldout --misses
+  python scripts/eval_memory.py --minilm models/embedding/<folder>
 
 Tune on the "tune" half only; report the held-out half. Uses a temporary
 database and never reads the data folder or .env.
@@ -29,6 +30,7 @@ from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.application import memory_manager
 from tutor.ports.memory import EmbeddingProvider, MemoryRecord
+from tutor.runtime.embeddings import load_minilm
 
 FIXTURE = ROOT / "tests" / "fixtures" / "memory_eval_vi.json"
 LIMIT = 5
@@ -70,6 +72,7 @@ def fill(repository, embedder: EmbeddingProvider, data: dict, padding: int = 0) 
                 text=item["text"],
                 normalized_text=item["text"].casefold(),
                 embedding=embedder.embed(item["text"]),
+                embedding_model=embedder.model_id,
                 importance=item["importance"],
                 source="retain",
                 created_at=said,
@@ -91,6 +94,7 @@ def fill(repository, embedder: EmbeddingProvider, data: dict, padding: int = 0) 
                 text=text,
                 normalized_text=text.casefold(),
                 embedding=embedder.embed(text),
+                embedding_model=embedder.model_id,
                 importance=0.3,
                 source="retain",
                 created_at=said,
@@ -161,11 +165,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--half", choices=("tune", "heldout"))
     parser.add_argument("--misses", action="store_true", help="print wrong answers")
+    parser.add_argument("--minilm", type=Path, help="folder of the MiniLM model")
     parser.add_argument("--padding", type=int, default=0, help="extra memories")
     args = parser.parse_args()
 
     data = load()
-    embedder = HashingEmbeddingProvider()
+    embedder = load_minilm(args.minilm) if args.minilm else HashingEmbeddingProvider()
     rows = run(embedder, data, padding=args.padding)
     for half in (args.half,) if args.half else ("tune", "heldout"):
         report(rows, half)

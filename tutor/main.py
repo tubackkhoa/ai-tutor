@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
@@ -21,7 +22,6 @@ from tutor.adapters.access.json_devices import JsonTrustedDeviceRepository
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
-from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.api.access import AccessMiddleware
 from tutor.api.admin import router as admin_router
@@ -58,6 +58,7 @@ from tutor.domain.name_call import NAME_REPLIES
 from tutor.orchestration import ToolAgent, ToolBox
 from tutor.orchestration.safety_flow import ChildSafetyFlow
 from tutor.ports.providers import ProviderSet
+from tutor.runtime.embeddings import build_embedder
 from tutor.runtime.model_downloads import ensure_models, required_model_paths
 from tutor.runtime.providers import build_local_providers
 
@@ -67,6 +68,16 @@ logger = logging.getLogger(__name__)
 # Static files of the test page, which a family build must not serve.
 TEST_ONLY_FILES = ("admin.html", "js/admin", "audio/sim")
 FACE_LOGIN_FILES = ("login/face",)
+
+
+def _refresh_quietly(memories: MemoryManager) -> None:
+    try:
+        count = memories.refresh_embeddings()
+    except Exception as exc:  # noqa: BLE001 - searching refreshes the rest later
+        logger.warning("Refreshing memory vectors failed: %s", type(exc).__name__)
+        return
+    if count:
+        logger.info("Refreshed the vectors of %d memories", count)
 
 
 def create_app(
@@ -107,6 +118,8 @@ def create_app(
         app_settings.expression_model,
     )
 
+    embedder = build_embedder(app_settings)
+
     # The name replies are synthesized once and played from memory after that.
     speech = CannedSpeech(app_providers.tts, NAME_REPLIES)
 
@@ -120,11 +133,16 @@ def create_app(
             raise ValueError("Invalid profile id")
         memory_manager = MemoryManager(
             SQLiteMemoryRepository(memory_file),
-            HashingEmbeddingProvider(),
+            embedder,
             max_items=app_settings.memory_max_items,
             timezone=companion_zone,
             share_open=app_settings.share_open_memories,
         )
+        if embedder.knows_meaning:
+            # Off the first turn's path: a few milliseconds for every old memory.
+            threading.Thread(
+                target=_refresh_quietly, args=(memory_manager,), daemon=True
+            ).start()
         memory_consolidator = MemoryConsolidator(
             memory_manager,
             getattr(app_providers, "memory_llm", None),
