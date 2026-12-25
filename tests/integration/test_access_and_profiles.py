@@ -131,7 +131,7 @@ def test_every_route_is_closed_without_a_session(app) -> None:
             continue
         for method in methods:
             response = client.request(method, path)
-            if path == "/" and method in {"GET", "HEAD"}:
+            if path in {"/", "/admin"} and method in {"GET", "HEAD"}:
                 assert response.status_code == 303
                 assert response.headers["location"] == "/login"
             else:

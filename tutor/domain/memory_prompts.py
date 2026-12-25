@@ -12,6 +12,17 @@ from datetime import datetime
 MAX_RETAINED_PER_TURN = 3
 MAX_SUMMARY_CHARS = 600
 
+SHARE_RULES = """\
+- "share": may DORA tell this to someone else at home who asks?
+  "open": cheerful and harmless, the user would gladly tell anyone ("the user
+  likes dinosaurs", "the user drew a cat today", "the user's cat is called Mun").
+  "ask": unclear whether the user wants others to know ("the user wants a drum
+  for their birthday", "the user is preparing a surprise", "the user would
+  rather stop piano lessons").
+  "private": it could embarrass the user, get them blamed or hurt, or they asked
+  to keep it ("the user broke a cup and has not told mum", "the user is afraid
+  of a boy called Nam", "the user got a low mark"). When unsure: "private"."""
+
 RETAIN_SYSTEM_PROMPT = f"""\
 You maintain DORA's long-term memory about the person it talks with.
 From the latest exchange, extract only durable memories that will help DORA
@@ -51,15 +62,7 @@ Rules:
   everyday words the user might use for each when asking later.
 - "event_at": local date and time as YYYY-MM-DDTHH:MM, worked out from "Now".
   Use it only when the user gave a day or time; otherwise null.
-- "share": may DORA tell this to someone else at home who asks?
-  "open": cheerful and harmless, the user would gladly tell anyone ("the user
-  likes dinosaurs", "the user drew a cat today", "the user's cat is called Mun").
-  "ask": unclear whether the user wants others to know ("the user wants a drum
-  for their birthday", "the user is preparing a surprise", "the user would
-  rather stop piano lessons").
-  "private": it could embarrass the user, get them blamed or hurt, or they asked
-  to keep it ("the user broke a cup and has not told mum", "the user is afraid
-  of a boy called Nam", "the user got a low mark"). When unsure: "private".
+{SHARE_RULES}
 - Write each memory as one short third-person sentence (max 25 words) about
   "the user", in the language the user spoke.
 - At most {MAX_RETAINED_PER_TURN} memories. Most exchanges contain none.

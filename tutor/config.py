@@ -122,6 +122,8 @@ class Settings:
     # Test-only controls and face login. Both stay off in the family build.
     test_controls: bool = False
     face_login: bool = False
+    # Whether other people may hear the owner's harmless ("open") memories.
+    share_open_memories: bool = True
     owner_profile: Path = Path("data/identity/owner.json")
     speaker_model: Path = Path("models/identity/speaker_campplus_zh_en.onnx")
     face_detector_model: Path = Path("models/identity/face_yunet.onnx")
@@ -391,6 +393,9 @@ class Settings:
             ),
             test_controls=_normalize_bool(
                 source.get("TEST_CONTROLS", "false"), "TEST_CONTROLS"
+            ),
+            share_open_memories=_normalize_bool(
+                source.get("SHARE_OPEN_MEMORIES", "true"), "SHARE_OPEN_MEMORIES"
             ),
             face_login=_normalize_bool(source.get("FACE_LOGIN", "false"), "FACE_LOGIN"),
             owner_profile=data_dir / "identity" / "owner.json",

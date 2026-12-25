@@ -46,6 +46,7 @@ async def create_memory(
         source="manual",
         expires_at=expires_at,
         name=payload.name,
+        share=payload.share,
     )
     if not memory:
         raise HTTPException(
@@ -70,6 +71,7 @@ async def update_memory(
             importance=payload.importance,
             expires_at=_parse_datetime(payload.expires_at),
             name=payload.name,
+            share=payload.share,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -153,6 +155,7 @@ def _response(memory: MemoryRecord) -> MemoryItemResponse:
         expires_at=memory.expires_at.isoformat() if memory.expires_at else None,
         entities=list(memory.entities),
         event_at=memory.event_at.isoformat() if memory.event_at else None,
+        share=memory.share or "private",
     )
 
 

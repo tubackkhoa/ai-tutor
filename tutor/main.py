@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
@@ -22,6 +23,7 @@ from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
 from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.api.access import AccessMiddleware
+from tutor.api.admin import router as admin_router
 from tutor.api.auth import router as auth_router
 from tutor.api.http import router as http_router
 from tutor.api.identity import router as identity_router
@@ -35,6 +37,7 @@ from tutor.application.access import (
     valid_account_id,
 )
 from tutor.application.behavior_orchestrator import BehaviorOrchestrator
+from tutor.application.canned_speech import CannedSpeech
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
@@ -48,6 +51,7 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.config import Settings
 from tutor.domain.child_safety import normalize_region
+from tutor.domain.name_call import NAME_REPLIES
 from tutor.orchestration import ToolAgent, ToolBox
 from tutor.orchestration.safety_flow import ChildSafetyFlow
 from tutor.ports.providers import ProviderSet
@@ -55,6 +59,10 @@ from tutor.runtime.model_downloads import ensure_models, required_model_paths
 from tutor.runtime.providers import build_local_providers
 
 logger = logging.getLogger(__name__)
+
+
+# Static files of the test page, which a family build must not serve.
+TEST_ONLY_FILES = ("admin.html", "js/admin", "audio/sim")
 
 
 def create_app(
@@ -95,6 +103,9 @@ def create_app(
         app_settings.expression_model,
     )
 
+    # The name replies are synthesized once and played from memory after that.
+    speech = CannedSpeech(app_providers.tts, NAME_REPLIES)
+
     def build_profile(profile_id: str) -> ProfileServices:
         if profile_id == DEFAULT_PROFILE:
             owner_file, memory_file = app_settings.owner_profile, app_settings.memory_db
@@ -108,6 +119,7 @@ def create_app(
             HashingEmbeddingProvider(),
             max_items=app_settings.memory_max_items,
             timezone=companion_zone,
+            share_open=app_settings.share_open_memories,
         )
         memory_consolidator = MemoryConsolidator(
             memory_manager,
@@ -151,6 +163,7 @@ def create_app(
             ),
             scene=scene,
             owner_only=app_settings.owner_only,
+            speech=speech,
         )
         return ProfileServices(
             profile_id=profile_id,
@@ -179,6 +192,7 @@ def create_app(
         await app_providers.warmup()
         # Compile the LangGraph safety flow before the first turn.
         await asyncio.to_thread(safety_flow.warmup)
+        await speech.warmup()
         # MCP servers start in the background; tools appear once discovered.
         tools_start = (
             asyncio.create_task(_start_tools(tool_agent)) if tool_agent else None
@@ -212,7 +226,10 @@ def create_app(
 
     app.mount(
         "/static",
-        _FreshStaticFiles(directory=app_settings.static_dir),
+        _FreshStaticFiles(
+            directory=app_settings.static_dir,
+            hidden=() if app_settings.test_controls else TEST_ONLY_FILES,
+        ),
         name="static",
     )
     app.include_router(http_router)
@@ -221,6 +238,7 @@ def create_app(
     app.include_router(identity_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
+    app.include_router(admin_router)
     if access is not None:
         # Added last, so it stays outside any other middleware.
         app.add_middleware(AccessMiddleware, access=access)
@@ -239,6 +257,19 @@ def _build_access(settings: Settings) -> AccessControl:
 
 class _FreshStaticFiles(StaticFiles):
     """Browsers must revalidate, or an update pairs a new page with old scripts."""
+
+    def __init__(self, *, hidden: tuple[str, ...] = (), **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._hidden = hidden
+
+    def lookup_path(self, path: str):
+        # Checked on what would really be served, whatever the path looked like.
+        full_path, stat = super().lookup_path(path)
+        root = Path(self.directory or "").resolve()
+        served = Path(full_path).resolve() if full_path else root
+        if any(served.is_relative_to(root / name) for name in self._hidden):
+            return "", None
+        return full_path, stat
 
     def file_response(self, *args, **kwargs) -> Response:
         response = super().file_response(*args, **kwargs)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 
+from tutor.domain.name_call import NAME_REPLIES
 from tutor.ports.vision import VisionImage
 
 
@@ -76,7 +77,9 @@ class FakeTTS:
         self.warmed_up = True
 
     async def stream_pcm16(self, text: str):
-        self.texts.append(text)
+        # The name replies are prepared at startup, whatever a test is about.
+        if text not in NAME_REPLIES:
+            self.texts.append(text)
         for chunk in self.chunks:
             yield chunk
 
