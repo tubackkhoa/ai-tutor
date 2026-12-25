@@ -10,6 +10,7 @@ import uuid
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -23,6 +24,7 @@ from tutor.application.conversation_orchestrator import (
     ConversationOrchestrator,
     PreparedConversation,
 )
+from tutor.application.early_reply import DeltaStream, EarlyReply
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
@@ -55,7 +57,13 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
-from tutor.domain.child_safety import SafetyAction, SafetyAssessment
+from tutor.domain.child_safety import (
+    SafetyAction,
+    SafetyAssessment,
+    SafetyCategory,
+    allow,
+    screen_text,
+)
 from tutor.domain.expression import (
     FROM_SCREEN_EXPRESSION,
     MAX_CUES,
@@ -107,6 +115,9 @@ HESITANT_FACE_GUIDANCE = "- Tag that hesitant sentence with [[FACE:hesitant:2]].
 
 
 class SafetyAssessor(Protocol):
+    @property
+    def uses_classifier(self) -> bool: ...
+
     async def assess(
         self,
         text: str,
@@ -133,6 +144,8 @@ class TurnService:
         scene: SceneTracker | None = None,
         owner_only: bool = False,
         speech: CannedSpeech | None = None,
+        reply_during_safety: bool = False,
+        reply_before_commit: bool = False,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -147,6 +160,8 @@ class TurnService:
         self._transcript_min_confidence = transcript_min_confidence
         self._scene = scene or SceneTracker()
         self._owner_only = owner_only
+        self._reply_during_safety = reply_during_safety
+        self._reply_before_commit = reply_before_commit
         # Shared between profiles so the fixed sentences are synthesized once.
         self._speech = speech or CannedSpeech(tts, ())
         self._name_calls: OrderedDict[str, _NameCalls] = OrderedDict()
@@ -230,13 +245,28 @@ class TurnService:
         sentence_queue: asyncio.Queue[SpeechPart | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
         tasks: list[asyncio.Task[None]] = []
-        llm_stream: _DeltaStream | None = None
+        llm_stream: DeltaStream | None = None
+        early: EarlyReply | None = None
+        safety_task: asyncio.Task[SafetyAssessment | None] | None = None
+
+        def start_early(text: str, heard: Hearing) -> None:
+            nonlocal early, safety_task
+            if self._may_start_early(text, config, heard):
+                safety_task = asyncio.create_task(
+                    self._assess_safety(text, _previous_user_text(config))
+                )
+                early = self._early_reply(text, config, heard, timing)
 
         try:
             if commit is None:
                 user_text, hearing = await self._read_user_text(config, audio_bytes)
             else:
-                committed = await self._read_committed_text(config, audio_bytes, commit)
+                committed = await self._read_committed_text(
+                    config,
+                    audio_bytes,
+                    commit,
+                    start_early if self._reply_before_commit else None,
+                )
                 if committed is None:
                     return
                 user_text, hearing = committed
@@ -247,12 +277,7 @@ class TurnService:
             info.stt_confidence = _rounded(hearing.confidence)
             if hearing.listened_ms is not None:
                 info.ms["stt"] = hearing.listened_ms
-            owner_only = (
-                self._owner_only
-                if config.respond_to is None
-                else config.respond_to == "owner"
-            )
-            if owner_only and hearing.stranger:
+            if self._answers_owner_only(config) and hearing.stranger:
                 self._scene.heard(conversation_id, hearing)
                 info.decision = "ignored_not_owner"
                 yield EmptyTranscript("not_owner")
@@ -287,45 +312,26 @@ class TurnService:
                     return
             elif config.initiative is None:
                 timing.mark("safety_start")
-                safety = await self._assess_safety(user_text, previous_user_text)
+                if (
+                    safety_task is None
+                    and not unheard
+                    and self._reply_during_safety
+                    and screen_text(user_text).watch
+                ):
+                    start_early(user_text, hearing)
+                if safety_task is not None:
+                    safety = await safety_task
+                else:
+                    safety = await self._assess_safety(user_text, previous_user_text)
                 timing.mark("safety")
             else:
                 self._scene.asked_about(config.conversation_id, Mood(config.initiative))
-            turn_behavior = self._behavior_orchestrator.plan(
-                user_text,
-                attachments=config.attachments,
-                camera_mode=config.camera_mode,
-                has_live_context=bool(config.live_visual_context),
-                recent_visual_age_ms=config.recent_visual_age_ms,
-                safety=safety,
-                previous_user_text=previous_user_text,
-            )
             self._validate_attachment_size(config)
-            visual_plan = turn_behavior.visual_plan
-            images = tuple(config.attachments[: visual_plan.max_images])
-            # Rules request a frame up front for clear "look now" language.
-            # Otherwise the model may ask by replying with LOOK_MARKER.
-            pending_plan: VisualInputPlan | None = (
-                visual_plan if visual_plan.needs_input else None
+            plan = self._plan(
+                user_text, config, hearing, call, safety, self._scene, unheard=unheard
             )
-            can_ask = (
-                self._model_visual_requests
-                and not images
-                and pending_plan is None
-                and turn_behavior.decision.mode is not BehaviorMode.SAFETY
-            )
-            guidance = turn_behavior.decision.guidance
-            if config.initiative is not None:
-                images, pending_plan, can_ask = (
-                    tuple(config.attachments[:1]),
-                    None,
-                    False,
-                )
-                guidance = initiative_guidance(config.initiative)
-            elif call.called:
-                guidance = "\n\n".join(
-                    part for part in (guidance, NAME_CALL_GUIDANCE) if part
-                )
+            turn_behavior = plan.behavior
+            images, pending_plan, can_ask = plan.images, plan.pending, plan.can_ask
             model_requested = False
             fixed_reply = turn_behavior.safety.reply
             fixed_model = SAFETY_REPLY_MODEL
@@ -333,39 +339,17 @@ class TurnService:
                 fixed_reply, fixed_model = name_reply, NAME_REPLY_MODEL
             elif fixed_reply is not None:
                 info.decision = "safety"
-            # Anyone but the owner gets neither private memories nor what the
-            # owner just said: the model cannot tell what it was never given.
-            scope = self._scene.memory_scope(conversation_id, hearing, unheard=unheard)
-            history = self._scene.guest_history(conversation_id, scope)
-            guest = hearing.speaker is not None and scope is MemoryScope.OPEN
-            # Someone else may be talking to a person in the room, not to DORA.
-            may_ignore = (
-                hearing.stranger
-                and not unheard
-                and not call.called
-                and not self._scene.talking_to_dora(conversation_id)
-            )
-            scene_guidance = self._scene.guidance(
-                conversation_id, hearing, unheard=unheard, scope=scope
-            )
-            if guest and config.expressions:
-                scene_guidance += "\n" + HESITANT_FACE_GUIDANCE
-            if may_ignore:
-                pending_plan, can_ask = None, False
             # What a face showed is not something the owner said: never a memory.
             # Neither is anything said while testing with simulated sounds.
             forgettable = (
-                scope is not MemoryScope.ALL
+                plan.speaker_scope is not MemoryScope.ALL
                 or config.initiative is not None
                 or call.only_name
                 or (bool(config.simulated) and not config.remember_simulated)
             )
-            if (
-                fixed_reply is not None
-                or not turn_behavior.decision.memory_retrieval_allowed
-            ):
-                scope = MemoryScope.NONE
-            info.memory_scope = scope.value
+            info.memory_scope = (
+                plan.scope if fixed_reply is None else MemoryScope.NONE
+            ).value
 
             while fixed_reply is None:
                 if pending_plan is not None:
@@ -382,43 +366,34 @@ class TurnService:
                     can_ask = False
 
                 faces_note = await self._recognize_faces(config, images)
-                prepared = await self._conversation.prepare(
+                prepared = await self._prepare(
                     user_text,
                     config,
-                    images,
-                    include_live_context=(
-                        visual_plan.intent.value != "none" or model_requested
-                    ),
-                    behavior_guidance="\n\n".join(
-                        part
-                        for part in (
-                            guidance,
-                            scene_guidance,
-                            faces_note,
-                        )
-                        if part
-                    ),
-                    memory_scope=scope,
-                    history=history,
-                    allow_visual_request=can_ask,
-                    allow_tools=not turn_behavior.decision.safety_flagged,
-                    language=turn_behavior.decision.response_language,
-                    closing_guidance=ADDRESSED_GUIDANCE if may_ignore else None,
+                    replace(plan, images=images, can_ask=can_ask),
+                    faces_note=faces_note,
+                    live_context=model_requested,
+                    asked_at=early.asked_at if early is not None else None,
                 )
-                timing.mark("llm_start")
-                llm_stream = _DeltaStream(
-                    self._conversation.stream(prepared),
-                    on_first=lambda: timing.mark("llm_first"),
-                )
+                held = await early.take(prepared) if early is not None else None
+                early = None
+                if held is not None:
+                    prepared, llm_stream = held
+                    timing.adopt_early()
+                else:
+                    timing.mark("llm_start")
+                    llm_stream = DeltaStream(
+                        self._conversation.stream(prepared),
+                        on_first=lambda: timing.mark("llm_first"),
+                    )
                 look = LookRequestFilter(enabled=can_ask)
                 opening = ""
-                if config.initiative is not None or may_ignore:
+                if config.initiative is not None or plan.may_ignore:
                     look = LookRequestFilter(enabled=True, marker=SILENT_MARKER)
                     try:
                         opening, silent = await _probe_for_look(llm_stream, look)
                     except Exception:  # noqa: BLE001 - the producer reports it
                         break
-                    if silent and may_ignore:
+                    if silent and plan.may_ignore:
                         info.decision = "ignored_not_addressed"
                         yield EmptyTranscript("not_addressed")
                         return
@@ -453,7 +428,7 @@ class TurnService:
                     model_name=fixed_model,
                     language=turn_behavior.decision.response_language,
                 )
-                llm_stream = _DeltaStream(_sentences(fixed_reply))
+                llm_stream = DeltaStream(_sentences(fixed_reply))
                 look = LookRequestFilter(enabled=False)
                 opening = ""
 
@@ -481,7 +456,7 @@ class TurnService:
                             faces=_faces_for(
                                 config, turn_behavior, call, unheard=unheard
                             ),
-                            guest_of=conversation_id if guest else None,
+                            guest_of=conversation_id if plan.guest else None,
                         ),
                         sentence_queue,
                         event_queue,
@@ -519,8 +494,184 @@ class TurnService:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            if safety_task is not None:
+                safety_task.cancel()
+                await asyncio.gather(safety_task, return_exceptions=True)
+            if early is not None:
+                await early.aclose()
             if llm_stream is not None:
                 await llm_stream.aclose()
+
+    def _answers_owner_only(self, config: TurnConfig) -> bool:
+        if config.respond_to is None:
+            return self._owner_only
+        return config.respond_to == "owner"
+
+    def _plan(
+        self,
+        user_text: str,
+        config: TurnConfig,
+        hearing: Hearing,
+        call: NameCall,
+        safety: SafetyAssessment | None,
+        scene: SceneTracker,
+        *,
+        unheard: bool = False,
+    ) -> _TurnPlan:
+        """What to ask the model. Changes nothing but ``scene``."""
+        conversation_id = config.conversation_id
+        turn_behavior = self._behavior_orchestrator.plan(
+            user_text,
+            attachments=config.attachments,
+            camera_mode=config.camera_mode,
+            has_live_context=bool(config.live_visual_context),
+            recent_visual_age_ms=config.recent_visual_age_ms,
+            safety=safety,
+            previous_user_text=_previous_user_text(config),
+        )
+        visual_plan = turn_behavior.visual_plan
+        images = tuple(config.attachments[: visual_plan.max_images])
+        # Rules request a frame up front for clear "look now" language.
+        # Otherwise the model may ask by replying with LOOK_MARKER.
+        pending: VisualInputPlan | None = (
+            visual_plan if visual_plan.needs_input else None
+        )
+        can_ask = (
+            self._model_visual_requests
+            and not images
+            and pending is None
+            and turn_behavior.decision.mode is not BehaviorMode.SAFETY
+        )
+        guidance = turn_behavior.decision.guidance
+        if config.initiative is not None:
+            images, pending, can_ask = tuple(config.attachments[:1]), None, False
+            guidance = initiative_guidance(config.initiative)
+        elif call.called:
+            guidance = "\n\n".join(
+                part for part in (guidance, NAME_CALL_GUIDANCE) if part
+            )
+        # Anyone but the owner gets neither private memories nor what the
+        # owner just said: the model cannot tell what it was never given.
+        speaker_scope = scene.memory_scope(conversation_id, hearing, unheard=unheard)
+        history = scene.guest_history(conversation_id, speaker_scope)
+        guest = hearing.speaker is not None and speaker_scope is MemoryScope.OPEN
+        # Someone else may be talking to a person in the room, not to DORA.
+        may_ignore = (
+            hearing.stranger
+            and not unheard
+            and not call.called
+            and not scene.talking_to_dora(conversation_id)
+        )
+        scene_guidance = scene.guidance(
+            conversation_id, hearing, unheard=unheard, scope=speaker_scope
+        )
+        if guest and config.expressions:
+            scene_guidance += "\n" + HESITANT_FACE_GUIDANCE
+        if may_ignore:
+            pending, can_ask = None, False
+        return _TurnPlan(
+            behavior=turn_behavior,
+            images=images,
+            pending=pending,
+            can_ask=can_ask,
+            guidance=guidance,
+            scene_guidance=scene_guidance,
+            speaker_scope=speaker_scope,
+            scope=(
+                speaker_scope
+                if turn_behavior.decision.memory_retrieval_allowed
+                else MemoryScope.NONE
+            ),
+            history=history,
+            guest=guest,
+            may_ignore=may_ignore,
+        )
+
+    async def _prepare(
+        self,
+        user_text: str,
+        config: TurnConfig,
+        plan: _TurnPlan,
+        *,
+        faces_note: str = "",
+        live_context: bool = False,
+        early_tools_allowed: asyncio.Event | None = None,
+        asked_at: datetime | None = None,
+    ) -> PreparedConversation:
+        decision = plan.behavior.decision
+        return await self._conversation.prepare(
+            user_text,
+            config,
+            plan.images,
+            include_live_context=(
+                live_context or plan.behavior.visual_plan.intent.value != "none"
+            ),
+            behavior_guidance="\n\n".join(
+                part
+                for part in (plan.guidance, plan.scene_guidance, faces_note)
+                if part
+            ),
+            memory_scope=plan.scope,
+            history=plan.history,
+            allow_visual_request=plan.can_ask,
+            allow_tools=not decision.safety_flagged,
+            language=decision.response_language,
+            closing_guidance=ADDRESSED_GUIDANCE if plan.may_ignore else None,
+            early_tools_allowed=early_tools_allowed,
+            asked_at=asked_at,
+        )
+
+    def _may_start_early(self, text: str, config: TurnConfig, hearing: Hearing) -> bool:
+        """Only for turns the model will most likely answer as they are."""
+        if not text or (self._answers_owner_only(config) and hearing.stranger):
+            return False
+        if detect_name_call(text).only_name:
+            return False
+        screen = screen_text(text)
+        if screen.category is not SafetyCategory.NONE:
+            return False
+        # Without a model to clear them, ambiguous words always change the request.
+        return not screen.watch or (
+            self._safety_flow is not None and self._safety_flow.uses_classifier
+        )
+
+    def _early_reply(
+        self, text: str, config: TurnConfig, hearing: Hearing, timing: _Timing
+    ) -> EarlyReply:
+        """Ask the model now what it is asked if the turn counts and is harmless."""
+
+        async def prepare(
+            tools_allowed: asyncio.Event, asked_at: datetime
+        ) -> PreparedConversation | None:
+            language = self._behavior_orchestrator.response_language(
+                text, _previous_user_text(config)
+            )
+            plan = self._plan(
+                text,
+                config,
+                hearing,
+                detect_name_call(text),
+                allow(language),
+                self._scene.preview(config.conversation_id),
+            )
+            if plan.images or plan.pending is not None:
+                return None
+            return await self._prepare(
+                text,
+                config,
+                plan,
+                early_tools_allowed=tools_allowed,
+                asked_at=asked_at,
+            )
+
+        def stream(prepared: PreparedConversation) -> DeltaStream:
+            timing.mark("early_start")
+            return DeltaStream(
+                self._conversation.stream(prepared),
+                on_first=lambda: timing.mark("early_first"),
+            )
+
+        return EarlyReply(prepare, stream)
 
     def _name_reply(self, conversation_id: str) -> str | None:
         """The next "Dạ" for a bare call; None when called again and again."""
@@ -593,12 +744,14 @@ class TurnService:
         config: TurnConfig,
         audio_bytes: bytes | None,
         commit: Callable[[], Awaitable[bool]],
+        on_heard: Callable[[str, Hearing], None] | None = None,
     ) -> tuple[str, Hearing] | None:
         """Transcribe a provisional turn now; report it only once committed.
 
         The audio arrived when the speaker paused. Recognition runs during the
         rest of the end-of-speech silence; the transcript, or a failure, is
         used only if the browser commits. None means the turn was dropped.
+        ``on_heard`` gets the words before that.
         """
         try:
             heard = await self._read_user_text(config, audio_bytes)
@@ -606,6 +759,8 @@ class TurnService:
             if not await commit():
                 return None
             raise
+        if on_heard is not None:
+            on_heard(*heard)
         return heard if await commit() else None
 
     async def _read_user_text(
@@ -853,86 +1008,37 @@ class TurnService:
             await event_queue.put(_QUEUE_DONE)
 
 
-_STREAM_END = object()
-
-
-@dataclass(frozen=True, slots=True)
-class _StreamFailure:
-    error: Exception
-
-
-class _DeltaStream:
-    """Run one model stream in its own task so any task can read it.
-
-    The look probe reads the opening in the turn task and the producer task
-    reads the rest; the provider's HTTP stream is still opened, iterated, and
-    closed by a single task.
-    """
-
-    def __init__(
-        self,
-        source: AsyncIterator[str],
-        on_first: Callable[[], None] = lambda: None,
-    ) -> None:
-        self._on_first = on_first
-        self._queue: asyncio.Queue[object] = asyncio.Queue()
-        self._done = False
-        self._failure: Exception | None = None
-        self._task = asyncio.create_task(self._pump(source))
-
-    async def _pump(self, source: AsyncIterator[str]) -> None:
-        try:
-            async for delta in source:
-                self._on_first()
-                await self._queue.put(delta)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - re-raised to the reader
-            await self._queue.put(_StreamFailure(exc))
-            return
-        await self._queue.put(_STREAM_END)
-
-    def __aiter__(self) -> _DeltaStream:
-        return self
-
-    async def __anext__(self) -> str:
-        if self._failure is not None:
-            raise self._failure
-        if self._done:
-            raise StopAsyncIteration
-        item = await self._queue.get()
-        if item is _STREAM_END:
-            self._done = True
-            raise StopAsyncIteration
-        if isinstance(item, _StreamFailure):
-            # Kept, so a later reader sees the same failure as the first one.
-            self._failure = item.error
-            raise item.error
-        return str(item)
-
-    async def aclose(self) -> None:
-        self._done = True
-        self._task.cancel()
-        await asyncio.gather(self._task, return_exceptions=True)
-
-
 class _Timing:
     """First time each step of a turn was reached."""
 
     def __init__(self) -> None:
         self._start = time.monotonic()
         self._marks: dict[str, float] = {}
+        self._early = False
 
     def mark(self, step: str) -> None:
         self._marks.setdefault(step, time.monotonic())
 
+    def adopt_early(self) -> None:
+        """The reply is the one asked for early; from here it may be used."""
+        self._early = True
+        self.mark("early_released")
+
     def summary(self) -> dict[str, int]:
         """Steps in ms; ``total_`` and ``_done`` count from the audio's arrival."""
         marks = {"start": self._start, **self._marks}
+        if self._early:
+            marks["llm_start"] = marks["early_start"]
+            if "early_first" in marks:
+                marks["llm_first"] = marks["early_first"]
+                # Held until the turn counted: that wait is not the voice's.
+                marks["speakable"] = max(marks["llm_first"], marks["early_released"])
+        elif "llm_first" in marks:
+            marks["speakable"] = marks["llm_first"]
         spans = {
             "safety": ("safety_start", "safety"),
             "llm_first": ("llm_start", "llm_first"),
-            "tts_first": ("llm_first", "audio"),
+            "tts_first": ("speakable", "audio"),
             "total_first_audio": ("start", "audio"),
             "llm_done": ("start", "llm_done"),
             "tts_done": ("start", "done"),
@@ -946,6 +1052,24 @@ class _Timing:
 
 def _rounded(value: float | None) -> float | None:
     return None if value is None else round(value, 2)
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnPlan:
+    """What the model will be asked, before memories are looked up."""
+
+    behavior: TurnBehavior
+    images: tuple[ImageAttachment, ...]
+    pending: VisualInputPlan | None
+    can_ask: bool
+    guidance: str
+    scene_guidance: str
+    # What the speaker may hear, and what this request may use of it.
+    speaker_scope: MemoryScope
+    scope: MemoryScope
+    history: list[dict[str, str]] | None
+    guest: bool
+    may_ignore: bool
 
 
 @dataclass(slots=True)
@@ -997,7 +1121,7 @@ def _faces_for(
 
 @dataclass(frozen=True, slots=True)
 class _LlmReply:
-    stream: _DeltaStream
+    stream: DeltaStream
     look: LookRequestFilter
     opening: str
     model_requested_visual: bool
@@ -1018,7 +1142,7 @@ async def _sentences(text: str) -> AsyncIterator[str]:
 
 
 async def _probe_for_look(
-    stream: _DeltaStream,
+    stream: DeltaStream,
     look: LookRequestFilter,
 ) -> tuple[str, bool]:
     """Read just enough of the reply to know whether the model asked to look."""

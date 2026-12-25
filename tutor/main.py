@@ -168,6 +168,8 @@ def create_app(
             scene=scene,
             owner_only=app_settings.owner_only,
             speech=speech,
+            reply_during_safety=app_settings.reply_during_safety,
+            reply_before_commit=app_settings.reply_before_commit,
         )
         return ProfileServices(
             profile_id=profile_id,

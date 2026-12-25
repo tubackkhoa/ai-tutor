@@ -7,6 +7,7 @@ reaches long-term memory.
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 import wave
@@ -158,6 +159,14 @@ class SceneTracker:
         except Exception as exc:  # noqa: BLE001 - awareness is optional
             logger.warning("Scene listening failed: %s", type(exc).__name__)
             return Hearing(speaker=self._unknown_voice())
+
+    def preview(self, conversation_id: str) -> SceneTracker:
+        """This conversation as it is now, to plan a turn that may not count."""
+        preview = SceneTracker(self._identity, clock=self._clock)
+        scene = self._scenes.get(conversation_id)
+        if scene is not None:
+            preview._scenes[conversation_id] = copy.deepcopy(scene)
+        return preview
 
     def _unknown_voice(self) -> Speaker | None:
         """A clip nobody could check is not the owner's once a voice is enrolled."""

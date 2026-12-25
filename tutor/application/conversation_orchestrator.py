@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from functools import partial
 
 from tutor.application.memory_consolidator import MemoryConsolidator
@@ -31,6 +31,18 @@ class PreparedConversation:
     language: str = "en"
     # Names of the workflows the agent ran for this reply (filled while streaming).
     tool_trace: list[str] = field(default_factory=list)
+    # A reply started before its turn counts runs no tool until this is set.
+    tools_allowed: asyncio.Event | None = None
+
+    def same_request(self, other: PreparedConversation) -> bool:
+        """Whether the model would be asked exactly the same thing."""
+        return (
+            self.messages == other.messages
+            and self.images == other.images
+            and self.model_name == other.model_name
+            and self.use_tools == other.use_tools
+            and self.language == other.language
+        )
 
 
 class ConversationOrchestrator:
@@ -71,8 +83,15 @@ class ConversationOrchestrator:
         allow_tools: bool = False,
         language: str = "en",
         closing_guidance: str | None = None,
+        early_tools_allowed: asyncio.Event | None = None,
+        asked_at: datetime | None = None,
     ) -> PreparedConversation:
-        """``history`` replaces the browser's when someone else is speaking."""
+        """``history`` replaces the browser's when someone else is speaking.
+
+        ``early_tools_allowed`` marks a turn that may not count: no memory is
+        marked as used and tools wait for the event. ``asked_at`` is the time
+        to tell the model (default: now).
+        """
         if history is None:
             history = [
                 message.model_dump()
@@ -90,9 +109,14 @@ class ConversationOrchestrator:
             messages.insert(1, {"role": "system", "content": FACE_PROMPT})
 
         memory_context = await asyncio.to_thread(
-            partial(self._memory.context_for_prompt, user_text, scope=memory_scope)
+            partial(
+                self._memory.context_for_prompt,
+                user_text,
+                scope=memory_scope,
+                touch=early_tools_allowed is None,
+            )
         )
-        now = datetime.now(self._memory.timezone)
+        now = (asked_at or datetime.now(timezone.utc)).astimezone(self._memory.timezone)
         context_messages: list[dict[str, object]] = [
             {"role": "system", "content": f"Local time now: {now:%A %Y-%m-%d %H:%M}."}
         ]
@@ -150,6 +174,7 @@ class ConversationOrchestrator:
             model_name=self._vision.name if images else self._llm.name,
             use_tools=use_tools,
             language=language,
+            tools_allowed=early_tools_allowed,
         )
 
     def stream(self, prepared: PreparedConversation) -> AsyncIterator[str]:
@@ -160,6 +185,7 @@ class ConversationOrchestrator:
                 prepared.messages,
                 language=prepared.language,
                 trace=prepared.tool_trace,
+                tools_allowed=prepared.tools_allowed,
             )
         return self._llm.stream(prepared.messages)
 

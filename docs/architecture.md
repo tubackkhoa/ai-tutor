@@ -92,6 +92,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── application/
 │   │   ├── behavior_orchestrator.py
 │   │   ├── conversation_orchestrator.py
+│   │   ├── early_reply.py
 │   │   ├── events.py
 │   │   ├── memory_manager.py
 │   │   ├── text_stream.py
@@ -510,6 +511,21 @@ Added without changing the above:
   browser cancels and later sends the full utterance as usual. This saves
   about 0.65 s plus connection and upload time; measured word error rate
   is unchanged (6.86% vs 6.60% on 23 clips, within noise-to-noise variation).
+- Early reply (`application/early_reply.py`). The model may start before the
+  turn is committed (`REPLY_BEFORE_COMMIT`) and while the safety model judges
+  ambiguous words (`REPLY_DURING_SAFETY`). The reply is held in memory. Once
+  the turn is committed and safety has decided, the turn is planned as always,
+  and the held reply is used only if it answers exactly the same request
+  (messages, images, tools); any difference, such as safety guidance, drops it.
+  Until then no event is sent, no tool runs, no memory is stored or marked as
+  used, and the scene is only read through a copy. It is not started for words
+  the rules already flag, a bare name call, an ignored speaker, or a turn with
+  pictures. Measured on a Mac, 2026-12-25, from the end of speech with 1 s of
+  silence: first audio 1.6 s -> 1.05 s median (n=47 each, interleaved);
+  ambiguous typed turns 1.07 s -> 0.72 s (n=21 each). A turn dropped before its
+  commit costs about 2000 prompt tokens (1800 cached) and 0-30 reply tokens.
+  Committing at 0.7 s instead of 1 s then gained nothing (1.10 s, n=16): the
+  model, not the silence, is the limit, so the end of speech stays as it was.
 - TTS pacing. Sentence-level engines may receive a long sentence in clause
   pieces when it would not be synthesized before the queued audio ends
   (`application/tts_pacing.py`). Event order and PCM framing are unchanged.

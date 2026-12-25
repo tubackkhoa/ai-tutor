@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -32,6 +33,7 @@ def _receive_until_done(websocket) -> list[dict[str, object] | bytes]:
     messages: list[dict[str, object] | bytes] = []
     while True:
         message = websocket.receive()
+        assert message["type"] != "websocket.close", f"Closed after {messages}"
         if "bytes" in message and message["bytes"] is not None:
             messages.append(message["bytes"])
             continue
@@ -910,7 +912,9 @@ def _provisional_config() -> str:
 
 def test_provisional_audio_is_transcribed_before_commit(tmp_path: Path) -> None:
     providers = FakeProviders()
-    app = create_app(settings=_settings(tmp_path), providers=providers)
+    # What the model may do before the commit is in test_early_reply.py.
+    settings = replace(_settings(tmp_path), reply_before_commit=False)
+    app = create_app(settings=settings, providers=providers)
 
     with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
         websocket.send_text(_provisional_config())

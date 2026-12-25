@@ -49,8 +49,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Provider errors emit a typed error event and close queued work.
 - Text-only ordinary conversation never emits `vision_request`.
 - A provisional (`await_commit`) audio turn is transcribed before the commit,
-  reaches the model only after it, and emits nothing (errors included) when
-  cancelled.
+  and emits nothing (errors included) when cancelled.
+- A reply the model starts early (before the commit or the safety verdict) sends
+  no event, speaks nothing, runs no tool and touches no memory or scene until
+  both are decided; an unsafe verdict never leaks it (`test_early_reply.py`).
 - A slow sentence-level TTS speaks a long sentence in clause pieces whose
   concatenation is the whole sentence.
 - Visual intent emits one request and uses the returned image with the original text.

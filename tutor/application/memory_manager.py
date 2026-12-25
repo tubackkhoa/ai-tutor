@@ -677,6 +677,7 @@ class MemoryManager:
         *,
         limit: int = 5,
         scope: MemoryScope = MemoryScope.ALL,
+        touch: bool = True,
     ) -> str:
         if scope is MemoryScope.NONE:
             return ""
@@ -692,7 +693,7 @@ class MemoryManager:
                 )
             )
         summary = self.summary()
-        memories = self.search(query, limit=limit)
+        memories = self.search(query, limit=limit, touch=touch)
         if not summary and not memories:
             return ""
         parts = [

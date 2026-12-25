@@ -67,6 +67,11 @@ class Settings:
     safety_region: str = "vn"
     safety_model_check: bool = True
     safety_timeout_seconds: float = 3.0
+    # Let the model start its reply, held back unseen, while the safety model
+    # still judges an ambiguous turn, or while the browser waits for the end of
+    # the silence. A reply that is not needed after all costs its tokens.
+    reply_during_safety: bool = True
+    reply_before_commit: bool = True
     # Voice turns whose transcript is noise-like or doubted by STT get no reply.
     transcript_gate: bool = True
     # Load both STT engines at startup instead of on each language's first turn.
@@ -310,6 +315,12 @@ class Settings:
                 "SAFETY_MODEL_CHECK",
             ),
             safety_timeout_seconds=float(source.get("SAFETY_TIMEOUT_SECONDS", "3")),
+            reply_during_safety=_normalize_bool(
+                source.get("REPLY_DURING_SAFETY", "true"), "REPLY_DURING_SAFETY"
+            ),
+            reply_before_commit=_normalize_bool(
+                source.get("REPLY_BEFORE_COMMIT", "true"), "REPLY_BEFORE_COMMIT"
+            ),
             transcript_gate=_normalize_bool(
                 source.get("TRANSCRIPT_GATE", "true"),
                 "TRANSCRIPT_GATE",

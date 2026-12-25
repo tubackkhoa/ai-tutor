@@ -79,7 +79,9 @@ class ToolAgent:
         *,
         language: str,
         trace: list[str],
+        tools_allowed: asyncio.Event | None = None,
     ) -> AsyncIterator[str]:
+        """``tools_allowed``: no workflow runs before this is set."""
         conversation: list[Mapping[str, object]] = list(messages)
         specs = [workflow.spec for workflow in self._workflows.values()]
         spoken = ""
@@ -113,6 +115,8 @@ class ToolAgent:
                 spoken += " "
                 yield " "
 
+            if tools_allowed is not None:
+                await tools_allowed.wait()
             results = await asyncio.gather(*(self._run(call) for call in calls))
             trace.extend(call.name for call in calls)
             conversation.append(
