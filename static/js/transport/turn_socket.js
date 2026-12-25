@@ -105,7 +105,8 @@ export class TurnSocketClient {
             ? Math.max(0, Math.round(turn.recentVisualAgeMs))
             : null,
           await_commit: Boolean(turn.awaitCommit && turn.audio),
-          initiative: turn.initiative || null
+          initiative: turn.initiative || null,
+          expressions: true
         })
       );
       if (turn.audio) socket.send(turn.audio);
@@ -192,6 +193,12 @@ export class TurnSocketClient {
         break;
       case 'transcript':
         this.handlers.onTranscript?.(message.text);
+        break;
+      case 'name_called':
+        this.handlers.onNameCalled?.(message);
+        break;
+      case 'expression':
+        this.handlers.onExpression?.(message);
         break;
       case 'text_delta':
         this.handlers.onTextDelta?.(message.delta);

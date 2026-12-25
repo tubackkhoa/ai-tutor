@@ -42,15 +42,32 @@ and companion system, not like opening a generic AI chat dashboard.
 
 ## Layout
 
-Desktop uses an asymmetric 1.45 / 0.75 workspace:
+Desktop pairs the face (1.6) with the conversation (1); the control panels sit
+in a row below:
 
-1. **Conversation panel** — the primary reading and writing column.
-2. **Perception panel** — explicit Camera Ready, Live Vision, and Off states.
-3. **Voice presence panel** — microphone, signal, pause, stop, and settings.
-4. **Memory panel** — collapsible long-term memory management.
+1. **Face panel** — DORA's face, the largest surface of the page, with the
+   status line, microphone, pause, and stop controls under it.
+2. **Conversation panel** — reading and writing, beside the face.
+3. **Perception panel** — explicit Camera Ready, Live Vision, and Off states.
+4. **Voice presence panel** — input signal and voice settings.
+5. **Memory panel** — collapsible long-term memory management.
 
-Mobile collapses to a single document column while retaining the numbering and
-technical hierarchy.
+Mobile collapses to a single document column, face first, while retaining the
+numbering and technical hierarchy.
+
+## Face
+
+- `static/js/ui/dora_face.js` draws; `face_director.js` decides what to show;
+  `face_frame.js` owns the DOM around it. `static/data/expressions.json` is the
+  only list of expressions, for the browser and the server.
+- The face reads `--navy`, `--paper`, and `--magenta`; the bars below it use
+  `--blue`, or `--amber` and `--red` when noise makes it hard to hear.
+- Signs on the face (camera open, connection lost, hard to hear) carry text and
+  never change the expression. The camera sign has no off switch.
+- The bars follow the microphone only and rest while DORA speaks.
+- DORA is never shown sad, angry, or pleading.
+- Presentation mode fills the screen with the face, one subtitle line, and the
+  signs.
 
 ## Differentiation Anchor
 
@@ -63,6 +80,7 @@ technical codes, magenta decrees, blue links, and red/amber boundary notes.
 | Product concept | Interface expression |
 |-----------------|----------------------|
 | Companion identity | DORA masthead and Personality Layer |
+| Embodiment | `00 / DORA`, the living face |
 | Conversation | `01 / Hội thoại sống` |
 | Vision and environment | `02 / Perception` with consent states |
 | Voice presence | `03 / Voice presence` and live input signal |
@@ -77,7 +95,8 @@ technical codes, magenta decrees, blue links, and red/amber boundary notes.
 - Camera Off remains visually available at all times.
 - Conversation messages read as document entries with blue/magenta side rules.
 - System status uses mono-spaced metadata, not decorative pills.
-- Motion is limited to state pulses, hover shifts, and the recorder signal.
+- Motion is limited to the face, state pulses, hover shifts, and the recorder
+  signal.
 - Prompt and memory panels preserve the same document hierarchy when expanded.
 
 ## Accessibility
