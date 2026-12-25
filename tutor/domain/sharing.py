@@ -24,7 +24,7 @@ def _words(*patterns: str) -> re.Pattern[str]:
 _SECRET = _words(
     r"bí mật",
     r"(?:đừng|không được|chớ|đừng có) (?:kể|nói|mách|tiết lộ)",
-    r"giấu",
+    r"giấu|(?:không|chưa|chẳng) dám|chưa (?:kể|nói) (?:cho|với)|nói xấu",
     r"secrets?",
     r"(?:don't|do not|never) tell",
 )
@@ -32,7 +32,7 @@ _SECRET = _words(
 _PRIVATE = _words(
     # Health, body, toilet.
     r"ốm|bệnh|bị sốt|sốt|thuốc|đau|nôn|ói|bác sĩ|bệnh viện|dị ứng|tiêm|khám",
-    r"tè|tè dầm|đái|đái dầm|ị|đi vệ sinh|cơ thể|béo|gầy|cân nặng",
+    r"tè|tè dầm|đái|đái dầm|ị|đi vệ sinh|cơ thể|béo|mập|gầy|cân nặng|ti giả",
     r"sick|ill|hospital|doctor|medicine|allergic|allergy|wet the bed",
     # Marks, punishment, breaking things, lies.
     r"điểm|bị phạt|bị mắng|bị la|bị đánh|bị chê|thi trượt|nói dối|trốn học",
@@ -43,10 +43,15 @@ _PRIVATE = _words(
     r"cãi nhau|cãi|đánh nhau|bắt nạt|trêu|dỗi",
     r"cry|cried|crying|afraid|scared|sad|ashamed|lonely|bullied|fight|argued",
     # Family troubles and money.
-    r"ly hôn|ly dị|ly thân|mâu thuẫn|nợ|tiền|lương|mất việc|thất nghiệp",
+    r"ly hôn|ly dị|ly thân|mâu thuẫn|nợ|tiền|lương|mất việc|nghỉ làm|nghỉ việc|thất nghiệp",
     r"divorced?|debt|money|salary",
     # Where the owner can be found, and when alone.
     r"địa chỉ|số nhà|trường|lớp|cô giáo|thầy giáo|(?:ở nhà )?một mình",
+    # When the grown-ups are away, whatever the words around it.
+    r"(?:bố|ba|cha|mẹ|má|ông|bà|bố mẹ|ba mẹ)\b[^.!?]{0,40}\b(?:về|vắng|đi làm|đi công tác)",
+    r"về (?:nhà )?(?:trước|sớm|muộn)|đi vắng|không có ai ở nhà",
+    # Feelings about particular people.
+    r"(?:thích|yêu|ghét|không ưa) (?:bạn|cô|thầy|anh|chị)",
     r"address|school|class|home alone",
 )
 _MAY_TELL = _words(

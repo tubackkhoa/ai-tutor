@@ -14,14 +14,18 @@ MAX_SUMMARY_CHARS = 600
 
 SHARE_RULES = """\
 - "share": may DORA tell this to someone else at home who asks?
-  "open": cheerful and harmless, the user would gladly tell anyone ("the user
+  "open": only the user's own cheerful, harmless things: hobbies, favourites,
+  pets, toys, what they drew or built. They would gladly tell anyone ("the user
   likes dinosaurs", "the user drew a cat today", "the user's cat is called Mun").
   "ask": unclear whether the user wants others to know ("the user wants a drum
   for their birthday", "the user is preparing a surprise", "the user would
   rather stop piano lessons").
   "private": it could embarrass the user, get them blamed or hurt, or they asked
   to keep it ("the user broke a cup and has not told mum", "the user is afraid
-  of a boy called Nam", "the user got a low mark"). When unsure: "private"."""
+  of a boy called Nam", "the user got a low mark"). Always private: what the user
+  feels about a particular person, anything about family members or classmates,
+  the user's body or baby habits, being teased, daily routines, and when somebody
+  is or is not at home. When unsure: "private"."""
 
 RETAIN_SYSTEM_PROMPT = f"""\
 You maintain DORA's long-term memory about the person it talks with.

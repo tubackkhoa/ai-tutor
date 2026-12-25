@@ -40,6 +40,12 @@ def _manager(tmp_path: Path, **options) -> MemoryManager:
         "Người dùng thích bạn Lan, đừng kể ai",
         "Bí mật của người dùng là hộp kẹo",
         "Người dùng bị ốm",
+        "Người dùng về nhà trước mỗi chiều, còn mẹ về lúc năm giờ",
+        "Mẹ người dùng đi công tác đến thứ sáu",
+        "Người dùng rất thích bạn Hà ngồi cùng bàn",
+        "Bạn bè hay gọi người dùng là đồ mập",
+        "Người dùng không dám nói với bố là muốn nghỉ học đàn",
+        "Bố của người dùng vừa nghỉ làm",
     ],
 )
 def test_rules_keep_these_private_whatever_the_model_says(text: str) -> None:
@@ -47,7 +53,12 @@ def test_rules_keep_these_private_whatever_the_model_says(text: str) -> None:
 
 
 def test_harmless_things_can_be_open_and_unknown_is_private() -> None:
-    for text in ("Người dùng thích khủng long", "Hôm nay người dùng vẽ một con mèo"):
+    for text in (
+        "Người dùng thích khủng long",
+        "Hôm nay người dùng vẽ một con mèo",
+        "Người dùng mê nghe chuyện về cá heo",
+        "Con mèo của người dùng tên là Mun",
+    ):
         assert not private_by_rule(text)
         assert share_level(text, "open") == "open"
         assert share_level(text, "ask") == "ask"
