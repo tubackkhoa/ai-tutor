@@ -1,0 +1,404 @@
+/* The test page: one narrow column of folding clusters beside the conversation. */
+body.admin {
+  padding: 14px;
+  font-size: 13px;
+}
+
+.admin .page-frame {
+  max-width: 900px;
+}
+
+.admin-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 14px;
+  padding: 16px 18px;
+  border-bottom: 2px solid var(--navy);
+}
+
+.admin-head h1 {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 44px;
+  line-height: 0.9;
+}
+
+/* Stays in view: it says whether DORA can hear at all. */
+.chat-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--navy);
+  background: var(--blue-wash);
+  font-weight: 600;
+}
+
+.chat-bar.warning {
+  background: var(--amber-wash);
+}
+
+.server-note {
+  padding: 0 18px;
+}
+
+.cluster {
+  padding: 0 18px;
+  border-bottom: 1px solid var(--navy);
+}
+
+.cluster[open] {
+  padding-bottom: 18px;
+}
+
+.cluster > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cluster > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cluster summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.cluster h2 {
+  margin: 0;
+  color: var(--magenta);
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1;
+}
+
+.cluster h2 span {
+  color: var(--ink);
+}
+
+.cluster h3 {
+  margin: 18px 0 8px;
+  font-size: 13px;
+}
+
+.fold-state {
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.admin [inert] {
+  opacity: 0.4;
+}
+
+.admin .secondary,
+.admin .primary-sm {
+  min-height: 38px;
+  font-size: 11px;
+}
+
+.admin .text-control {
+  min-height: 32px;
+  font-size: 11px;
+}
+
+.admin .secondary[aria-pressed="true"]::before {
+  content: "✓ ";
+}
+
+.admin kbd {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.note {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.note:empty {
+  display: none;
+}
+
+.note.error,
+.warning-note {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.choices,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions {
+  align-items: center;
+}
+
+.switch,
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  line-height: 1.4;
+}
+
+.switch input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.slider span {
+  flex: 0 0 42%;
+}
+
+.slider input {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--blue);
+}
+
+.slider strong {
+  min-width: 56px;
+  text-align: right;
+}
+
+.facts {
+  margin: 8px 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts .ready strong {
+  color: var(--blue);
+}
+
+.facts .missing strong {
+  color: var(--red);
+}
+
+.score {
+  position: relative;
+  height: 14px;
+  margin: 12px 0 28px;
+  border: 1px solid var(--navy);
+}
+
+.score-fill {
+  width: 0;
+  height: 100%;
+  background: var(--blue);
+}
+
+.score-mark {
+  position: absolute;
+  top: -5px;
+  padding: 26px 0 0 4px;
+  border-left: 2px solid var(--red);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 10px;
+}
+
+.sim-label {
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  color: var(--magenta);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.sound-grid,
+.face-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sound {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+  text-align: left;
+}
+
+.sound-state {
+  font-weight: 400;
+}
+
+.temporary {
+  color: #8a5c00;
+}
+
+.sound.active .temporary,
+.sound:hover .temporary {
+  color: inherit;
+}
+
+.face-choice {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.face-choice:hover {
+  border-color: var(--blue);
+}
+
+.face-choice canvas {
+  width: 72px;
+  height: 72px;
+}
+
+.stack {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin .field input,
+.admin .field textarea,
+.admin select {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 8px;
+  border: 1px solid var(--navy);
+  border-radius: 0;
+  background: white;
+  font: inherit;
+}
+
+.admin .inline-actions {
+  flex-wrap: wrap;
+}
+
+.admin .inline-actions select {
+  width: auto;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.memory-row,
+.turn-row {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.memory-row .inline-actions {
+  margin-top: 6px;
+}
+
+.admin .memory-text {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.admin .memory-meta {
+  font-size: 10px;
+}
+
+.turn-row summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  cursor: pointer;
+}
+
+.turn-row time {
+  font-family: var(--font-mono);
+}
+
+.turn-row .ignored {
+  color: var(--red);
+}
+
+.latency {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.latency caption {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+}
+
+.latency th,
+.latency td {
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+.latency th:first-child {
+  font-weight: 400;
+  text-align: left;
+}
+
+.admin .danger-text:not(:hover) {
+  color: var(--red);
+}

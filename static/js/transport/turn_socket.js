@@ -2,6 +2,8 @@ export class TurnSocketClient {
   constructor(handlers) {
     this.handlers = handlers;
     this.socket = null;
+    // The latest turn given to start(), for the test page.
+    this.turn = null;
     this.generation = 0;
     this.connectTimer = null;
     this.messageChain = Promise.resolve();
@@ -10,6 +12,7 @@ export class TurnSocketClient {
 
   start(turn) {
     this.abort();
+    this.turn = turn;
     this._connect(turn, 0);
   }
 
@@ -106,7 +109,9 @@ export class TurnSocketClient {
             : null,
           await_commit: Boolean(turn.awaitCommit && turn.audio),
           initiative: turn.initiative || null,
-          expressions: true
+          expressions: true,
+          // Test page only: debug, respond_to, simulated, remember_simulated.
+          ...turn.testFields
         })
       );
       if (turn.audio) socket.send(turn.audio);
@@ -214,6 +219,9 @@ export class TurnSocketClient {
         break;
       case 'tts_error':
         this.handlers.onError?.('tts_error', message.message);
+        break;
+      case 'turn_info':
+        this.handlers.onTurnInfo?.(message);
         break;
       case 'vision_request':
         await this.handlers.onVisionRequest?.(message);

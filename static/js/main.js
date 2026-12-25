@@ -11,6 +11,7 @@ import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { openSession } from './state/session.js';
 import { ConversationStore, PromptStore } from './state/store.js';
+import { openTestLink } from './state/test_link.js';
 import {
   microphoneGate,
   shouldAbortForSpeechStart
@@ -83,7 +84,23 @@ const camera = new CameraManager({
 });
 export const face = createFace({ playback, camera });
 
-const turnSocket = new TurnSocketClient({
+const testLink = openTestLink({
+  profile: session.profile,
+  capture,
+  playback,
+  face,
+  view,
+  prompts,
+  promptKey: session.storageKey('tutor_system_prompt_v1'),
+  state: () => ({
+    active: sessionActive,
+    paused: micPaused,
+    enrolling: voiceSamplesLeft > 0
+  }),
+  activeTurn: () => turnSocket.turn
+});
+
+const turnSocket = new TurnSocketClient(testLink.watch({
   shouldRetry: () => retryAllowed,
   onRetry: () => {
     view.setStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
@@ -257,7 +274,7 @@ const turnSocket = new TurnSocketClient({
     }
     refreshSessionUI();
   }
-});
+}));
 
 // Streamed tokens can arrive faster than the display refreshes; render the
 // accumulated reply once per animation frame instead of once per token.
@@ -813,6 +830,7 @@ async function toggleVoiceEnrollment() {
   abortActiveTurn();
   interruptPlayback();
   resetVad();
+  testLink.stopSimulation();
   voiceSamplesLeft = VOICE_SAMPLES;
   view.setVoiceEnrolling(true);
   promptVoiceSample('Ở chỗ yên tĩnh. ');
@@ -999,7 +1017,7 @@ function turnRequest({
   initiative = null
 }) {
   const currentLiveContext = freshLiveVisualContext();
-  return {
+  return testLink.prepare({
     inputMode,
     text,
     history: conversation.history,
@@ -1016,7 +1034,7 @@ function turnRequest({
     recentVisualAgeMs: recentVisualAgeMs(),
     awaitCommit,
     initiative
-  };
+  });
 }
 
 function recentVisualAgeMs() {
