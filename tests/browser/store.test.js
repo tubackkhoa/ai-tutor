@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import {
   ConversationStore,
-  PromptStore
+  INTERRUPTED_MARK,
+  PromptStore,
+  UNANSWERED_MARK
 } from '../../static/js/state/store.js';
 
 class MemoryStorage {
@@ -62,4 +64,44 @@ test('conversation store keeps only the most recent complete turns', () => {
     { role: 'user', content: 'q5' },
     { role: 'assistant', content: 'a5' }
   ]);
+});
+
+test('an interrupted reply is stored as far as it was heard', () => {
+  const store = new ConversationStore();
+  store.appendInterrupted('Kể chuyện đi', 'Ngày xưa có');
+  store.appendInterrupted('Thôi hát đi', '');
+
+  assert.deepEqual(store.history, [
+    { role: 'user', content: 'Kể chuyện đi' },
+    { role: 'assistant', content: `Ngày xưa có ${INTERRUPTED_MARK}` },
+    { role: 'user', content: 'Thôi hát đi' },
+    { role: 'assistant', content: UNANSWERED_MARK }
+  ]);
+});
+
+test('an interrupted reply replaces its whole version', () => {
+  const store = new ConversationStore();
+  store.appendTurn('a', 'b');
+  store.appendTurn('Kể chuyện đi', 'Ngày xưa có một con mèo.');
+  const before = store.history;
+
+  const preview = store.interruptedHistory('Kể chuyện đi', 'Ngày xưa', {
+    replaceLast: true
+  });
+  assert.equal(store.history, before);
+  assert.equal(before.length, 4);
+
+  store.appendInterrupted('Kể chuyện đi', 'Ngày xưa', { replaceLast: true });
+  assert.deepEqual(store.history, preview);
+  assert.equal(store.history.length, 4);
+  assert.equal(store.history[3].content, `Ngày xưa ${INTERRUPTED_MARK}`);
+});
+
+test('interrupted replies respect the history limit and need user words', () => {
+  const store = new ConversationStore({ maxMessages: 4 });
+  for (let i = 0; i < 4; i++) store.appendInterrupted(`q${i}`, 'x');
+  assert.equal(store.history.length, 4);
+  assert.equal(store.history[0].content, 'q2');
+  store.appendInterrupted('', 'x');
+  assert.equal(store.history.length, 4);
 });

@@ -1,3 +1,5 @@
+// With barge-in on the microphone is never closed; the echo guard only serves
+// sessions that wait for DORA to finish.
 export function microphoneGate({
   isProcessingTurn,
   hasPendingVision,
@@ -8,12 +10,12 @@ export function microphoneGate({
   const visualWaitCanBeInterrupted = Boolean(
     isProcessingTurn && hasPendingVision
   );
-  const blocked = Boolean(
-    echoBlocked ||
-    (isAISpeaking && !bargeInEnabled) ||
-    (isProcessingTurn && !visualWaitCanBeInterrupted)
-  );
-  return { blocked, visualWaitCanBeInterrupted };
+  const busy =
+    isAISpeaking || (isProcessingTurn && !visualWaitCanBeInterrupted);
+  return {
+    blocked: Boolean(!bargeInEnabled && (echoBlocked || busy)),
+    visualWaitCanBeInterrupted
+  };
 }
 
 export function shouldAbortForSpeechStart({

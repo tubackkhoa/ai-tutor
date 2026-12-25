@@ -3,6 +3,9 @@
 // after ten exchanges and wasted upload bandwidth on the kiosk.
 export const MAX_HISTORY_MESSAGES = 12;
 
+export const INTERRUPTED_MARK = '… (bị ngắt lời)';
+export const UNANSWERED_MARK = '(chưa kịp trả lời)';
+
 export class ConversationStore {
   constructor({
     storage = null,
@@ -29,6 +32,27 @@ export class ConversationStore {
     if (this.history.length > this.maxMessages) {
       this.history.splice(0, this.history.length - this.maxMessages);
     }
+  }
+
+  // The history as it stands if the current reply ends here. DORA must not
+  // believe she said what nobody heard. replaceLast: the turn was already
+  // stored with its whole reply.
+  interruptedHistory(userText, heardText, { replaceLast = false } = {}) {
+    const history = replaceLast ? this.history.slice(0, -2) : [...this.history];
+    if (userText) {
+      history.push(
+        { role: 'user', content: userText },
+        {
+          role: 'assistant',
+          content: heardText ? `${heardText} ${INTERRUPTED_MARK}` : UNANSWERED_MARK
+        }
+      );
+    }
+    return history.slice(-this.maxMessages);
+  }
+
+  appendInterrupted(userText, heardText, options) {
+    this.history = this.interruptedHistory(userText, heardText, options);
   }
 
   clear() {

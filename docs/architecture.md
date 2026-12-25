@@ -413,6 +413,26 @@ Added without changing the above:
   pieces when it would not be synthesized before the queued audio ends
   (`application/tts_pacing.py`). Event order and PCM framing are unchanged.
 
+## Interrupting DORA
+
+Anyone can speak over DORA while she speaks or thinks. The browser pauses
+first and decides later:
+
+- `static/js/state/barge_in.js` holds the reply (`AudioContext.suspend()` in
+  `audio/playback.js`) after 160 ms of sound; the active turn stays alive.
+- `static/js/transport/turn_pair.js` sends the new utterance on a second
+  `/ws/turn` socket. Its first `transcript` promotes that socket and drops the
+  old turn. `empty_transcript` without a reason, an error, a too short sound, or
+  6 s without an answer lets the reply go on from the same sample.
+  `empty_transcript` with a reason (`not_owner`) drops the reply in silence.
+- History keeps only the part of a dropped reply that was heard, marked as
+  interrupted; the interrupting turn is already sent with that history.
+- A second utterance sent before the first has a transcript is joined to it, so
+  neither is lost.
+- `static/js/state/stop_request.js`: an interruption that only asks for silence
+  ends the reply without a new one.
+- Turning barge-in off restores the closed microphone and the echo guard.
+
 ## Vision And Privacy
 
 - Camera and microphone require explicit user actions.

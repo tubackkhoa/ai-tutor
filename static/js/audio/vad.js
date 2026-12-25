@@ -7,8 +7,9 @@ import {
 export const VAD_DEFAULTS = Object.freeze({
   preRollMs: 350,
   minSpeechStartMs: 160,
-  // A cough or speaker echo must not cut the companion off mid-reply.
-  bargeInMinSpeechMs: 320,
+  // Interrupting only pauses the reply, which a cough gets back, so it can
+  // start as early as a normal turn.
+  bargeInMinSpeechMs: 160,
   minUtteranceMs: 350,
   maxUtteranceMs: 45000,
   // After this much silence the utterance so far is sent for early speech
