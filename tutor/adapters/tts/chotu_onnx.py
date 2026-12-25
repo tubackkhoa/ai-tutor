@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -32,9 +33,13 @@ from tutor.adapters.tts.chotu_g2p import (
     region_of,
     to_ids,
 )
+from tutor.adapters.tts.chotu_styles import apply_gain, feeds_for, with_controls
 from tutor.domain.language import detect_language
 from tutor.domain.speech_text import clean_for_tts
 from tutor.ports.errors import ProviderUnavailableError
+from tutor.ports.tts import VoiceStyle
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 24_000
 VOICE_DIM = 224
@@ -48,7 +53,7 @@ CHUNK_GROWTH = 8
 _SENTENCE = re.compile(r"[^.!?…\n]+[.!?…]*")
 _SPOKEN = re.compile(r"[^\W_]")
 
-SessionFactory = Callable[[Path, int], Any]
+SessionFactory = Callable[[Path | bytes, int], Any]
 Phonemizer = Callable[[str], str]
 
 
@@ -63,6 +68,7 @@ class ChotuOnnxTTS:
         vocab_path: Path | None = None,
         threads: int = 1,
         english_accent: EnglishAccent | None = None,
+        styles: bool = False,
         session_factory: SessionFactory | None = None,
         vietnamese: Phonemizer | None = None,
         english: Phonemizer | None = None,
@@ -71,6 +77,9 @@ class ChotuOnnxTTS:
         self._voice_path = voice_path
         self._vocab_path = vocab_path or model_path.with_name("vocab.json")
         self._threads = threads
+        self._styles = styles
+        # The graph's own prosody constants, once it is loaded with styles.
+        self._prosody: Mapping[str, float] | None = None
         self._session_factory = session_factory or _create_session
         region = region_of(voice_path.stem)
         self._vietnamese = vietnamese or (
@@ -95,12 +104,18 @@ class ChotuOnnxTTS:
     def sample_rate(self) -> int:
         return SAMPLE_RATE
 
+    @property
+    def speaks_styles(self) -> bool:
+        return self._styles
+
     def warmup(self) -> None:
         self._load()
         # First phonemizer call loads its language data.
         self._synthesize(self._phoneme_ids("Xin chào."))
 
-    async def stream_pcm16(self, text: str) -> AsyncIterator[bytes]:
+    async def stream_pcm16(
+        self, text: str, *, style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> AsyncIterator[bytes]:
         text = clean_for_tts(text)
         if not text:
             return
@@ -111,7 +126,7 @@ class ChotuOnnxTTS:
             if len(ids) <= 2:
                 continue
             # A sentence takes milliseconds; barge-in stops between sentences.
-            chunks = await asyncio.to_thread(self._synthesize, ids)
+            chunks = await asyncio.to_thread(self._synthesize, ids, style)
             for chunk in chunks:
                 if chunk:
                     yield chunk
@@ -122,9 +137,17 @@ class ChotuOnnxTTS:
         assert phonemize is not None
         return to_ids(phonemize(sentence), self._loaded_vocab())
 
-    def _synthesize(self, ids: list[int]) -> list[bytes]:
+    def _synthesize(
+        self, ids: list[int], style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> list[bytes]:
         session, voice = self._load()
-        return [_to_pcm16(audio) for audio in stream_chunks(session, ids, voice)]
+        if self._prosody is None:
+            style = VoiceStyle.NORMAL
+        controls = feeds_for(style, self._prosody or {})
+        return [
+            _to_pcm16(apply_gain(audio, style))
+            for audio in stream_chunks(session, ids, voice, controls)
+        ]
 
     def _loaded_vocab(self) -> Mapping[str, int]:
         self._load()
@@ -142,11 +165,28 @@ class ChotuOnnxTTS:
                         raise ProviderUnavailableError(
                             f"Missing Chotu-TTS model {self._model_path}"
                         )
-                    self._session = self._session_factory(
-                        self._model_path, self._threads
-                    )
+                    self._session = self._create_session()
         assert self._voice is not None
         return self._session, self._voice
+
+    def _create_session(self) -> Any:
+        if self._styles:
+            reason = "no prosody constants"
+            styled = with_controls(self._model_path.read_bytes())
+            if styled is not None:
+                model, prosody = styled
+                try:
+                    session = self._session_factory(model, self._threads)
+                except Exception as exc:  # noqa: BLE001 - the plain graph still speaks
+                    reason = type(exc).__name__
+                else:
+                    self._prosody = prosody
+                    return session
+            self._styles = False
+            logger.warning(
+                "DORA speaks in one style: %s (%s).", self._model_path.name, reason
+            )
+        return self._session_factory(self._model_path, self._threads)
 
 
 def split_sentences(text: str) -> list[str]:
@@ -158,9 +198,15 @@ def split_sentences(text: str) -> list[str]:
 
 
 def stream_chunks(
-    session: Any, ids: list[int], voice: np.ndarray
+    session: Any,
+    ids: list[int],
+    voice: np.ndarray,
+    controls: Mapping[str, np.ndarray] | None = None,
 ) -> Iterator[np.ndarray]:
-    """Run the streaming graph over ``ids``; fresh state for every call."""
+    """Run the streaming graph over ``ids``; fresh state for every call.
+
+    ``controls`` replace constants of the graph for this call.
+    """
     inputs = list(session.get_inputs())
     outputs = [output.name for output in session.get_outputs()]
     states = {
@@ -182,6 +228,7 @@ def stream_chunks(
                 "voice_vec": voice,
                 "commit_len": np.array([commit], dtype=np.int64),
                 **states,
+                **(controls or {}),
             },
         )
         produced = dict(zip(outputs[1:], result[1:], strict=True))
@@ -214,14 +261,19 @@ def _read_assets(
     return {str(k): int(v) for k, v in vocab.items()}, voice.reshape(1, VOICE_DIM)
 
 
-def _create_session(model_path: Path, threads: int) -> Any:
+def _create_session(model: Path | bytes, threads: int) -> Any:
     import onnxruntime as ort
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
+    if isinstance(model, bytes):
+        # It warns that the prosody inputs are not constants, which is the point.
+        options.log_severity_level = 3
     return ort.InferenceSession(
-        str(model_path), options, providers=["CPUExecutionProvider"]
+        model if isinstance(model, bytes) else str(model),
+        options,
+        providers=["CPUExecutionProvider"],
     )
 
 

@@ -235,3 +235,48 @@ test('without a voice model loudness alone interrupts', () => {
   }
   assert.equal(bargeIn, true);
 });
+
+// Runs [ms, level, speech] steps in 10 ms frames; returns what was sent.
+function hear(vad, steps) {
+  const sent = [];
+  let elapsed = 0;
+  for (const [ms, level, speech] of steps) {
+    for (let t = 0; t < ms; t += 10) {
+      const result = vad.processFrame(frame(level), 16000, { ...options, speech });
+      elapsed += 10;
+      if (result.utteranceReady) sent.push(elapsed);
+    }
+  }
+  return sent;
+}
+
+test('a dog that goes on barking no longer holds the utterance open', () => {
+  const sent = hear(new VadDetector(), [
+    [500, 0.001, false],
+    [2000, 0.1, true],
+    [5000, 0.08, false]
+  ]);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0] <= 2500 + options.silenceMs);
+  // Without the voice model it stays as it was.
+  assert.deepEqual(
+    hear(new VadDetector(), [[500, 0.001], [2000, 0.1], [1500, 0.08], [1500, 0.1]]),
+    []
+  );
+});
+
+test('a voice hardly louder than a fan still makes a turn, the fan alone none', () => {
+  const vad = new VadDetector();
+  assert.deepEqual(hear(vad, [[500, 0.001, false], [8000, 0.05, false]]), []);
+  assert.equal(vad.loudRoom, true);
+  assert.equal(hear(vad, [[1500, 0.055, true], [3000, 0.05, false]]).length, 1);
+});
+
+test('in a quiet room the model cannot make DORA miss a soft voice', () => {
+  const sent = hear(new VadDetector(), [
+    [500, 0.001, false],
+    [1500, 0.05, false],
+    [1500, 0.001, false]
+  ]);
+  assert.equal(sent.length, 1);
+});

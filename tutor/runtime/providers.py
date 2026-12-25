@@ -193,6 +193,7 @@ def _build_chotu_tts(
         settings.tts_chotu_model,
         settings.tts_chotu_voice,
         threads=settings.tts_chotu_threads,
+        styles=settings.tts_styles,
         english_accent=None if english == "code-switch" else english,  # type: ignore[arg-type]
     )
     return chotu, settings.tts_chotu_languages

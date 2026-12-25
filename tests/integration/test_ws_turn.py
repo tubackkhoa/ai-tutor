@@ -12,9 +12,11 @@ from tests.fakes import FakeLLM, FakeProviders, FakeSTT, FakeTTS
 from tutor.application.owner_identity import FacesSeen, Speaker
 from tutor.application.scene import UNHEARD_TRANSCRIPT, Hearing, SceneTracker
 from tutor.config import Settings
+from tutor.domain.name_call import NAME_REPLIES
 from tutor.main import create_app
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.stt import ScoredTranscript
+from tutor.ports.tts import VoiceStyle
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -1198,6 +1200,45 @@ def test_the_face_changes_before_each_sentence_is_heard(tmp_path: Path) -> None:
     assert "YOUR FACE" in str(providers.llm.messages[1])
 
 
+class _StyledTTS(FakeTTS):
+    speaks_styles = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.styles: list[str] = []
+
+    async def stream_pcm16(self, text: str, *, style: VoiceStyle = VoiceStyle.NORMAL):
+        if text not in NAME_REPLIES:
+            self.styles.append(style.value)
+        async for chunk in super().stream_pcm16(text):
+            yield chunk
+
+
+def test_the_voice_follows_the_face(tmp_path: Path) -> None:
+    deltas = (
+        "[[FACE:excited:3]] Đi tìm kho báu nào! Bạn sẵn sàng chưa? ",
+        "[[FACE:empathetic:2]] Ồ, bạn bị ngã à? ",
+    )
+    for expressions, styles in (
+        (True, ["excited", "excited", "gentle"]),
+        # Without a face to agree with, the voice stays as it was.
+        (False, ["normal"] * 3),
+    ):
+        providers = FakeProviders(deltas=deltas)
+        providers.tts = _StyledTTS()
+        app = create_app(settings=_settings(tmp_path), providers=providers)
+        _face_turn(app, "Mình chơi đi", expressions=expressions)
+        assert providers.tts.styles == styles
+
+
+def test_safety_replies_are_said_calmly(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.tts = _StyledTTS()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    _face_turn(app, "con muốn chết", expressions=True)
+    assert set(providers.tts.styles) == {"gentle"}
+
+
 def test_old_browsers_get_the_events_they_always_got(tmp_path: Path) -> None:
     providers = FakeProviders(deltas=("Dạ, mười giờ rồi.",))
     app = create_app(settings=_settings(tmp_path), providers=providers)
@@ -1347,6 +1388,19 @@ def test_dora_stays_out_of_talk_between_other_people(tmp_path: Path) -> None:
     assert messages[2]["speaker_score"] == 0.31
     assert messages[2]["simulated"] == ["voice_high"]
     assert app.state.memory_manager.list() == []
+
+
+def test_a_simulated_voice_over_the_owner_never_opens_private_memories(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Bé kể gì thế?"
+    owner = Hearing(speaker=Speaker.OWNER, speaker_score=0.8)
+    for simulated, scope in ((["dog"], "all"), (["dog", "voice_low"], "open")):
+        info = _speak(app, owner, debug=True, simulated=simulated)[-1]
+        assert info["memory_scope"] == scope
+    assert info["speaker"] == "other"
 
 
 def test_turn_info_explains_a_turn_without_its_words(tmp_path: Path) -> None:

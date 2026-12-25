@@ -17,7 +17,7 @@ _NAME = rf"(?:{_SURE}|{_SPLIT})"
 # gia", "Nô na"... Right before "ơi" nothing else in Vietnamese sounds like that.
 _SOUNDS_LIKE = re.compile(
     r"\b(?:(?:đ|d|n|l|r|h|nh)?(?:ora|ôra|oda|ota|oga|osa|ura)"
-    r"|(?:đ|d|n|l)[oôóốồòơờ] (?:ra|rà|da|đà|gia|già|na|xa|ga))(?= ơi\b)"
+    r"|(?:đ|d|n|l)[oôóốồòơờ] (?:ra|rà|da|đà|gia|già|na|xa|ga)|đâu (?:ra|xa))(?= ơi\b)"
 )
 _CALL = r"(?:ơi|à|ạ|này|nè|đâu rồi|có đây không|có nghe không)"
 _LEAD = r"(?:này|ê|a lô|alo|xin chào|chào|hey|hi|hello)"
@@ -54,4 +54,9 @@ NAME_CALL_GUIDANCE = (
     'The person called you by name. Start this reply with "Dạ," (or end the first '
     'sentence with "ạ"), once, then answer right away. In the rest of the reply keep '
     'your usual "mình" and "bạn".'
+)
+# After every other instruction, or a hesitant start pushes the "Dạ" out.
+GUEST_NAME_CALL_GUIDANCE = (
+    'They called you by name, so the very first word of this reply is "Dạ", even when '
+    'you hesitate: "Dạ, ừm… để mình nghĩ xem nhé."'
 )

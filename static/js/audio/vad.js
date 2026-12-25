@@ -20,7 +20,16 @@ export const VAD_DEFAULTS = Object.freeze({
   prefetchMinGainMs: 200,
   // Speech dips between words; sound that never dips for this long is
   // background noise, whatever its level.
-  steadyNoiseMs: 2000
+  steadyNoiseMs: 2000,
+  // A background louder than this makes loudness a poor judge of speech; the
+  // voice model decides there when it can.
+  loudRoomRms: 0.015,
+  // Quieter than any speech.
+  soundRms: 0.008,
+  // The voice model still says "voice" for this long after the last one.
+  speechHoldMs: 384,
+  // Loud for this long without any voice: barking, birds, a machine.
+  voicelessMs: 3000
 });
 
 export class VadDetector {
@@ -28,6 +37,8 @@ export class VadDetector {
     this.options = { ...VAD_DEFAULTS, ...options };
     this.noiseFloor = 0.006;
     this.smoothedRms = 0;
+    this.lastRms = null;
+    this.quietMs = Infinity;
     this.reset();
   }
 
@@ -45,8 +56,22 @@ export class VadDetector {
     this.recentLevelsMs = 0;
     this.utteranceFloor = 0;
     this.utterancePeak = 0;
+    this.voiceHeard = false;
   }
 
+  // Something to hear now or a moment ago, a voice or not.
+  get hearsSound() {
+    return this.state === 'speaking' || this.loudRoom || this.quietMs < 1000;
+  }
+
+  get loudRoom() {
+    return (
+      Math.max(this.noiseFloor, this.utteranceFloor) > this.options.loudRoomRms
+    );
+  }
+
+  // options.speech: true for a voice, false for none, null or absent when the
+  // voice model cannot tell.
   processFrame(rawFrame, sampleRate, options) {
     if (!rawFrame?.length) {
       return { ignored: true, level: 0, speaking: false };
@@ -60,6 +85,8 @@ export class VadDetector {
     const chunkMs = (chunk.length / 16000) * 1000;
     const rms = this._rms(chunk);
     this.smoothedRms = this.smoothedRms * 0.65 + rms * 0.35;
+    this.lastRms = rms;
+    this.quietMs = rms > this.options.soundRms ? 0 : this.quietMs + chunkMs;
     const level = Math.min(
       100,
       Math.round((this.smoothedRms / 0.14) * 100)
@@ -69,9 +96,18 @@ export class VadDetector {
       return { ignored: true, level, speaking: false };
     }
 
-    const { startThreshold, continueThreshold } = this._thresholds(
+    let { startThreshold, continueThreshold } = this._thresholds(
       options.sensitivity
     );
+    if (options.speech === false) {
+      if (this.loudRoom) startThreshold = Infinity;
+      // Once the model knew this voice, its "none" ends the utterance even
+      // while a dog goes on barking.
+      if (this.loudRoom || this.voiceHeard) continueThreshold = Infinity;
+    } else if (options.speech && this.loudRoom) {
+      startThreshold = 0;
+      continueThreshold = 0;
+    }
 
     if (this.state === 'listening') {
       return this._processListening(
@@ -86,7 +122,7 @@ export class VadDetector {
       chunk,
       chunkMs,
       continueThreshold,
-      options.silenceMs
+      options
     );
   }
 
@@ -153,7 +189,8 @@ export class VadDetector {
     return { level: this._level(), speaking: false };
   }
 
-  _processSpeaking(chunk, chunkMs, continueThreshold, silenceMs) {
+  _processSpeaking(chunk, chunkMs, continueThreshold, { silenceMs, speech }) {
+    if (speech) this.voiceHeard = true;
     this.utteranceChunks.push(chunk);
     this.totalUtteranceMs += chunkMs;
     this._trackSteadyNoise(chunkMs);
@@ -168,11 +205,23 @@ export class VadDetector {
         prefetchCancelled = true;
       }
     } else {
+      if (this.silenceDurationMs === 0 && continueThreshold === Infinity) {
+        this.silenceDurationMs = this.options.speechHoldMs;
+      }
       this.silenceDurationMs += chunkMs;
       if (this._shouldPrefetch(silenceMs)) {
         this.prefetchPending = true;
         prefetch = encodeWav16k(mergeFloat32Chunks(this.utteranceChunks));
       }
+    }
+
+    if (
+      speech === false &&
+      !this.voiceHeard &&
+      this.totalUtteranceMs >= this.options.voicelessMs
+    ) {
+      this._dropNoise();
+      return { level: this._level(), speaking: false, speechDiscarded: true };
     }
 
     if (
@@ -186,7 +235,9 @@ export class VadDetector {
         this.noiseFloor = this.utteranceFloor;
       }
       // Nothing ever rose above that noise: nobody spoke.
-      const onlyNoise = this.utterancePeak < this.utteranceFloor * 1.35;
+      const onlyNoise =
+        !this.voiceHeard &&
+        this.utterancePeak < this.utteranceFloor * 1.35;
       const utteranceReady = onlyNoise ? null : this.commit();
       if (onlyNoise) this.reset();
       return {
@@ -204,6 +255,20 @@ export class VadDetector {
     if (prefetch) result.prefetch = prefetch;
     if (prefetchCancelled) result.prefetchCancelled = true;
     return result;
+  }
+
+  // Back to listening, with the last moments kept in case a word just began.
+  _dropNoise() {
+    const kept = [];
+    let keptMs = 0;
+    while (this.utteranceChunks.length && keptMs < this.options.preRollMs) {
+      const chunk = this.utteranceChunks.pop();
+      kept.unshift(chunk);
+      keptMs += (chunk.length / 16000) * 1000;
+    }
+    this.reset();
+    this.preRollChunks = kept;
+    this.preRollMs = keptMs;
   }
 
   _shouldPrefetch(silenceMs) {
@@ -237,7 +302,7 @@ export class VadDetector {
     // In a loud room a voice is only somewhat louder than the background, so
     // the usual margins would never let it through.
     const floor = Math.max(this.noiseFloor, this.utteranceFloor);
-    const loudRoom = floor > 0.015;
+    const loudRoom = floor > this.options.loudRoomRms;
     return {
       startThreshold: Math.max(baseMinRms, this.noiseFloor * (loudRoom ? 1.6 : 2.6)),
       continueThreshold: Math.max(baseMinRms * 0.65, floor * (loudRoom ? 1.35 : 1.8))

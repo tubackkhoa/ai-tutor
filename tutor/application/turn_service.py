@@ -38,7 +38,7 @@ from tutor.application.events import (
     VisualInputRequested,
 )
 from tutor.application.expression_tags import ExpressionTagFilter
-from tutor.application.owner_identity import Mood
+from tutor.application.owner_identity import Mood, Speaker
 from tutor.application.scene import (
     UNHEARD_REPLY_SECONDS,
     UNHEARD_TRANSCRIPT,
@@ -53,6 +53,7 @@ from tutor.application.vision_orchestrator import (
     VisualInputResolution,
     resolve_visual_images,
 )
+from tutor.application.voice_style import style_for
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
 from tutor.domain.child_safety import SafetyAction, SafetyAssessment
@@ -65,6 +66,7 @@ from tutor.domain.expression import (
 )
 from tutor.domain.language import SupportedLanguage
 from tutor.domain.name_call import (
+    GUEST_NAME_CALL_GUIDANCE,
     NAME_CALL_GUIDANCE,
     NAME_REPLIES,
     NameCall,
@@ -86,7 +88,7 @@ from tutor.domain.transcript_gate import assess_transcript
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.stt import ScoredTranscript, SpeechToText
-from tutor.ports.tts import StreamingTextToSpeech
+from tutor.ports.tts import StreamingTextToSpeech, VoiceStyle
 
 logger = logging.getLogger(__name__)
 
@@ -382,6 +384,9 @@ class TurnService:
                     can_ask = False
 
                 faces_note = await self._recognize_faces(config, images)
+                closing_guidance = ADDRESSED_GUIDANCE if may_ignore else None
+                if call.called and scope is MemoryScope.OPEN:
+                    closing_guidance = GUEST_NAME_CALL_GUIDANCE
                 prepared = await self._conversation.prepare(
                     user_text,
                     config,
@@ -403,7 +408,7 @@ class TurnService:
                     allow_visual_request=can_ask,
                     allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
-                    closing_guidance=ADDRESSED_GUIDANCE if may_ignore else None,
+                    closing_guidance=closing_guidance,
                 )
                 timing.mark("llm_start")
                 llm_stream = _DeltaStream(
@@ -643,6 +648,10 @@ class TurnService:
                 confidence=confidence,
                 listened_ms=round((time.monotonic() - started) * 1000),
             )
+            if any(source.startswith("voice_") for source in config.simulated):
+                # The test page played somebody else's voice; mixed with the
+                # owner's own it can still sound like the owner.
+                hearing = replace(hearing, speaker=Speaker.OTHER)
 
         supplemental_text = (config.text or "").strip()
         text = "\n".join(
@@ -797,6 +806,7 @@ class TurnService:
         # The rest of a sentence the pacer split, spoken before the next one.
         carry = ""
         cue: ExpressionCue | None = None
+        style = VoiceStyle.NORMAL
         faces_shown = 0
         bytes_per_second = 2 * max(sample_rate, 1)
 
@@ -815,13 +825,16 @@ class TurnService:
                     sentence = clean_for_tts(queued.text)
                     # A sentence with nothing to say hands its face to the next.
                     cue = queued.cue or cue
+                    # Untagged sentences go on in the last one's feeling.
+                    if queued.cue is not None:
+                        style = style_for(queued.cue.id)
                     spoke_any = True
                     if not sentence:
                         continue
 
                 piece, carry = pacer.next_piece(sentence)
                 synthesis_started = time.monotonic()
-                async for chunk in self._speech.stream_pcm16(piece):
+                async for chunk in self._speech.stream_pcm16(piece, style):
                     if cancel_event.is_set():
                         break
                     if not chunk:

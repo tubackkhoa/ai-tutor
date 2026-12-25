@@ -95,6 +95,8 @@ class Settings:
     # Phonemes for all-English sentences: en-us (clearest), en-gb, or
     # code-switch (the Vietnamese phonemizer's English words).
     tts_chotu_english: str = "en-us"
+    # The voice follows the face: pitch, speed and loudness (Chotu only).
+    tts_styles: bool = True
     tts_clone_profile: Path | None = None
     tts_clone_threads: int = 2
     tts_clone_steps: int = 16
@@ -368,6 +370,7 @@ class Settings:
                 "TTS_CHOTU_ENGLISH",
                 ("en-us", "en-gb", "code-switch"),
             ),
+            tts_styles=_normalize_bool(source.get("TTS_STYLES", "true"), "TTS_STYLES"),
             tts_clone_profile=_resolve_path(
                 root,
                 source.get("TTS_CLONE_PROFILE", "data/voice/clone_profile.json"),

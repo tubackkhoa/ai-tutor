@@ -96,6 +96,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── memory_manager.py
 │   │   ├── text_stream.py
 │   │   ├── turn_service.py
+│   │   ├── voice_style.py
 │   │   └── vision_orchestrator.py
 │   ├── orchestration/
 │   │   ├── agent.py
@@ -126,7 +127,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── adapters/
 │   │   ├── audio/pyav.py
 │   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
-│   │   ├── tts/{chotu_onnx,chotu_g2p,pipecat_piper,vieneu_clone,routed}.py
+│   │   ├── tts/{chotu_onnx,chotu_g2p,chotu_styles,pipecat_piper,vieneu_clone,routed}.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   ├── mcp/{client,config}.py
 │   │   └── memory/{hashing,onnx_sentence,unigram_tokenizer,sqlite}.py
@@ -150,6 +151,12 @@ class StreamingTextToSpeech(Protocol):
     sample_rate: int
     def warmup(self) -> None: ...
     def stream_pcm16(self, text: str) -> AsyncIterator[bytes]: ...
+
+class StyledTextToSpeech(StreamingTextToSpeech, Protocol):  # optional
+    speaks_styles: bool
+    def stream_pcm16(
+        self, text: str, *, style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> AsyncIterator[bytes]: ...
 ```
 
 STT and TTS are asynchronous at the port boundary. `TurnService` no longer
@@ -240,6 +247,39 @@ sentences (2026-12-24). English is the weak side: the voice was fine-tuned on
 Vietnamese conversation. `TTS_CHOTU_LANGUAGES=vi` keeps English on Piper.
 Missing files log a warning and keep Piper, which stays downloaded as the
 fallback.
+
+### Voice Styles
+
+`TTS_STYLES=true` (the default) lets the voice carry the feeling the face shows.
+`application/voice_style.py` maps the expression of a sentence to one of six
+styles; sentences without a tag go on in the last one, as the prompt tells the
+model. There is no tired, bored, pained or sad style: caring faces are spoken
+gently, and safety turns can only be normal, gentle or serious. Fixed sentences
+(`CannedSpeech`) and browsers without a face always get the normal voice.
+
+`speak()` in `ports/tts.py` passes `style` only to engines with
+`speaks_styles`; Piper and the cloned voice speak as before. In Chotu,
+`adapters/tts/chotu_styles.py` turns three constants of the graph (mean and
+spread of log f0, bias of log duration) into inputs when the file is loaded;
+the file on disk is not changed. The vocoder renders the new pitch itself, so
+there is no time stretching, extra delay or seam, and the normal style is
+identical to the unstyled voice to the last bit. Loudness is a gain with a soft
+knee. An export without these constants logs a warning and keeps one style.
+
+| Style | Pitch | Pitch range | Length | Loudness | WER vi | Speaker cosine |
+|-------|-------|-------------|--------|----------|--------|----------------|
+| normal | 115 Hz | x1.00 | x1.00 | 0 dB | 1.9% | 0.77 |
+| happy | +1.5 st | x1.14 | x0.96 | +1.3 dB | 1.9% | 0.75 |
+| excited | +2.5 st | x1.19 | x0.91 | +2.4 dB | 1.9% | 0.72 |
+| curious | +1.0 st | x1.26 | x1.03 | +0.2 dB | 0.8% | 0.76 |
+| gentle | +0.3 st | x1.02 | x1.10 | -2.5 dB | 2.7% | 0.77 |
+| serious | -1.2 st | x0.95 | x1.06 | +0.3 dB | 2.3% | 0.76 |
+
+Measured 2026-12-25 on 30 Vietnamese sentences (263 words) with Gipformer and
+CAM++; the cosine compares different sentences with the normal voice (Piper's
+Vietnamese voice: 0.24). First audio changes by at most 1.5 ms (median, 120
+sentences) and CPU stays near 8 ms per second of audio. Whether listeners
+recognise the styles has not been tested.
 
 ### Optional Cloned Voice
 
@@ -450,6 +490,17 @@ In the browser `state/session.js` reads `GET /api/auth/me` before the page start
 adds the profile to the `localStorage` keys, and opens `/login` when a request or a
 socket fails because the session ended.
 
+## Noisy Rooms
+
+- `static/js/audio/vad.js` starts and ends utterances by loudness in a quiet room. In a
+  loud one (steady noise above 0.015 RMS) the voice model decides instead, and once it
+  has recognised a voice, its "no voice" ends the utterance even while a dog barks on.
+  Sound without any voice is dropped after 3 s. A TV as loud as the speaker still fails.
+- `state/noise_level.js` averages the room without voices. After 20 s above index 5
+  DORA speaks 3 dB louder, and returns after 20 s of calm; `audio/playback.js` ramps
+  over 2 s and bends peaks instead of clipping them.
+- A turn with a simulated voice is never the owner's, even when the two are mixed.
+
 ## Test Page
 
 `/admin` (`static/admin.html`, `static/js/admin/`) exists only with
@@ -534,7 +585,8 @@ first and decides later:
   ends the reply without a new one.
 - `static/js/audio/speech_gate.js` keeps barks, birds and fans from pausing her:
   the sound must also score at least 0.5 in three 32 ms windows in a row of a
-  Silero model, run in a worker and only while there is a reply to interrupt.
+  Silero model, run in a worker while there is a reply to interrupt or anything to
+  hear at all.
   Until the model is loaded, or if it fails or falls behind, loudness decides
   alone. A sneeze, a crying child or a talking TV is a voice and still pauses.
 - Turning barge-in off restores the closed microphone and the echo guard.
