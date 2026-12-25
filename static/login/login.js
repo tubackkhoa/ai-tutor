@@ -3,12 +3,12 @@
 const NO_ANSWER = 'Chưa kết nối được với DORA. Bạn kiểm tra mạng rồi thử lại nhé.';
 
 // null when signed in, otherwise a message to show.
-export async function signIn({ profile, password, fetchImpl = fetch }) {
+export async function signIn({ fetchImpl = fetch, ...fields }) {
   try {
     const response = await fetchImpl('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, password })
+      body: JSON.stringify(fields)
     });
     if (response.ok) return null;
     const { detail } = await response.json().catch(() => ({}));
@@ -41,8 +41,8 @@ function start() {
     button.disabled = true;
     message.textContent = 'Đang mở cửa...';
     const problem = await signIn({
-      profile: profile.value.trim(),
-      password: password.value
+      ...Object.fromEntries(new FormData(form)),
+      profile: profile.value.trim()
     });
     if (!problem) {
       location.replace('/');

@@ -32,6 +32,10 @@ _SALT_BYTES = 16
 MAX_FAILURES_PER_CLIENT = 5
 MAX_FAILURES_TOTAL = 30
 FAILURE_WINDOW_SECONDS = 300.0
+# Voice and face share these counters but stop earlier, so that they can never
+# use up the attempts someone needs to get in with the password.
+MAX_FACE_FAILURES_PER_CLIENT = 3
+MAX_FACE_FAILURES_TOTAL = 20
 
 
 class WrongLoginError(Exception):
@@ -147,7 +151,13 @@ class LoginLimiter:
         self._clock = clock
         self._attempts: list[tuple[float, tuple[str, str]]] = []
 
-    def admit(self, key: tuple[str, str]) -> None:
+    def admit(
+        self,
+        key: tuple[str, str],
+        *,
+        per_client: int = MAX_FAILURES_PER_CLIENT,
+        total: int = MAX_FAILURES_TOTAL,
+    ) -> None:
         now = self._clock()
         self._attempts = [
             attempt
@@ -156,16 +166,24 @@ class LoginLimiter:
         ]
         mine = [at for at, owner in self._attempts if owner == key]
         blocking = None
-        if len(self._attempts) >= MAX_FAILURES_TOTAL:
-            blocking = self._attempts[0][0]
-        if len(mine) >= MAX_FAILURES_PER_CLIENT:
-            blocking = max(blocking or mine[0], mine[0])
+        # Free again once enough of the oldest attempts have left the window.
+        if len(self._attempts) >= total:
+            blocking = self._attempts[-total][0]
+        if len(mine) >= per_client:
+            blocking = max(blocking or mine[-per_client], mine[-per_client])
         if blocking is not None:
             raise TooManyAttemptsError(blocking + FAILURE_WINDOW_SECONDS - now)
         self._attempts.append((now, key))
 
     def forgive(self, key: tuple[str, str]) -> None:
         self._attempts = [attempt for attempt in self._attempts if attempt[1] != key]
+
+    def withdraw(self, key: tuple[str, str]) -> None:
+        """Take back the latest attempt only; earlier failures still count."""
+        for index in range(len(self._attempts) - 1, -1, -1):
+            if self._attempts[index][1] == key:
+                del self._attempts[index]
+                return
 
 
 class AccessControl:
@@ -190,7 +208,7 @@ class AccessControl:
         """A session token. Unknown profiles cost the same time as wrong passwords."""
         key = (client, profile_id)
         self._limiter.admit(key)
-        account = self._account(profile_id)
+        account = self.account(profile_id)
         async with self._hashing:
             matches = await asyncio.to_thread(
                 verify_password,
@@ -200,13 +218,29 @@ class AccessControl:
         if account is None or not matches:
             raise WrongLoginError
         self._limiter.forgive(key)
-        return self._sessions.issue(account.id, _stamp(account))
+        return self.open_session(account)
+
+    def open_session(self, account: Account) -> str:
+        """Only for someone who has just proven to be this person."""
+        return self._sessions.issue(account.id, self.stamp(account))
+
+    def admit_face(self, profile_id: str, *, client: str) -> None:
+        self._limiter.admit(
+            (client, profile_id),
+            per_client=MAX_FACE_FAILURES_PER_CLIENT,
+            total=MAX_FACE_FAILURES_TOTAL,
+        )
+
+    def withdraw(self, profile_id: str, *, client: str) -> None:
+        self._limiter.withdraw((client, profile_id))
 
     def account_for(self, token: str | None) -> Account | None:
         """The live account behind a session token."""
         session = self._sessions.read(token)
-        account = self._account(session.profile_id) if session else None
-        if account is None or not hmac.compare_digest(_stamp(account), session.stamp):
+        account = self.account(session.profile_id) if session else None
+        if account is None or not hmac.compare_digest(
+            self.stamp(account), session.stamp
+        ):
             return None
         return account
 
@@ -215,12 +249,13 @@ class AccessControl:
         if session is not None:
             self._sessions.revoke(session)
 
-    def _account(self, profile_id: str) -> Account | None:
+    def account(self, profile_id: str) -> Account | None:
         return self._accounts.get(profile_id) if valid_account_id(profile_id) else None
 
-
-def _stamp(account: Account) -> str:
-    return hashlib.sha256(account.password_hash.encode()).hexdigest()[:16]
+    @staticmethod
+    def stamp(account: Account) -> str:
+        """Changes with the password, without revealing anything about it."""
+        return hashlib.sha256(account.password_hash.encode()).hexdigest()[:16]
 
 
 def _b64(data: bytes) -> str:

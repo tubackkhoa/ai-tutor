@@ -25,6 +25,9 @@ class FaceReading:
     embedding: Embedding
     # Probability of each basic expression ("happy", "sad", ...), if known.
     expressions: Mapping[str, float] = field(default_factory=dict)
+    # Nose position between the eyes, in distances between the eyes: 0 facing the
+    # camera, positive with the head turned to its own left (unmirrored picture).
+    turn: float = 0.0
 
 
 class VoiceEmbedder(Protocol):

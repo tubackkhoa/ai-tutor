@@ -49,7 +49,7 @@ class JsonAccountRepository:
             }
         }
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        partial = _write_private(self._path, text.encode())
+        partial = write_private(self._path, text.encode())
         os.replace(partial, self._path)
 
     def _load(self) -> dict[str, Account]:
@@ -70,7 +70,7 @@ class JsonAccountRepository:
 def load_or_create_session_key(path: Path) -> bytes:
     """32 random bytes made on first start; deleting the file logs everyone out."""
     if not path.exists():
-        partial = _write_private(path, secrets.token_bytes(SESSION_KEY_BYTES))
+        partial = write_private(path, secrets.token_bytes(SESSION_KEY_BYTES))
         try:
             # Unlike a rename, a link never replaces a key another process made.
             with suppress(FileExistsError):
@@ -93,7 +93,7 @@ def make_private_dir(path: Path) -> None:
         os.chmod(folder, 0o700)
 
 
-def _write_private(target: Path, data: bytes) -> Path:
+def write_private(target: Path, data: bytes) -> Path:
     """Write next to ``target`` with mode 0600 (mkstemp's own)."""
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(
