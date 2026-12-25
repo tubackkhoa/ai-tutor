@@ -60,6 +60,15 @@ def test_chotu_speaks_every_language_when_its_files_exist(tmp_path: Path) -> Non
     assert tts.sample_rate == 24_000
 
 
+def test_voice_styles_can_be_turned_off(tmp_path: Path) -> None:
+    _chotu_files(tmp_path)
+    for env, speaks_styles in (({}, True), ({"TTS_STYLES": "false"}, False)):
+        settings = Settings.from_env(root=tmp_path, env=env)
+        tts = build_local_providers(settings).tts
+        assert isinstance(tts, ChotuOnnxTTS)
+        assert tts.speaks_styles is speaks_styles
+
+
 def test_chotu_shares_replies_with_piper_for_its_unlisted_languages(
     tmp_path: Path,
 ) -> None:

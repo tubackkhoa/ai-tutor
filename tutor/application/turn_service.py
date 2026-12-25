@@ -53,6 +53,7 @@ from tutor.application.vision_orchestrator import (
     VisualInputResolution,
     resolve_visual_images,
 )
+from tutor.application.voice_style import style_for
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
 from tutor.domain.child_safety import SafetyAction, SafetyAssessment
@@ -86,7 +87,7 @@ from tutor.domain.transcript_gate import assess_transcript
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.stt import ScoredTranscript, SpeechToText
-from tutor.ports.tts import StreamingTextToSpeech
+from tutor.ports.tts import StreamingTextToSpeech, VoiceStyle
 
 logger = logging.getLogger(__name__)
 
@@ -801,6 +802,7 @@ class TurnService:
         # The rest of a sentence the pacer split, spoken before the next one.
         carry = ""
         cue: ExpressionCue | None = None
+        style = VoiceStyle.NORMAL
         faces_shown = 0
         bytes_per_second = 2 * max(sample_rate, 1)
 
@@ -819,13 +821,16 @@ class TurnService:
                     sentence = clean_for_tts(queued.text)
                     # A sentence with nothing to say hands its face to the next.
                     cue = queued.cue or cue
+                    # Untagged sentences go on in the last one's feeling.
+                    if queued.cue is not None:
+                        style = style_for(queued.cue.id)
                     spoke_any = True
                     if not sentence:
                         continue
 
                 piece, carry = pacer.next_piece(sentence)
                 synthesis_started = time.monotonic()
-                async for chunk in self._speech.stream_pcm16(piece):
+                async for chunk in self._speech.stream_pcm16(piece, style):
                     if cancel_event.is_set():
                         break
                     if not chunk:

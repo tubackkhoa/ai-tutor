@@ -15,7 +15,7 @@ import numpy as np
 
 from tutor.domain.language import SupportedLanguage, detect_language
 from tutor.domain.speech_text import clean_for_tts
-from tutor.ports.tts import StreamingTextToSpeech
+from tutor.ports.tts import StreamingTextToSpeech, VoiceStyle, speak
 
 
 class LanguageRoutedTTS:
@@ -39,28 +39,34 @@ class LanguageRoutedTTS:
     def sample_rate(self) -> int:
         return self._fallback.sample_rate
 
+    @property
+    def speaks_styles(self) -> bool:
+        return bool(getattr(self._clone, "speaks_styles", False))
+
     def warmup(self) -> None:
         self._fallback.warmup()
         self._clone.warmup()
 
-    async def stream_pcm16(self, text: str) -> AsyncIterator[bytes]:
+    async def stream_pcm16(
+        self, text: str, *, style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> AsyncIterator[bytes]:
         cleaned = clean_for_tts(text)
         if not cleaned:
             return
         if detect_language(cleaned) not in self._clone_languages:
-            async for chunk in self._fallback.stream_pcm16(cleaned):
+            async for chunk in speak(self._fallback, cleaned, style):
                 yield chunk
             return
 
         source_rate = self._clone.sample_rate
         target_rate = self.sample_rate
         if source_rate == target_rate:
-            async for chunk in self._clone.stream_pcm16(cleaned):
+            async for chunk in speak(self._clone, cleaned, style):
                 yield chunk
             return
 
         resampler = PCM16Resampler(source_rate, target_rate)
-        async for chunk in self._clone.stream_pcm16(cleaned):
+        async for chunk in speak(self._clone, cleaned, style):
             converted = resampler.feed(chunk)
             if converted:
                 yield converted
