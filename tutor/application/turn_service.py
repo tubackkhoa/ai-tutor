@@ -7,8 +7,9 @@ import re
 import tempfile
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -17,6 +18,7 @@ from tutor.application.behavior_orchestrator import (
     TurnBehavior,
     model_visual_plan,
 )
+from tutor.application.canned_speech import CannedSpeech
 from tutor.application.conversation_orchestrator import (
     ConversationOrchestrator,
     PreparedConversation,
@@ -24,6 +26,8 @@ from tutor.application.conversation_orchestrator import (
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
+    ExpressionShown,
+    NameCalled,
     TextDelta,
     TextDone,
     Transcript,
@@ -32,6 +36,7 @@ from tutor.application.events import (
     TurnError,
     VisualInputRequested,
 )
+from tutor.application.expression_tags import ExpressionTagFilter
 from tutor.application.owner_identity import Mood
 from tutor.application.scene import (
     UNHEARD_REPLY_SECONDS,
@@ -49,8 +54,21 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
-from tutor.domain.child_safety import SafetyAssessment
+from tutor.domain.child_safety import SafetyAction, SafetyAssessment
+from tutor.domain.expression import (
+    FROM_SCREEN_EXPRESSION,
+    MAX_CUES,
+    MODEL_EXPRESSIONS,
+    SAFETY_EXPRESSIONS,
+    ExpressionCue,
+)
 from tutor.domain.language import SupportedLanguage
+from tutor.domain.name_call import (
+    NAME_CALL_GUIDANCE,
+    NAME_REPLIES,
+    NameCall,
+    detect_name_call,
+)
 from tutor.domain.prompts import (
     INITIATIVE_USER_TEXT,
     SILENT_MARKER,
@@ -76,6 +94,11 @@ VisualResolver = Callable[
 ]
 # model_used for replies DORA's safety flow wrote without the language model.
 SAFETY_REPLY_MODEL = "dora-safety"
+NAME_REPLY_MODEL = "dora-name-call"
+# Called by name again and again: after this many answers only the face reacts.
+NAME_CALLS_ANSWERED = 3
+NAME_CALL_WINDOW_SECONDS = 20.0
+MAX_NAME_CALL_CONVERSATIONS = 64
 
 
 class SafetyAssessor(Protocol):
@@ -104,6 +127,7 @@ class TurnService:
         transcript_min_confidence: Mapping[str, float] | None = None,
         scene: SceneTracker | None = None,
         owner_only: bool = False,
+        speech: CannedSpeech | None = None,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -118,6 +142,9 @@ class TurnService:
         self._transcript_min_confidence = transcript_min_confidence
         self._scene = scene or SceneTracker()
         self._owner_only = owner_only
+        # Shared between profiles so the fixed sentences are synthesized once.
+        self._speech = speech or CannedSpeech(tts, ())
+        self._name_calls: OrderedDict[str, _NameCalls] = OrderedDict()
 
     async def stream(
         self,
@@ -140,7 +167,7 @@ class TurnService:
         cancel_event = asyncio.Event()
         # Set once audio starts, TTS goes idle, or the TTS task ends.
         tts_started = asyncio.Event()
-        sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        sentence_queue: asyncio.Queue[SpeechPart | None] = asyncio.Queue()
         event_queue: asyncio.Queue[object] = asyncio.Queue()
         tasks: list[asyncio.Task[None]] = []
         llm_stream: _DeltaStream | None = None
@@ -169,8 +196,20 @@ class TurnService:
 
             previous_user_text = _previous_user_text(config)
             safety = None
+            call = NameCall()
             if config.initiative is None:
                 yield Transcript(user_text)
+                if not unheard:
+                    call = detect_name_call(user_text)
+                if call.called and config.expressions:
+                    yield NameCalled(only_name=call.only_name)
+            if call.only_name:
+                # Only the name, so there is nothing to assess and no model to ask.
+                name_reply = self._name_reply(config.conversation_id)
+                if name_reply is None:
+                    yield EmptyTranscript("nothing_to_say")
+                    return
+            elif config.initiative is None:
                 safety = await self._assess_safety(user_text, previous_user_text)
             else:
                 self._scene.asked_about(config.conversation_id, Mood(config.initiative))
@@ -205,15 +244,22 @@ class TurnService:
                     False,
                 )
                 guidance = initiative_guidance(config.initiative)
+            elif call.called:
+                guidance = "\n\n".join(
+                    part for part in (guidance, NAME_CALL_GUIDANCE) if part
+                )
             model_requested = False
             fixed_reply = turn_behavior.safety.reply
+            fixed_model = SAFETY_REPLY_MODEL
+            if call.only_name:
+                fixed_reply, fixed_model = name_reply, NAME_REPLY_MODEL
             scene_guidance = self._scene.guidance(
                 config.conversation_id, hearing, unheard=unheard
             )
             # A stranger neither hears the owner's memories nor adds to them.
             private = hearing.stranger or unheard
             # What a face showed is not something the owner said: never a memory.
-            forgettable = private or config.initiative is not None
+            forgettable = private or config.initiative is not None or call.only_name
 
             while fixed_reply is None:
                 if pending_plan is not None:
@@ -290,7 +336,7 @@ class TurnService:
                 prepared = PreparedConversation(
                     messages=[],
                     images=(),
-                    model_name=SAFETY_REPLY_MODEL,
+                    model_name=fixed_model,
                     language=turn_behavior.decision.response_language,
                 )
                 llm_stream = _DeltaStream(_sentences(fixed_reply))
@@ -317,6 +363,9 @@ class TurnService:
                             allow_memory=(
                                 turn_behavior.decision.memory_storage_allowed
                                 and not forgettable
+                            ),
+                            faces=_faces_for(
+                                config, turn_behavior, call, unheard=unheard
                             ),
                         ),
                         sentence_queue,
@@ -357,6 +406,20 @@ class TurnService:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if llm_stream is not None:
                 await llm_stream.aclose()
+
+    def _name_reply(self, conversation_id: str) -> str | None:
+        """The next "Dạ" for a bare call; None when called again and again."""
+        calls = self._name_calls.setdefault(conversation_id, _NameCalls())
+        self._name_calls.move_to_end(conversation_id)
+        while len(self._name_calls) > MAX_NAME_CALL_CONVERSATIONS:
+            self._name_calls.popitem(last=False)
+        now = time.monotonic()
+        calls.at = [at for at in calls.at if now - at < NAME_CALL_WINDOW_SECONDS]
+        calls.at.append(now)
+        if len(calls.at) > NAME_CALLS_ANSWERED:
+            return None
+        calls.answered += 1
+        return NAME_REPLIES[(calls.answered - 1) % len(NAME_REPLIES)]
 
     async def _recognize_faces(
         self, config: TurnConfig, images: tuple[ImageAttachment, ...]
@@ -503,23 +566,38 @@ class TurnService:
         prepared,
         turn_behavior: TurnBehavior,
         llm_reply: _LlmReply,
-        sentence_queue: asyncio.Queue[str | None],
+        sentence_queue: asyncio.Queue[SpeechPart | None],
         event_queue: asyncio.Queue[object],
         cancel_event: asyncio.Event,
         tts_started: asyncio.Event,
     ) -> None:
         splitter = SentenceTTSSplitter()
+        tags = ExpressionTagFilter(llm_reply.faces.allowed)
+        next_cue = llm_reply.faces.default
         reply_parts: list[str] = []
         queued_sentences = 0
 
         async def queue_sentence(sentence: str) -> None:
-            nonlocal queued_sentences
+            nonlocal queued_sentences, next_cue
+            await sentence_queue.put(SpeechPart(sentence, next_cue, queued_sentences))
+            next_cue = None
             queued_sentences += 1
-            await sentence_queue.put(sentence)
 
         async def emit(text: str) -> None:
-            if not text:
-                return
+            await emit_parts(tags.feed(text))
+
+        async def emit_parts(parts: list[str | ExpressionCue]) -> None:
+            nonlocal next_cue
+            for part in parts:
+                if isinstance(part, ExpressionCue):
+                    # What came before the tag is spoken with the earlier face.
+                    for sentence in splitter.flush():
+                        await queue_sentence(sentence)
+                    next_cue = part
+                else:
+                    await emit_text(part)
+
+        async def emit_text(text: str) -> None:
             reply_parts.append(text)
             await event_queue.put(TextDelta(text))
             for sentence in splitter.feed(text):
@@ -532,6 +610,7 @@ class TurnService:
                     break
                 await emit(llm_reply.look.feed(delta).text)
             await emit(llm_reply.look.flush())
+            await emit_parts(tags.flush())
 
             for sentence in splitter.flush():
                 await queue_sentence(sentence)
@@ -584,7 +663,7 @@ class TurnService:
 
     async def _consume_tts_events(
         self,
-        sentence_queue: asyncio.Queue[str | None],
+        sentence_queue: asyncio.Queue[SpeechPart | None],
         event_queue: asyncio.Queue[object],
         cancel_event: asyncio.Event,
         sample_rate: int,
@@ -595,6 +674,8 @@ class TurnService:
         pacer = SpeechPacer()
         # The rest of a sentence the pacer split, spoken before the next one.
         carry = ""
+        cue: ExpressionCue | None = None
+        faces_shown = 0
         bytes_per_second = 2 * max(sample_rate, 1)
 
         try:
@@ -609,18 +690,26 @@ class TurnService:
                     queued = await sentence_queue.get()
                     if queued is None or cancel_event.is_set():
                         break
-                    sentence = clean_for_tts(queued)
+                    sentence = clean_for_tts(queued.text)
+                    # A sentence with nothing to say hands its face to the next.
+                    cue = queued.cue or cue
                     spoke_any = True
                     if not sentence:
                         continue
 
                 piece, carry = pacer.next_piece(sentence)
                 synthesis_started = time.monotonic()
-                async for chunk in self._tts.stream_pcm16(piece):
+                async for chunk in self._speech.stream_pcm16(piece):
                     if cancel_event.is_set():
                         break
                     if not chunk:
                         continue
+                    if cue is not None and faces_shown < MAX_CUES:
+                        faces_shown += 1
+                        await event_queue.put(
+                            ExpressionShown(cue.id, cue.intensity, queued.index)
+                        )
+                    cue = None
                     if not started:
                         started = True
                         await event_queue.put(TtsStarted(sample_rate))
@@ -699,6 +788,53 @@ class _DeltaStream:
         await asyncio.gather(self._task, return_exceptions=True)
 
 
+@dataclass(slots=True)
+class _NameCalls:
+    at: list[float] = field(default_factory=list)
+    answered: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechPart:
+    """One sentence for TTS with the face it carries, if it changes the face."""
+
+    text: str
+    cue: ExpressionCue | None
+    index: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Faces:
+    # What the model may choose; empty for browsers without a face.
+    allowed: frozenset[str] = frozenset()
+    # The first sentence's face when the model chose none.
+    default: ExpressionCue | None = None
+
+
+def _faces_for(
+    config: TurnConfig, turn_behavior: TurnBehavior, call: NameCall, *, unheard: bool
+) -> _Faces:
+    if not config.expressions:
+        return _Faces()
+    decision = turn_behavior.decision
+    safety_turn = decision.safety_flagged or decision.mode is BehaviorMode.SAFETY
+    if call.only_name:
+        name = "obedient"
+    elif turn_behavior.safety.reply is not None:
+        supporting = turn_behavior.safety.action is SafetyAction.SUPPORT
+        name = "concerned" if supporting else "serious"
+    elif unheard:
+        name = "confused"
+    elif config.initiative is not None:
+        name = "smile" if config.initiative == "laughing" else "concerned"
+    else:
+        name = FROM_SCREEN_EXPRESSION.get(decision.screen_expression.value, "neutral")
+    return _Faces(
+        allowed=SAFETY_EXPRESSIONS if safety_turn else frozenset(MODEL_EXPRESSIONS),
+        default=ExpressionCue(name),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _LlmReply:
     stream: _DeltaStream
@@ -706,6 +842,7 @@ class _LlmReply:
     opening: str
     model_requested_visual: bool
     allow_memory: bool
+    faces: _Faces
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")

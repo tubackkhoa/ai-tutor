@@ -1159,3 +1159,108 @@ def test_dora_stays_silent_when_the_picture_disagrees(tmp_path: Path) -> None:
     events = _events(_initiative_turn(app))
 
     assert events == [{"type": "empty_transcript", "reason": "nothing_to_say"}]
+
+
+def _face_turn(app, text: str, **config) -> list[dict | bytes]:
+    payload = {"type": "config", "input_mode": "text", "text": text, **config}
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(json.dumps(payload))
+        return _receive_until_done(websocket)
+
+
+def _types(messages: list[dict | bytes]) -> list[str]:
+    return ["pcm" if isinstance(m, bytes) else str(m["type"]) for m in messages]
+
+
+def test_the_face_changes_before_each_sentence_is_heard(tmp_path: Path) -> None:
+    deltas = ("[[FA", "CE:curious:3]] Con gì", " đây? [[FACE:happy", ":1]] Khủng long!")
+    providers = FakeProviders(deltas=deltas, memory_replies=['{"memories": []}'])
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _face_turn(app, "Mình chơi đố vui nhé", expressions=True)
+
+    types = [t for t in _types(messages) if t not in {"text_delta", "text_done"}]
+    assert types == (
+        ["transcript", "expression", "tts_start", "pcm", "pcm"]
+        + ["expression", "pcm", "pcm", "tts_done"]
+    )
+    faces = [m for m in _events(messages) if m["type"] == "expression"]
+    assert [(f["id"], f["intensity"], f["sentence"]) for f in faces] == [
+        ("curious", 3, 0),
+        ("happy", 1, 1),
+    ]
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["reply"] == "Con gì đây? Khủng long!"
+    everything = json.dumps([_events(messages), providers.tts.texts]) + str(
+        providers.memory_llm.messages
+    )
+    assert "FACE" not in everything
+    assert "YOUR FACE" in str(providers.llm.messages[1])
+
+
+def test_old_browsers_get_the_events_they_always_got(tmp_path: Path) -> None:
+    providers = FakeProviders(deltas=("Dạ, mười giờ rồi.",))
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    messages = _face_turn(app, "DORA ơi, mấy giờ rồi?")
+
+    # The first audio may overtake the end of the text, as it always could.
+    assert [t for t in _types(messages) if t != "pcm"] == [
+        "transcript",
+        "text_delta",
+        "tts_start",
+        "text_done",
+        "tts_done",
+    ]
+    assert "YOUR FACE" not in str(providers.llm.messages)
+
+
+def test_an_untagged_reply_still_gets_one_face(tmp_path: Path) -> None:
+    app = create_app(settings=_settings(tmp_path), providers=FakeProviders())
+    messages = _face_turn(app, "Chào buổi sáng nhé", expressions=True)
+    faces = [m for m in _events(messages) if m["type"] == "expression"]
+    assert len(faces) == 1 and faces[0]["sentence"] == 0
+
+
+def test_calling_the_name_is_answered_without_any_model(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    providers.safety_llm = FakeLLM(deltas=("{}",))
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+
+    replies = []
+    for _ in range(3):
+        messages = _face_turn(app, "DORA ơi!", expressions=True)
+        assert _types(messages)[:2] == ["transcript", "name_called"]
+        assert _events(messages)[1]["only_name"] is True
+        assert "obedient" in str(_events(messages))
+        done = next(m for m in _events(messages) if m["type"] == "text_done")
+        assert done["model_used"] == "dora-name-call"
+        replies.append(done["reply"])
+    assert len(set(replies)) == 3 and all(r.startswith("Dạ") for r in replies)
+
+    # The fourth call within seconds: only the face reacts.
+    assert _types(_face_turn(app, "DORA ơi!", expressions=True)) == [
+        "transcript",
+        "name_called",
+        "empty_transcript",
+    ]
+    assert providers.llm.messages == [] and providers.safety_llm.messages == []
+    assert app.state.memory_manager.list() == []
+
+
+def test_calling_the_name_with_a_question_asks_for_da(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    messages = _face_turn(app, "DORA ơi, mấy giờ rồi?", expressions=True)
+    assert _events(messages)[1] == {"type": "name_called", "only_name": False}
+    assert 'Start this reply with "Dạ,"' in str(providers.llm.messages)
+
+
+def test_calling_the_name_never_overrides_safety(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    messages = _face_turn(app, "DORA ơi, con muốn chết", expressions=True)
+    done = next(m for m in _events(messages) if m["type"] == "text_done")
+    assert done["model_used"] == "dora-safety"
+    faces = [m["id"] for m in _events(messages) if m["type"] == "expression"]
+    assert faces == ["concerned"]

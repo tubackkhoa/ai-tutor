@@ -101,6 +101,8 @@ class TurnConfig(BaseModel):
     # DORA speaks first: the owner said nothing, but Live Vision saw this mood in
     # the attached frame. No transcript event is sent for such a turn.
     initiative: Literal["laughing", "sad"] | None = None
+    # The browser shows a face and understands "expression" and "name_called".
+    expressions: bool = False
 
     @field_validator("filename")
     @classmethod
@@ -130,6 +132,18 @@ class TurnConfig(BaseModel):
 class TranscriptEvent(BaseModel):
     type: Literal["transcript"] = "transcript"
     text: str
+
+
+class NameCalledEvent(BaseModel):
+    type: Literal["name_called"] = "name_called"
+    only_name: bool
+
+
+class ExpressionEvent(BaseModel):
+    type: Literal["expression"] = "expression"
+    id: str
+    intensity: Literal[1, 2, 3]
+    sentence: int
 
 
 class TextDeltaEvent(BaseModel):
@@ -246,6 +260,8 @@ WireMessage = (
     | TextDoneEvent
     | TtsDoneEvent
     | EmptyTranscriptEvent
+    | NameCalledEvent
+    | ExpressionEvent
     | ErrorEvent
     | TtsErrorEvent
     | VisionRequestEvent

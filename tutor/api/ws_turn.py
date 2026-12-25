@@ -10,6 +10,8 @@ from pydantic import ValidationError
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
+    ExpressionShown,
+    NameCalled,
     TextDelta,
     TextDone,
     Transcript,
@@ -22,6 +24,8 @@ from tutor.application.vision_orchestrator import VisualInputResolution
 from tutor.contracts.ws_turn import (
     EmptyTranscriptEvent,
     ErrorEvent,
+    ExpressionEvent,
+    NameCalledEvent,
     TextDeltaEvent,
     TextDoneEvent,
     TranscriptEvent,
@@ -148,6 +152,8 @@ async def _receive_commit(websocket: WebSocket) -> bool:
 def _wire_payload(
     event: (
         Transcript
+        | NameCalled
+        | ExpressionShown
         | TextDelta
         | TtsStarted
         | TextDone
@@ -159,6 +165,12 @@ def _wire_payload(
 ) -> dict[str, object]:
     if isinstance(event, Transcript):
         return TranscriptEvent(text=event.text).model_dump()
+    if isinstance(event, NameCalled):
+        return NameCalledEvent(only_name=event.only_name).model_dump()
+    if isinstance(event, ExpressionShown):
+        return ExpressionEvent(
+            id=event.id, intensity=event.intensity, sentence=event.sentence
+        ).model_dump()
     if isinstance(event, TextDelta):
         return TextDeltaEvent(delta=event.delta).model_dump()
     if isinstance(event, TtsStarted):

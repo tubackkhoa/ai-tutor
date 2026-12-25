@@ -9,6 +9,7 @@ from functools import partial
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
+from tutor.domain.expression import FACE_PROMPT
 from tutor.domain.messages import build_messages
 from tutor.domain.prompts import (
     VISION_RESPONSE_GUIDANCE,
@@ -77,6 +78,10 @@ class ConversationOrchestrator:
             system_prompt=config.system_prompt,
             history_limit=self._history_limit,
         )
+
+        if config.expressions:
+            # Constant text right after the system prompt, so providers can cache it.
+            messages.insert(1, {"role": "system", "content": FACE_PROMPT})
 
         memory_context = (
             await asyncio.to_thread(

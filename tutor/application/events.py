@@ -8,6 +8,21 @@ class Transcript:
 
 
 @dataclass(frozen=True, slots=True)
+class NameCalled:
+    # The person said DORA's name and nothing else.
+    only_name: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExpressionShown:
+    """The face for a sentence; comes before that sentence's first audio."""
+
+    id: str
+    intensity: int
+    sentence: int
+
+
+@dataclass(frozen=True, slots=True)
 class TextDelta:
     delta: str
 
@@ -64,6 +79,8 @@ class TurnError:
 
 TurnEvent = (
     Transcript
+    | NameCalled
+    | ExpressionShown
     | TextDelta
     | TtsStarted
     | AudioChunk
