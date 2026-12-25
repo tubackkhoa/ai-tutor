@@ -25,10 +25,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tutor.adapters.memory.hashing import HashingEmbeddingProvider  # noqa: E402
-from tutor.adapters.memory.sqlite import SQLiteMemoryRepository  # noqa: E402
-from tutor.application import memory_manager  # noqa: E402
-from tutor.ports.memory import EmbeddingProvider, MemoryRecord  # noqa: E402
+from tutor.adapters.memory.hashing import HashingEmbeddingProvider
+from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.application import memory_manager
+from tutor.ports.memory import EmbeddingProvider, MemoryRecord
 
 FIXTURE = ROOT / "tests" / "fixtures" / "memory_eval_vi.json"
 LIMIT = 5
@@ -48,7 +48,7 @@ def half_of(number: int, question: dict) -> str:
 def fixed_clock(now: datetime) -> Iterator[None]:
     class Clock(datetime):
         @classmethod
-        def now(cls, tz=None):  # noqa: ANN001, ANN206
+        def now(cls, tz=None):
             return now.astimezone(tz)
 
     real = memory_manager.datetime
