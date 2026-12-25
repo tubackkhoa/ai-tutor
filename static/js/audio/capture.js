@@ -18,9 +18,15 @@ export class MicrophoneCapture {
     this.context = null;
     this.stream = null;
     this.source = null;
+    // The microphone passes voiceGate, then inputBus; the test page adds its
+    // simulated sounds to inputBus. Both have gain 1 otherwise.
+    this.voiceGate = null;
+    this.inputBus = null;
     this.workletNode = null;
     this.scriptNode = null;
     this.gainNode = null;
+    this.onStarted = null;
+    this.onStopping = null;
   }
 
   async start() {
@@ -56,16 +62,36 @@ export class MicrophoneCapture {
     this.source = this.context.createMediaStreamSource(this.stream);
     this.gainNode = this.context.createGain();
     this.gainNode.gain.value = 0;
+    this.voiceGate = this.context.createGain();
+    this.inputBus = this.context.createGain();
+    this.source.connect(this.voiceGate);
+    this.voiceGate.connect(this.inputBus);
 
     if (!(await this._attachWorklet())) {
       this._attachScriptProcessor();
     }
+    this.onStarted?.();
+  }
+
+  /** Mix a node of this capture's context into what DORA hears. */
+  attachSim(node) {
+    node.connect(this.inputBus);
+  }
+
+  /** Send the microphone, and only the microphone, through a node. */
+  insertVoiceEffect(node) {
+    this.voiceGate.disconnect();
+    this.voiceGate.connect(node);
+    node.connect(this.inputBus);
   }
 
   stop() {
+    if (this.context) this.onStopping?.();
     this.workletNode?.disconnect();
     this.scriptNode?.disconnect();
     this.gainNode?.disconnect();
+    this.inputBus?.disconnect();
+    this.voiceGate?.disconnect();
     this.source?.disconnect();
     this.stream?.getTracks().forEach((track) => track.stop());
     this.context?.close().catch(() => {});
@@ -73,6 +99,8 @@ export class MicrophoneCapture {
     this.context = null;
     this.stream = null;
     this.source = null;
+    this.voiceGate = null;
+    this.inputBus = null;
     this.workletNode = null;
     this.scriptNode = null;
     this.gainNode = null;
@@ -109,7 +137,7 @@ export class MicrophoneCapture {
       this.workletNode.port.onmessage = (event) => {
         this.onFrame(event.data, this.context.sampleRate);
       };
-      this.source.connect(this.workletNode);
+      this.inputBus.connect(this.workletNode);
       this.workletNode.connect(this.gainNode);
       this.gainNode.connect(this.context.destination);
       return true;
@@ -125,7 +153,7 @@ export class MicrophoneCapture {
       const input = event.inputBuffer.getChannelData(0);
       this.onFrame(new Float32Array(input), this.context.sampleRate);
     };
-    this.source.connect(this.scriptNode);
+    this.inputBus.connect(this.scriptNode);
     this.scriptNode.connect(this.gainNode);
     this.gainNode.connect(this.context.destination);
   }
