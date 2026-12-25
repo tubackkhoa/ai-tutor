@@ -130,6 +130,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
   silent when the picture disagrees; nothing of it is remembered.
 - With an enrolled voice, other speakers get `reason: not_owner` and no LLM call.
 - Steady background noise alone never becomes a turn (browser VAD).
+- A loud sound that is no voice does not pause the reply; without the voice
+  model loudness alone still does (`speech_gate.test.js`, `vad.test.js`).
 
 ### History And Configuration
 

@@ -1,5 +1,6 @@
 import { MicrophoneCapture, microphoneErrorMessage } from './audio/capture.js';
 import { PcmPlayback } from './audio/playback.js';
+import { SpeechGate } from './audio/speech_gate.js';
 import { VadDetector } from './audio/vad.js';
 import { joinWav16k } from './audio/wav.js';
 import { CameraManager, cameraErrorMessage } from './camera/manager.js';
@@ -40,6 +41,7 @@ const prompts = new PromptStore({
   key: session.storageKey('tutor_system_prompt_v1')
 });
 const vad = new VadDetector();
+const speechGate = new SpeechGate();
 const memoryClient = new MemoryClient();
 const identityClient = new IdentityClient();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
@@ -683,6 +685,7 @@ async function startSession() {
 
   try {
     await capture.start();
+    speechGate.start();
     sessionActive = true;
     micPaused = false;
     face.sessionOpened();
@@ -713,6 +716,7 @@ function stopSession() {
   endReply();
   playback.stop(true);
   capture.stop();
+  speechGate.stop();
   resetVad();
   face.sessionClosed();
   view.setStatus('Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
@@ -739,11 +743,18 @@ function processMicFrame(rawFrame, sampleRate) {
     echoBlocked: now < echoGuardUntil
   });
 
+  // Listened to only while there is a reply to interrupt: a noise at any other
+  // time costs nothing, and the model costs a small device something.
+  const busy = replyInProgress();
+  if (busy) speechGate.feed(rawFrame, sampleRate);
+  else speechGate.reset();
+
   const result = vad.processFrame(rawFrame, sampleRate, {
     sensitivity: view.sensitivitySlider.value,
     silenceMs: Number(view.silenceSlider.value),
-    isAISpeaking: replyInProgress(),
+    isAISpeaking: busy,
     allowBargeIn: view.bargeInToggle.checked,
+    speech: speechGate.speech,
     blocked: gate.blocked
   });
 
@@ -767,7 +778,11 @@ function processMicFrame(rawFrame, sampleRate) {
 
   // Checked on every frame, not only the first: a reply can also begin while
   // someone is already speaking, and must wait for them too.
-  if (vad.state === 'speaking' && (result.speechStarted || !bargeIn.holding)) {
+  if (
+    vad.state === 'speaking' &&
+    speechGate.speech !== false &&
+    (result.speechStarted || !bargeIn.holding)
+  ) {
     bargeIn.speechStarted(replyInProgress() && !pendingVision);
   }
 

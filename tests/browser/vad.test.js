@@ -200,3 +200,38 @@ test('the onset of an utterance is sent once, after the quiet before it', () => 
   const before = samples.length / 16 - spoken;
   assert.ok(before >= 300 && before <= 350, `${before} ms of quiet`);
 });
+
+test('a loud noise does not interrupt, and a voice over it does at once', () => {
+  const vad = new VadDetector();
+  const during = (speech, frames) => {
+    for (let i = 0; i < frames; i++) {
+      const result = vad.processFrame(frame(0.2), 16000, {
+        ...options,
+        isAISpeaking: true,
+        allowBargeIn: true,
+        speech
+      });
+      if (result.bargeIn) return i + 1;
+    }
+    return 0;
+  };
+  assert.equal(during(false, 500), 0);
+  // The quiet part kept from before must not grow with the noise.
+  assert.ok(vad.preRollMs <= 350 + 160 + 10);
+  assert.equal(during(true, 5), 1);
+});
+
+test('without a voice model loudness alone interrupts', () => {
+  const vad = new VadDetector();
+  let bargeIn = false;
+  for (let i = 0; i < 20; i++) {
+    const result = vad.processFrame(frame(0.2), 16000, {
+      ...options,
+      isAISpeaking: true,
+      allowBargeIn: true,
+      speech: null
+    });
+    bargeIn = bargeIn || Boolean(result.bargeIn);
+  }
+  assert.equal(bargeIn, true);
+});

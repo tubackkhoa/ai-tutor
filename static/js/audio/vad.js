@@ -121,6 +121,11 @@ export class VadDetector {
       const minStartMs = bargingIn
         ? this.options.bargeInMinSpeechMs
         : this.options.minSpeechStartMs;
+      if (bargingIn && options.speech === false) {
+        // Loud, but not a voice: wait, and start at once when one joins in.
+        this.speechCandidateMs = Math.min(this.speechCandidateMs, minStartMs);
+        return { level: this._level(), speaking: false };
+      }
       if (this.speechCandidateMs >= minStartMs) {
         this.state = 'speaking';
         this.utteranceChunks = this.preRollChunks;

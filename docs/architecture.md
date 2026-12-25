@@ -511,6 +511,11 @@ first and decides later:
   neither is lost.
 - `static/js/state/stop_request.js`: an interruption that only asks for silence
   ends the reply without a new one.
+- `static/js/audio/speech_gate.js` keeps barks, birds and fans from pausing her:
+  the sound must also score at least 0.5 in three 32 ms windows in a row of a
+  Silero model, run in a worker and only while there is a reply to interrupt.
+  Until the model is loaded, or if it fails or falls behind, loudness decides
+  alone. A sneeze, a crying child or a talking TV is a voice and still pauses.
 - Turning barge-in off restores the closed microphone and the echo guard.
 
 ## Vision And Privacy
