@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
+from tutor.domain.prompts import LOOK_MARKER
 from tutor.domain.speech_text import NON_TTS_PREFIXES, clean_for_tts
 
 SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
+CLAUSE_END_RE = re.compile(r"[,;:\u2013\u2014]\s")
+# Only the first chunk of a reply may break at a clause: it decides how soon
+# the user hears a voice; later long sentences are paced by tts_pacing.
+FIRST_CLAUSE_MIN_CHARS = 28
 
 
 class SentenceTTSSplitter:
@@ -15,6 +21,7 @@ class SentenceTTSSplitter:
         self.pending_speak = ""
         self.skip_line = False
         self.prefix_checked = False
+        self.first_chunk_emitted = False
 
     def feed(self, delta: str) -> list[str]:
         ready: list[str] = []
@@ -42,12 +49,17 @@ class SentenceTTSSplitter:
                 continue
 
             self.pending_speak += char
-            if len(self.pending_speak) >= 14 and SENTENCE_END_RE.search(
-                self.pending_speak[-2:]
-            ):
-                chunk = clean_for_tts(self.pending_speak)
-                if chunk:
-                    ready.append(chunk)
+            tail = self.pending_speak[-2:]
+            sentence_done = len(self.pending_speak) >= 14 and SENTENCE_END_RE.search(
+                tail
+            )
+            first_clause_done = (
+                not self.first_chunk_emitted
+                and len(self.pending_speak) >= FIRST_CLAUSE_MIN_CHARS
+                and CLAUSE_END_RE.fullmatch(tail)
+            )
+            if sentence_done or first_clause_done:
+                self._emit(self.pending_speak, ready)
                 self.pending_speak = ""
 
         return ready
@@ -61,16 +73,73 @@ class SentenceTTSSplitter:
             if candidate and not any(
                 lower.startswith(prefix) for prefix in NON_TTS_PREFIXES
             ):
-                chunk = clean_for_tts(candidate)
-                if chunk:
-                    ready.append(chunk)
+                self._emit(candidate, ready)
 
         self.line_buf = ""
         self.pending_speak = ""
         self.skip_line = False
         self.prefix_checked = False
 
+    def _emit(self, text: str, ready: list[str]) -> None:
+        chunk = clean_for_tts(text)
+        if chunk:
+            ready.append(chunk)
+            self.first_chunk_emitted = True
+
     def flush(self) -> list[str]:
         ready: list[str] = []
         self._finalize_line(ready)
         return ready
+
+
+@dataclass(frozen=True, slots=True)
+class LookResult:
+    text: str
+    requested: bool = False
+    decided: bool = True
+
+
+class LookRequestFilter:
+    """Detect the model's "[[LOOK]]" request at the start of a streamed reply.
+
+    While the opening could still become the marker, text is held back (at most
+    len(LOOK_MARKER) characters, usually only when the reply starts with "[").
+    A marker anywhere later is stripped and ignored, so it can never reach the
+    screen, TTS, or history.
+    """
+
+    def __init__(self, *, enabled: bool, marker: str = LOOK_MARKER) -> None:
+        self._probing = enabled
+        self._marker = marker
+        self._held = ""
+
+    def feed(self, delta: str) -> LookResult:
+        self._held += delta
+        if self._probing:
+            opening = self._held.lstrip()
+            if not opening or (
+                self._marker.startswith(opening) and opening != self._marker
+            ):
+                return LookResult(text="", decided=False)
+            self._probing = False
+            if opening.startswith(self._marker):
+                self._held = ""
+                return LookResult(text="", requested=True)
+        return LookResult(text=self._release())
+
+    def flush(self) -> str:
+        self._probing = False
+        text = self._held.replace(self._marker, "")
+        self._held = ""
+        return text
+
+    def _release(self) -> str:
+        text = self._held.replace(self._marker, "")
+        # Keep a trailing partial marker until the next delta completes it.
+        keep = 0
+        for size in range(min(len(self._marker) - 1, len(text)), 0, -1):
+            if self._marker.startswith(text[-size:]):
+                keep = size
+                break
+        self._held = text[len(text) - keep :] if keep else ""
+        return text[: len(text) - keep] if keep else text

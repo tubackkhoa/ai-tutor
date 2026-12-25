@@ -1,0 +1,1 @@
+"""Local owner-recognition adapters."""

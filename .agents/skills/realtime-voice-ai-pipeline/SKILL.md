@@ -1,6 +1,6 @@
 ---
 name: realtime-voice-ai-pipeline
-description: Change or debug browser audio capture, VAD, WAV conversion, faster-whisper/MLX STT, Ollama streaming, cross-platform Chatterbox TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
+description: Change or debug browser audio capture, VAD, WAV conversion, OpenVINO Whisper STT, Ollama/OpenAI-compatible streaming, Piper TTS, sentence chunking, browser playback, cancellation, or barge-in in the AI tutor. Use for real-time voice pipeline and provider integration work.
 ---
 
 # Real-Time Voice AI Pipeline
@@ -8,9 +8,9 @@ description: Change or debug browser audio capture, VAD, WAV conversion, faster-
 ## Preserve The Pipeline
 
 Browser microphone -> continuous VAD -> 16 kHz mono PCM16 WAV -> `/ws/turn`
--> optional FFmpeg preprocessing -> faster-whisper or optional MLX STT ->
-streamed LLM deltas -> sentence splitter -> serialized cross-platform
-Chatterbox TTS -> PCM16 chunks -> scheduled browser playback.
+-> optional PyAV/libav preprocessing -> faster-whisper/OpenVINO STT -> streamed LLM deltas ->
+sentence splitter -> serialized Piper TTS -> PCM16 chunks -> scheduled
+browser playback.
 
 ## Contract
 
@@ -24,17 +24,18 @@ Chatterbox TTS -> PCM16 chunks -> scheduled browser playback.
 
 ## Provider Rules
 
-- Keep faster-whisper, MLX ASR, Ollama, Chatterbox, and FFmpeg specifics in
-  adapters.
+- Keep OpenVINO Whisper, Piper, Ollama/OpenAI-compatible, and PyAV specifics
+  in adapters.
 - Lazy-load expensive models and cache them at runtime scope.
-- Serialize one-shot TTS generation and release queues on cancellation.
+- Serialize one-shot Piper synthesis and release queues on cancellation.
 - Never load real models in unit tests; use ports with deterministic fakes.
 - Keep browser VAD and playback provider-agnostic.
 
 ## Verification
 
-- Check 16 kHz WAV fast path and WebM/AAC/FFmpeg fallback.
+- Check the 16 kHz WAV fast path and in-process PyAV fallback.
 - Check sentence splitting, TTS text filtering, and sample-rate propagation.
 - Check disconnect, stop-audio, and barge-in cancellation paths.
-- Run a short Apple Silicon smoke test after adapter or threading changes.
+- Run a short Ubuntu ARM64/Cortex-A53 smoke test after adapter or threading
+  changes.
 - Report first-token and first-audio latency observations when available.

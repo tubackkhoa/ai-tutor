@@ -7,8 +7,19 @@ import {
 export const VAD_DEFAULTS = Object.freeze({
   preRollMs: 350,
   minSpeechStartMs: 160,
+  // A cough or speaker echo must not cut the companion off mid-reply.
+  bargeInMinSpeechMs: 320,
   minUtteranceMs: 350,
-  maxUtteranceMs: 45000
+  maxUtteranceMs: 45000,
+  // After this much silence the utterance so far is sent for early speech
+  // recognition; the turn is committed only when the full end-of-speech
+  // silence passes, or dropped if the speaker goes on.
+  prefetchSilenceMs: 350,
+  // Prefetching only pays off when it starts well before the turn ends.
+  prefetchMinGainMs: 200,
+  // Speech dips between words; sound that never dips for this long is
+  // background noise, whatever its level.
+  steadyNoiseMs: 2000
 });
 
 export class VadDetector {
@@ -29,6 +40,11 @@ export class VadDetector {
     this.speechDurationMs = 0;
     this.totalUtteranceMs = 0;
     this.silenceDurationMs = 0;
+    this.prefetchPending = false;
+    this.recentLevels = [];
+    this.recentLevelsMs = 0;
+    this.utteranceFloor = 0;
+    this.utterancePeak = 0;
   }
 
   processFrame(rawFrame, sampleRate, options) {
@@ -101,7 +117,11 @@ export class VadDetector {
       this.speechCandidateMs += chunkMs;
       this.candidateChunks.push(chunk);
 
-      if (this.speechCandidateMs >= this.options.minSpeechStartMs) {
+      const bargingIn = Boolean(options.isAISpeaking && options.allowBargeIn);
+      const minStartMs = bargingIn
+        ? this.options.bargeInMinSpeechMs
+        : this.options.minSpeechStartMs;
+      if (this.speechCandidateMs >= minStartMs) {
         this.state = 'speaking';
         this.utteranceChunks = [
           ...this.preRollChunks,
@@ -118,7 +138,7 @@ export class VadDetector {
           level: this._level(),
           speaking: true,
           speechStarted: true,
-          bargeIn: Boolean(options.isAISpeaking && options.allowBargeIn)
+          bargeIn: bargingIn
         };
       }
     } else {
@@ -136,34 +156,91 @@ export class VadDetector {
   _processSpeaking(chunk, chunkMs, continueThreshold, silenceMs) {
     this.utteranceChunks.push(chunk);
     this.totalUtteranceMs += chunkMs;
+    this._trackSteadyNoise(chunkMs);
+    let prefetch = null;
+    let prefetchCancelled = false;
 
     if (this.smoothedRms > continueThreshold) {
       this.silenceDurationMs = 0;
       this.speechDurationMs += chunkMs;
+      if (this.prefetchPending) {
+        this.prefetchPending = false;
+        prefetchCancelled = true;
+      }
     } else {
       this.silenceDurationMs += chunkMs;
+      if (this._shouldPrefetch(silenceMs)) {
+        this.prefetchPending = true;
+        prefetch = encodeWav16k(mergeFloat32Chunks(this.utteranceChunks));
+      }
     }
 
     if (
       this.silenceDurationMs >= silenceMs ||
       this.totalUtteranceMs >= this.options.maxUtteranceMs
     ) {
+      // Only silence followed the prefetch, so it holds the whole utterance.
+      const prefetchValid = this.prefetchPending;
+      // Raised noise (a fan, a crowd) stays after the words end.
+      if (this.utteranceFloor > this.noiseFloor) {
+        this.noiseFloor = this.utteranceFloor;
+      }
+      // Nothing ever rose above that noise: nobody spoke.
+      const onlyNoise = this.utterancePeak < this.utteranceFloor * 1.35;
+      const utteranceReady = onlyNoise ? null : this.commit();
+      if (onlyNoise) this.reset();
       return {
         level: this._level(),
         speaking: false,
-        utteranceReady: this.commit()
+        utteranceReady,
+        prefetchValid: Boolean(utteranceReady) && prefetchValid,
+        // Speech ended but was too short to send: callers must leave the
+        // "speaking" UI state instead of waiting for a turn that never comes.
+        speechDiscarded: !utteranceReady
       };
     }
 
-    return { level: this._level(), speaking: true };
+    const result = { level: this._level(), speaking: true };
+    if (prefetch) result.prefetch = prefetch;
+    if (prefetchCancelled) result.prefetchCancelled = true;
+    return result;
+  }
+
+  _shouldPrefetch(silenceMs) {
+    const { prefetchSilenceMs, prefetchMinGainMs, minUtteranceMs } =
+      this.options;
+    return (
+      !this.prefetchPending &&
+      prefetchSilenceMs > 0 &&
+      silenceMs - prefetchSilenceMs >= prefetchMinGainMs &&
+      this.silenceDurationMs >= prefetchSilenceMs &&
+      this.speechDurationMs >= minUtteranceMs
+    );
+  }
+
+  _trackSteadyNoise(chunkMs) {
+    this.utterancePeak = Math.max(this.utterancePeak, this.smoothedRms);
+    this.recentLevels.push({ level: this.smoothedRms, ms: chunkMs });
+    this.recentLevelsMs += chunkMs;
+    while (this.recentLevelsMs - this.recentLevels[0].ms >= this.options.steadyNoiseMs) {
+      this.recentLevelsMs -= this.recentLevels.shift().ms;
+    }
+    this.utteranceFloor =
+      this.recentLevelsMs >= this.options.steadyNoiseMs
+        ? Math.min(...this.recentLevels.map((entry) => entry.level))
+        : 0;
   }
 
   _thresholds(sensitivityValue) {
     const sensitivity = Number(sensitivityValue);
     const baseMinRms = 0.045 - sensitivity * 0.0038;
+    // In a loud room a voice is only somewhat louder than the background, so
+    // the usual margins would never let it through.
+    const floor = Math.max(this.noiseFloor, this.utteranceFloor);
+    const loudRoom = floor > 0.015;
     return {
-      startThreshold: Math.max(baseMinRms, this.noiseFloor * 2.6),
-      continueThreshold: Math.max(baseMinRms * 0.65, this.noiseFloor * 1.8)
+      startThreshold: Math.max(baseMinRms, this.noiseFloor * (loudRoom ? 1.6 : 2.6)),
+      continueThreshold: Math.max(baseMinRms * 0.65, floor * (loudRoom ? 1.35 : 1.8))
     };
   }
 

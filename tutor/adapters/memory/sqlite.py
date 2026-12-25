@@ -22,7 +22,8 @@ class SQLiteMemoryRepository:
         with self._connect() as connection:
             rows = connection.execute("""
                 SELECT id, kind, text, normalized_text, embedding, importance,
-                       source, created_at, updated_at, last_used_at, expires_at
+                       source, created_at, updated_at, last_used_at, expires_at,
+                       name, entities, event_at
                 FROM memories
                 ORDER BY importance DESC, updated_at DESC
                 """).fetchall()
@@ -33,7 +34,8 @@ class SQLiteMemoryRepository:
             row = connection.execute(
                 """
                 SELECT id, kind, text, normalized_text, embedding, importance,
-                       source, created_at, updated_at, last_used_at, expires_at
+                       source, created_at, updated_at, last_used_at, expires_at,
+                       name, entities, event_at
                 FROM memories WHERE id = ?
                 """,
                 (memory_id,),
@@ -46,8 +48,9 @@ class SQLiteMemoryRepository:
                 """
                 INSERT INTO memories (
                     id, kind, text, normalized_text, embedding, importance,
-                    source, created_at, updated_at, last_used_at, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    source, created_at, updated_at, last_used_at, expires_at,
+                    name, entities, event_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     kind = excluded.kind,
                     text = excluded.text,
@@ -56,7 +59,10 @@ class SQLiteMemoryRepository:
                     importance = excluded.importance,
                     updated_at = excluded.updated_at,
                     last_used_at = excluded.last_used_at,
-                    expires_at = excluded.expires_at
+                    expires_at = excluded.expires_at,
+                    name = excluded.name,
+                    entities = excluded.entities,
+                    event_at = excluded.event_at
                 """,
                 (
                     memory.id,
@@ -70,6 +76,9 @@ class SQLiteMemoryRepository:
                     memory.updated_at.isoformat(),
                     self._iso(memory.last_used_at),
                     self._iso(memory.expires_at),
+                    memory.name,
+                    json.dumps(memory.entities, ensure_ascii=False),
+                    self._iso(memory.event_at),
                 ),
             )
 
@@ -98,9 +107,18 @@ class SQLiteMemoryRepository:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     last_used_at TEXT,
-                    expires_at TEXT
+                    expires_at TEXT,
+                    name TEXT
                 );
                 """)
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(memories)").fetchall()
+        }
+        # Databases made by earlier versions gain the newer columns in place.
+        for column in ("name", "entities", "event_at"):
+            if column not in columns:
+                connection.execute(f"ALTER TABLE memories ADD COLUMN {column} TEXT")
         with suppress(OSError):
             os.chmod(self._path, 0o600)
 
@@ -127,6 +145,9 @@ class SQLiteMemoryRepository:
             updated_at=datetime.fromisoformat(row["updated_at"]),
             last_used_at=self._datetime(row["last_used_at"]),
             expires_at=self._datetime(row["expires_at"]),
+            name=row["name"],
+            entities=tuple(json.loads(row["entities"] or "[]")),
+            event_at=self._datetime(row["event_at"]),
         )
 
     @staticmethod

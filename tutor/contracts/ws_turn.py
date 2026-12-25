@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -13,12 +13,23 @@ from pydantic import (
     model_validator,
 )
 
+MAX_HISTORY_CONTENT_CHARS = 16_000
+
 
 class HistoryMessage(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     role: Literal["user", "assistant"]
-    content: str = Field(max_length=16_000)
+    content: str = Field(max_length=MAX_HISTORY_CONTENT_CHARS)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _trim_long_content(cls, value: object) -> object:
+        # Replies are uncapped, so an old long reply is trimmed for context
+        # instead of rejecting the next turn.
+        if isinstance(value, str) and len(value) > MAX_HISTORY_CONTENT_CHARS:
+            return value[:MAX_HISTORY_CONTENT_CHARS]
+        return value
 
 
 class ImageAttachment(BaseModel):
@@ -46,13 +57,33 @@ class ImageAttachment(BaseModel):
         return value
 
 
+MAX_HISTORY_MESSAGES = 20
+# Larger payloads are malformed or abusive rather than a long conversation.
+MAX_RAW_HISTORY_MESSAGES = 200
+
+
 class TurnConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("history", mode="before")
+    @classmethod
+    def keep_recent_history(cls, value: Any) -> Any:
+        """Keep the newest messages so a long session never blocks new turns."""
+        if not isinstance(value, list):
+            return value
+        if len(value) > MAX_RAW_HISTORY_MESSAGES:
+            raise ValueError(
+                f"History must contain at most {MAX_RAW_HISTORY_MESSAGES} messages"
+            )
+        return value[-MAX_HISTORY_MESSAGES:]
 
     type: Literal["config"] = "config"
     input_mode: Literal["audio", "text"] = "audio"
     text: str | None = Field(default=None, max_length=16_000)
-    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
+    history: list[HistoryMessage] = Field(
+        default_factory=list,
+        max_length=MAX_HISTORY_MESSAGES,
+    )
     system_prompt: str | None = Field(default=None, max_length=32_000)
     filename: str = Field(default="recording.wav", max_length=255)
     conversation_id: str = Field(default="local-session", max_length=100)
@@ -60,6 +91,16 @@ class TurnConfig(BaseModel):
     camera_mode: Literal["off", "ready", "live"] = "off"
     live_visual_context: str | None = Field(default=None, max_length=8_000)
     live_visual_updated_at: float | None = Field(default=None, gt=0)
+    # Age of the browser's newest cached frame; lets follow-ups ("what color is
+    # it?") reuse a photo without treating general questions as visual.
+    recent_visual_age_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    # Audio sent early, when the speaker first pauses: transcribe it now, but
+    # start the reply only after a TurnCommit "commit" (the pause was the end
+    # of the utterance). "cancel" or a closed socket drops the turn.
+    await_commit: bool = False
+    # DORA speaks first: the owner said nothing, but Live Vision saw this mood in
+    # the attached frame. No transcript event is sent for such a turn.
+    initiative: Literal["laughing", "sad"] | None = None
 
     @field_validator("filename")
     @classmethod
@@ -68,8 +109,16 @@ class TurnConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_input(self) -> TurnConfig:
-        if self.input_mode == "text" and not (self.text or "").strip():
+        if self.initiative and (self.input_mode != "text" or not self.attachments):
+            raise ValueError("initiative needs text mode and the camera frame")
+        if (
+            self.input_mode == "text"
+            and not self.initiative
+            and not (self.text or "").strip()
+        ):
             raise ValueError("Text input cannot be empty")
+        if self.await_commit and self.input_mode != "audio":
+            raise ValueError("await_commit needs audio input")
         return self
 
     @property
@@ -100,6 +149,9 @@ class TextDoneEvent(BaseModel):
     reply: str
     speech_text: str
     model_used: str
+    behavior_mode: str = "conversation"
+    screen_expression: str = "warm"
+    active_capabilities: list[str] = Field(default_factory=list)
 
 
 class TtsDoneEvent(BaseModel):
@@ -108,6 +160,8 @@ class TtsDoneEvent(BaseModel):
 
 class EmptyTranscriptEvent(BaseModel):
     type: Literal["empty_transcript"] = "empty_transcript"
+    # Sent only when the turn was ignored on purpose.
+    reason: Literal["not_owner", "nothing_to_say"] | None = None
 
 
 class ErrorEvent(BaseModel):
@@ -132,6 +186,14 @@ class VisionRequestEvent(BaseModel):
     message: str
 
 
+class TurnCommit(BaseModel):
+    """Ends a provisional audio turn: go on with the reply, or drop the turn."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["commit", "cancel"]
+
+
 class VisionResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -143,17 +205,35 @@ class VisionResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     ok: bool = True
+    # Deprecated compatibility alias for pre-DeepSeek clients.
     ollama: bool
     llm: bool
     llm_provider: str
     llm_model: str
     voice_files_present: bool
     stt_model: str
+    lid_model: str
+    stt_model_en: str
+    stt_model_vi: str
+    stt_engine_en: str
+    stt_engine_vi: str
+    supported_languages: list[str] = Field(
+        default_factory=lambda: ["en", "vi"],
+    )
+    stt_available: bool
+    stt_error: str | None = None
     tts_model: str
+    tts_error: str | None = None
     vision_model: str
     vision_available: bool
+    tools: list[str] = Field(default_factory=list)
+    # "langgraph" once the child-safety flow compiled, "rules" if it could not.
+    safety_flow: str = "rules"
+    safety_classifier: bool = False
     tts_streaming: bool = True
     memory_enabled: bool = True
+    # "llm": Hindsight-style retain/reflect is active; "rules": pattern-only.
+    memory_reasoning: Literal["llm", "rules"] = "rules"
     live_vision_interval_seconds: int
     visual_context_ttl_seconds: int
     default_system_prompt: str

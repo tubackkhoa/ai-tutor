@@ -28,6 +28,7 @@ from tutor.contracts.ws_turn import (
     TtsDoneEvent,
     TtsErrorEvent,
     TtsStartEvent,
+    TurnCommit,
     TurnConfig,
     VisionRequestEvent,
     VisionResponse,
@@ -36,10 +37,15 @@ from tutor.contracts.ws_turn import (
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+# A provisional turn is committed or cancelled within the browser's end-of-speech
+# silence (about one second); anything slower is a stalled client.
+COMMIT_TIMEOUT_SECONDS = 20.0
+
 
 @router.websocket("/ws/turn")
 async def websocket_turn(websocket: WebSocket) -> None:
     await websocket.accept()
+    commit_task: asyncio.Task[bool] | None = None
 
     try:
         raw_config = await websocket.receive_text()
@@ -55,6 +61,21 @@ async def websocket_turn(websocket: WebSocket) -> None:
             await websocket.receive_bytes() if config.input_mode == "audio" else None
         )
         turn_service = websocket.app.state.turn_service
+        commit_task = (
+            asyncio.create_task(_receive_commit(websocket))
+            if config.await_commit
+            else None
+        )
+
+        async def wait_for_commit() -> bool:
+            if commit_task is None:
+                return True
+            try:
+                return await asyncio.wait_for(
+                    asyncio.shield(commit_task), COMMIT_TIMEOUT_SECONDS
+                )
+            except TimeoutError:
+                return False
 
         async def resolve_visual(
             request: VisualInputRequested,
@@ -87,7 +108,12 @@ async def websocket_turn(websocket: WebSocket) -> None:
             )
 
         async with aclosing(
-            turn_service.stream(config, audio_bytes, resolve_visual)
+            turn_service.stream(
+                config,
+                audio_bytes,
+                resolve_visual,
+                commit=wait_for_commit if commit_task is not None else None,
+            )
         ) as events:
             async for event in events:
                 if isinstance(event, AudioChunk):
@@ -102,10 +128,21 @@ async def websocket_turn(websocket: WebSocket) -> None:
         except Exception:  # peer may already be disconnected
             logger.debug("Could not send WebSocket error", exc_info=True)
     finally:
+        if commit_task is not None and not commit_task.done():
+            commit_task.cancel()
         try:
             await websocket.close()
         except Exception:  # socket may already be closed
             logger.debug("Could not close WebSocket cleanly", exc_info=True)
+
+
+async def _receive_commit(websocket: WebSocket) -> bool:
+    """True when the browser commits a provisional turn; False to drop it."""
+    try:
+        raw = await websocket.receive_text()
+        return TurnCommit.model_validate_json(raw).type == "commit"
+    except (WebSocketDisconnect, ValidationError, ValueError, RuntimeError):
+        return False
 
 
 def _wire_payload(
@@ -131,11 +168,14 @@ def _wire_payload(
             reply=event.reply,
             speech_text=event.speech_text,
             model_used=event.model_used,
+            behavior_mode=event.behavior_mode,
+            screen_expression=event.screen_expression,
+            active_capabilities=list(event.active_capabilities),
         ).model_dump()
     if isinstance(event, TtsDone):
         return TtsDoneEvent().model_dump()
     if isinstance(event, EmptyTranscript):
-        return EmptyTranscriptEvent().model_dump()
+        return EmptyTranscriptEvent(reason=event.reason).model_dump(exclude_none=True)
     if isinstance(event, VisualInputRequested):
         return VisionRequestEvent(
             request_id=event.request_id,

@@ -1,6 +1,6 @@
 # Incremental Refactoring Roadmap
 
-Status: cross-platform multimodal memory companion complete, 2026-12-08
+Status: Pipecat bilingual runtime complete, 2026-12-11
 
 The user approved the modularization and companion expansion. The voice tutor,
 camera/vision orchestration, long-term memory, text/image input, and privacy
@@ -13,11 +13,11 @@ Goal: make current behavior observable before moving code.
 - Record the baseline behavior of `/`, `/api/health`, and `/ws/turn`.
 - Extract and unit-test TTS text cleaning and `SentenceTTSSplitter` behavior.
 - Add fake-provider WebSocket contract tests for the current event sequence.
-- Add generated 16 kHz WAV fixtures and test the no-FFmpeg fast path.
+- Add generated 16 kHz WAV fixtures and test the no-decode fast path.
 - Add browser-level tests for WAV encoding, VAD state transitions, cancellation,
   and scheduled PCM playback.
-- Pin the known-working dependency set in a lock file after verifying Apple
-  Silicon compatibility.
+- Pin the known-working dependency set in a lock file after verifying Ubuntu
+  ARM64 compatibility.
 - Define first-token, first-audio, barge-in-stop, and memory baselines on the
   reference Mac.
 
@@ -26,18 +26,18 @@ Completed:
 - Added Python unit, adapter-contract, and WebSocket integration tests.
 - Added Node tests for WAV encoding, downsampling, VAD commit, and barge-in.
 - Added static-shell serving tests.
-- Corrected runtime documentation and example Ollama model configuration.
+- Corrected runtime documentation and provider configuration.
 
 Remaining:
 
-- Pin dependencies after validating the selected Apple Silicon environment.
+- Pin dependencies after validating the selected Ubuntu ARM64 environment.
 - Record the real hardware latency and memory baseline.
 
 Exit criteria:
 
-- Tests load no MLX model and need no running Ollama instance.
+- Tests load no speech model and make no DeepSeek request.
 - Existing APIs and event ordering are asserted.
-- A real Apple Silicon smoke test passes before any behavior-sensitive move.
+- A real Ubuntu ARM64 smoke test passes before any behavior-sensitive move.
 
 ## Priority 1: Low-Risk Pure Logic Extraction — Complete
 
@@ -61,8 +61,7 @@ Exit criteria:
 Goal: make providers replaceable and adapters independently testable.
 
 - Add `AudioPreprocessor`, `SpeechToText`, `StreamingChatModel`, and TTS ports.
-- Wrap FFmpeg, faster-whisper/optional MLX ASR, Ollama, and Chatterbox in
-  adapters.
+- Wrap PyAV and selected speech/LLM providers in adapters.
 - Move model caches, locks, and HTTP client ownership into runtime resources.
 - Lazy-load model libraries inside adapters instead of at application import.
 - Build concrete dependencies once in the composition root.
@@ -70,7 +69,8 @@ Goal: make providers replaceable and adapters independently testable.
 Exit criteria:
 
 - Contract tests use deterministic fakes.
-- Swapping Ollama, STT, or TTS requires no application or API edits.
+- Swapping Pipecat STT, TTS, or the DeepSeek HTTP adapter requires no application
+  or API edits.
 - The existing health payload and startup behavior are preserved.
 
 ## Priority 3: Turn Application Service — Complete
@@ -125,7 +125,7 @@ testable.
 Exit criteria:
 
 - No visible UI or interaction change.
-- Desktop Chrome and iOS Safari audio unlock behavior remains intact.
+- Chromium desktop and kiosk audio unlock behavior remains intact.
 - Browser tests exercise barge-in, pause/resume, visibility changes, and
   existing-context reuse.
 
@@ -150,20 +150,36 @@ Goal: improve robustness after boundaries are stable.
 - Local vision provider, live selected-frame observations, and no-fabrication errors.
 - SQLite long-term memory with semantic retrieval, deduplication, expiry, privacy filtering, and CRUD.
 
-## Priority 8: OpenAI-Compatible Providers — Complete
+## Priority 8: DeepSeek Providers — Superseded
 
 - Added standalone text and vision adapters for bearer-authenticated Chat Completions.
 - Parse standard SSE `chat.completion.chunk` content without exposing reasoning fields.
-- Added `LLM_PROVIDER` / `VISION_PROVIDER` configuration with Ollama defaults.
-- Added a documented `deepseek-flash` configuration path.
-- Preserved the same application service, WebSocket contract, memory, and frontend behavior.
+- Added OpenAI-compatible text/vision adapters.
+- Later removed provider switching and all Ollama adapters.
+- `deepseek-flash` is now the only accepted model for text and image calls.
 
 ## Priority 9: Hardware And Release Hardening — Next
 
-- Verify real camera permission and Live Vision on macOS Chrome/Safari and iOS Safari.
-- Verify configured local/OpenAI-compatible text and vision models with real requests.
+- Verify real camera permission and Live Vision on Ubuntu Chromium and kiosk mode.
+- Verify DeepSeek Flash text and vision requests with real credentials.
 - Measure first visual response, live-frame latency, memory retrieval overhead, and peak memory.
+- Benchmark Pipecat multilingual Whisper small and Base on the real Cortex-A53
+  for English and Vietnamese, then choose the safe quality/memory default.
 - Pin dependencies and add CI for Python/Node suites.
+
+## Priority 10: Pipecat Bilingual Voice Migration — Complete
+
+- Moved local Whisper and Piper execution behind Pipecat services.
+- Replaced the English-only Base model with multilingual Whisper small.
+- Added Whisper Tiny LID with lazy English Base and Vietnamese Sherpa
+  Zipformer routing.
+- Added deterministic English/Vietnamese response and voice routing.
+- Cached English high and Vietnamese medium Piper voices and enforced one
+  stream sample rate.
+- Removed custom Whisper, OpenVINO, Piper, and Ollama adapters.
+- Preserved `/ws/turn`, event ordering, PCM16 framing, vision, memory, and
+  cancellation contracts.
+- Verified real local English/Vietnamese STT and TTS on the reference machine.
 
 ## Explicitly Deferred
 
@@ -176,6 +192,7 @@ Goal: improve robustness after boundaries are stable.
 
 ## Next Gate
 
-Run the real Apple Silicon audio + camera + vision smoke test, record latency
-and memory use, then lock dependencies. Apply duration/event limits separately
-so capability changes and hardening remain independently reversible.
+Run the real Ubuntu ARM64 audio + camera + vision smoke test, compare Whisper
+small vs Base memory, verify DeepSeek Flash with real credentials, and lock
+dependencies. Apply duration/event limits separately so capability changes and
+hardening remain independently reversible.

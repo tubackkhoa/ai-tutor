@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
+from tutor.application.owner_identity import Mood, OwnerIdentity, Speaker
+from tutor.application.scene import Hearing, SceneTracker, read_levels
+from tutor.ports.identity import FaceReading
+
+RATE = 16_000
+
+
+def _clip(
+    path: Path, noise: float, *, voice: float = 0.2, seconds: float = 3.0
+) -> Path:
+    """Tone bursts (a stand-in for syllables) over steady noise."""
+    rng = np.random.default_rng(0)
+    time = np.arange(int(RATE * seconds)) / RATE
+    talking = (time > 0.35) & (time < seconds - 0.35)
+    samples = np.sin(time * 1400) * (talking & (np.sin(time * 18) > -0.6))
+    samples *= voice / np.sqrt(np.square(samples[talking]).mean())
+    samples = samples + rng.standard_normal(len(time)) * noise
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(RATE)
+        wav.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+    return path
+
+
+class _Voices:
+    def __init__(self) -> None:
+        self.vector = (1.0, 0.0)
+        self.calls = 0
+
+    def embed(self, wav_path: Path) -> tuple[float, ...]:
+        self.calls += 1
+        return self.vector
+
+
+class _Faces:
+    def __init__(self) -> None:
+        self.found: list[tuple[float, ...]] = [(1.0, 0.0)]
+        self.expressions: dict[str, float] = {}
+        self.calls = 0
+
+    def read_faces(self, image: bytes) -> list[FaceReading]:
+        self.calls += 1
+        return [FaceReading(vector, self.expressions) for vector in self.found]
+
+
+def _identity(tmp_path: Path) -> tuple[OwnerIdentity, _Voices, _Faces]:
+    voices, faces = _Voices(), _Faces()
+    repository = JsonOwnerProfileRepository(tmp_path / "identity/owner.json")
+    return OwnerIdentity(repository, voices, faces), voices, faces
+
+
+@pytest.mark.parametrize("ratio", [0.05, 0.5, 0.75, 1.0])
+def test_noise_ratio_is_background_over_voice(tmp_path: Path, ratio: float) -> None:
+    levels = read_levels(_clip(tmp_path / "a.wav", 0.2 * ratio))
+
+    assert levels is not None
+    assert levels.noise_ratio == pytest.approx(ratio, abs=0.12)
+
+
+def test_noise_reminder_is_given_once_in_a_while() -> None:
+    now = [0.0]
+    scene = SceneTracker(clock=lambda: now[0])
+    loud = Hearing(noise_ratio=0.8)
+
+    assert "very noisy" in scene.guidance("c", loud)
+    assert "very noisy" not in scene.guidance("c", loud)
+    # A turn that was not heard at all is answered sooner.
+    now[0] = 40.0
+    assert not scene.should_remind_noise("c", loud)
+    assert scene.should_remind_noise("c", loud, every=30.0)
+    now[0] = 230.0
+    assert "very noisy" in scene.guidance("c", loud)
+
+
+def test_recognizer_doubt_counts_as_noise_only_with_some_background() -> None:
+    assert Hearing(noise_ratio=0.5, confidence=-0.25).too_noisy
+    assert not Hearing(noise_ratio=0.1, confidence=-0.25).too_noisy
+    assert not Hearing(noise_ratio=0.5, confidence=-0.08).too_noisy
+    assert "not hear this turn clearly" in SceneTracker().guidance(
+        "c", Hearing(confidence=-0.25)
+    )
+
+
+def test_nothing_is_analyzed_before_enrollment(tmp_path: Path) -> None:
+    identity, voices, faces = _identity(tmp_path)
+    scene = SceneTracker(identity)
+
+    hearing = scene.listen(_clip(tmp_path / "a.wav", 0.0))
+
+    assert hearing.speaker is None and scene.look("c", b"jpeg") is None
+    assert voices.calls == faces.calls == 0
+    assert scene.guidance("c", hearing) == ""
+
+
+def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
+    identity, voices, _ = _identity(tmp_path)
+    scene = SceneTracker(identity)
+    clip = _clip(tmp_path / "a.wav", 0.005)
+    assert identity.enroll_voice(clip, voiced_seconds=2.0) == 1
+
+    assert scene.listen(clip).speaker is Speaker.OWNER
+    voices.vector = (0.55, 0.835)
+    # Similar is not enough in a clear clip; a short or noisy one proves little.
+    assert scene.listen(clip).speaker is Speaker.OTHER
+    for voiced, noise in ((1.0, 0.0), (2.0, 0.6)):
+        speaker = identity.who_spoke(clip, voiced_seconds=voiced, noise_ratio=noise)
+        assert speaker is Speaker.UNSURE
+    voices.vector = (0.0, 1.0)
+    stranger = scene.listen(clip)
+    assert stranger.stranger
+    assert "do not reveal anything personal" in scene.guidance("c", stranger)
+    # The group stays in mind when the owner speaks next.
+    assert "Other people are around" in scene.guidance(
+        "c", Hearing(speaker=Speaker.OWNER)
+    )
+
+
+def test_enrollment_rejects_short_and_different_voices(tmp_path: Path) -> None:
+    identity, voices, faces = _identity(tmp_path)
+    with pytest.raises(ValueError, match="ngắn"):
+        identity.enroll_voice(tmp_path / "a.wav", voiced_seconds=0.5)
+    identity.enroll_voice(tmp_path / "a.wav", voiced_seconds=2.0)
+    voices.vector = (0.0, 1.0)
+    with pytest.raises(ValueError, match="khác"):
+        identity.enroll_voice(tmp_path / "a.wav", voiced_seconds=2.0)
+    faces.found = [(1.0, 0.0), (0.0, 1.0)]
+    with pytest.raises(ValueError, match="nhiều"):
+        identity.enroll_face(b"jpeg")
+
+
+def test_faces_in_view_change_how_dora_talks(tmp_path: Path) -> None:
+    now = [100.0]
+    identity, _, faces = _identity(tmp_path)
+    scene = SceneTracker(identity, clock=lambda: now[0])
+    identity.enroll_face(b"jpeg")
+
+    scene.look("c", b"jpeg")
+    assert "alone with you" in scene.guidance("c", Hearing())
+    assert "là chủ nhân" in scene.guidance("c", Hearing())
+    faces.found = [(1.0, 0.0), (0.0, 1.0)]
+    scene.look("c", b"jpeg")
+    assert "Other people are around" in scene.guidance("c", Hearing())
+    # An uploaded picture says nothing about who is there now.
+    faces.found = [(1.0, 0.0)]
+    scene.look("c", b"jpeg", live=False)
+    assert "1 người khác" in scene.guidance("c", Hearing())
+    now[0] += 91
+    assert scene.guidance("c", Hearing()) == ""
+
+
+def test_profile_file_is_private_and_can_be_deleted(tmp_path: Path) -> None:
+    identity, _, _ = _identity(tmp_path)
+    path = tmp_path / "identity/owner.json"
+    identity.enroll_voice(tmp_path / "a.wav", voiced_seconds=2.0)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert _identity(tmp_path)[0].profile.voices == ((1.0, 0.0),)
+
+    identity.forget()
+
+    assert not path.exists() and identity.profile.voices == ()
+
+
+def test_dora_asks_once_about_a_lasting_mood_of_the_owner(tmp_path: Path) -> None:
+    now = [100.0]
+    identity, _, faces = _identity(tmp_path)
+    scene = SceneTracker(identity, clock=lambda: now[0])
+    identity.enroll_face(b"jpeg")
+
+    def look(**expressions: float) -> Mood | None:
+        faces.expressions = expressions
+        scene.look("c", b"jpeg")
+        return scene.mood_to_ask_about("c")
+
+    assert look(happy=0.95) is None  # one frame is not a mood
+    assert look(happy=0.95) is Mood.LAUGHING
+    scene.asked_about("c", Mood.LAUGHING)
+    assert look(happy=0.95) is None
+    # Laughter that turns to tears is worth asking about right away, but once.
+    look(sad=0.7)
+    assert look(sad=0.7) is Mood.SAD
+    scene.asked_about("c", Mood.SAD)
+    assert look(sad=0.7) is None
+    now[0] += 200
+    assert look(sad=0.7) is Mood.SAD
+    # The vision model disagreed: check again sooner than after a real question.
+    scene.asked_about("c", Mood.SAD)
+    scene.mood_was_wrong("c")
+    now[0] += 50
+    assert look(sad=0.7) is Mood.SAD
+
+    # Someone else's face never makes DORA speak up.
+    faces.found = [(0.0, 1.0)]
+    look(sad=0.9)
+    assert look(sad=0.9) is None

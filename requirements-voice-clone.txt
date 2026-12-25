@@ -1,0 +1,5 @@
+# Optional cloned-voice TTS (TTS_ENGINE=vieneu_clone). Runs on ONNX Runtime;
+# PyTorch is not needed. Adds ~700 MB of packages (gradio, librosa).
+vieneu>=3.8.7,<4
+# tokenizers 1.0 removed Tokenizer.encode, which VieNeu 3.8 still calls.
+tokenizers>=0.20,<1

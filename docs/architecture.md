@@ -1,165 +1,55 @@
 # AI Tutor Architecture
 
-Status: cross-platform multimodal memory companion implemented, 2026-12-08
+Status: Pipecat bilingual local voice runtime implemented, 2026-12-11
 
 ## Summary
 
-The companion uses a modular monolith with clear API, application, port,
-adapter, contract, runtime, and browser-module boundaries. `app.py` remains a
-small compatibility entrypoint and the browser page is a semantic HTML shell.
+DORA remains a modular monolith behind a small FastAPI entrypoint. Pipecat owns
+the language-specific STT and TTS services, while a dedicated local language-ID
+adapter routes audio first. DORA keeps provider-neutral
+ports for deterministic tests, turn orchestration, camera/memory policy, and
+the stable browser protocol.
 
-This is deliberately not a microservice redesign. One process keeps model
-loading, local inference, WebSocket streaming, and deployment simple while
-making the code independently testable and replaceable.
-
-## Implemented Baseline
-
-| Area | Implementation |
-|------|----------------|
-| Backend entrypoint | `app.py` exports `tutor.main.app`; the original routes remain unchanged |
-| Application | `tutor/application/` owns conversation, multimodal-input, vision, memory, and streaming turn orchestration |
-| Providers | `tutor/ports/` defines capabilities; adapters include FFmpeg, faster-whisper/optional MLX ASR, Ollama/OpenAI-compatible text/vision, SQLite memory, and cross-platform Chatterbox |
-| Contracts | Pydantic validates inbound turn configs; typed models preserve outbound wire messages |
-| Runtime | `tutor/runtime/providers.py` owns model caches, provider construction, warmup, and shutdown |
-| Frontend | Markup, CSS, and ES modules own audio, camera consent/modes, frame selection, visual cache, memory UI, transport, state, and rendering |
-| Tests | Python unit/contract/integration tests and Node browser tests use fake providers/camera and never load real ASR/TTS models |
-| Memory | Browser-session short-term history; local SQLite long-term memories only |
-| Privacy | Camera/mic require explicit actions; frames are client-session-only and never persisted by default |
-| Remaining risk | Dependency versions are not locked and Ubuntu/Apple hardware smoke baselines still need recording |
+Text and image completion have one backend: DeepSeek Flash through the
+OpenAI-compatible HTTP/SSE adapter. Ollama, alternate provider selection,
+OpenVINO STT, and the custom Piper wrapper are removed.
 
 ## Runtime Flow
 
 ```text
-Browser text / microphone / uploaded image / Camera Ready / Live Vision
-  -> short-term browser conversation history
-  -> /ws/turn validated config (+ optional binary audio)
-  -> faster-whisper STT for portable voice turns; MLX ASR remains optional
-  -> MultimodalInputOrchestrator classifies visual intent
-       -> reuse fresh client visual context
-       -> or vision_request -> local capture/upload -> vision_response
-  -> ConversationOrchestrator retrieves relevant long-term memories
-  -> configured text provider (Ollama or OpenAI-compatible), or configured
-     vision provider with original question + image(s)
-  -> text_delta events immediately
-       -> sentence splitter
-       -> serialized Chatterbox sentence generation
-       -> PCM16 binary frames
+Browser text / microphone / image / Camera Ready / Live Vision
+  -> bounded browser conversation history
+  -> /ws/turn validated config and optional 16 kHz mono PCM16 WAV
+  -> LanguageRoutedSTT
+       -> Whisper Tiny language identification
+       -> en: Pipecat Whisper base.en
+       -> vi: Gipformer 1.5 68M INT8 (Sherpa Zipformer)
+       -> en vs vi only (vi pools zh/th/km/... confusions)
+       -> unsure: COMPANION_LANGUAGE engine; no speech: empty transcript, no LLM
+  -> normalize transcript
+  -> ChildSafetyFlow (LangGraph): screen -> classify? -> support/redirect/guide/allow
+       -> support/redirect: fixed reply, no memory/camera/tools/model call
+  -> BehaviorOrchestrator
+       -> English/Vietnamese dominant-language detection
+       -> safety, perception, memory, learning, and conversation arbitration
+  -> visual intent request/reuse when needed
+  -> ConversationOrchestrator and local SQLite memory
+  -> DeepSeek Flash streaming completion
+  -> text_delta immediately
+  -> sentence splitter
+  -> PipecatPiperTTS
+       -> English Piper voice or Vietnamese Piper voice
+       -> Pipecat PiperTTSService
+  -> tts_start + 22.05 kHz little-endian PCM16 chunks
   -> browser Web Audio scheduling
   -> text_done + tts_done
-
-Live Vision (explicit mode)
-  -> local frame interval + pixel-change selection
-  -> /api/vision/observe
-  -> local vision Ollama model
-  -> temporary live observation in browser; no image persistence
 ```
 
-Stop-audio and barge-in invalidate the current turn, close its socket, cancel
-upstream LLM work, stop queued TTS, and stop scheduled browser buffers.
+The browser still sends one JSON configuration frame and then one binary audio
+frame. The backend still emits the existing ordered JSON events and raw PCM16
+audio without a WAV header.
 
-## Folder Structure
-
-The current layout follows these boundaries. Add modules only when a real
-responsibility needs a home.
-
-```text
-.
-├── app.py                         # compatibility entrypoint: app:app
-├── tutor/
-│   ├── main.py                    # create_app + single composition root
-│   ├── config.py                  # typed settings loaded once
-│   ├── api/
-│   │   ├── http.py                # / and /api/health
-│   │   ├── ws_turn.py             # text/audio/vision turn protocol
-│   │   ├── vision.py              # selected-frame live observation endpoint
-│   │   └── memory.py              # long-term memory CRUD
-│   ├── application/
-│   │   ├── turn_service.py        # input -> vision/memory -> LLM -> TTS
-│   │   ├── conversation_orchestrator.py
-│   │   ├── vision_orchestrator.py # intent planning + VisionManager
-│   │   ├── memory_manager.py      # extraction, retrieval, dedup, privacy
-│   │   ├── events.py              # provider-neutral turn events
-│   │   └── text_stream.py         # sentence splitting and cancellation
-│   ├── contracts/
-│   │   ├── ws_turn.py             # text/audio/image/vision wire schemas
-│   │   ├── vision.py              # live observation contracts
-│   │   └── memory.py              # memory CRUD contracts
-│   ├── domain/
-│   │   ├── messages.py            # roles, bounded conversation history
-│   │   ├── prompts.py             # configurable companion personality
-│   │   └── speech_text.py         # TTS-safe text normalization
-│   ├── ports/
-│   │   ├── audio.py               # AudioPreprocessor
-│   │   ├── stt.py                 # SpeechToText
-│   │   ├── llm.py                 # StreamingChatModel
-│   │   ├── vision.py              # StreamingVisionProvider
-│   │   ├── memory.py              # repository + embedding interfaces
-│   │   └── tts.py                 # StreamingTextToSpeech
-│   ├── adapters/
-│   │   ├── audio/ffmpeg.py
-│   │   ├── stt/faster_whisper.py  # portable CPU/CUDA default
-│   │   ├── stt/qwen3_asr.py       # optional Apple Silicon MLX
-│   │   ├── stt/whisper_mlx.py     # optional Apple Silicon MLX
-│   │   ├── stt/parakeet.py        # optional Apple Silicon MLX
-│   │   ├── llm/ollama.py
-│   │   ├── vision/ollama.py
-│   │   ├── openai_compatible/chat.py
-│   │   ├── openai_compatible/vision.py
-│   │   ├── memory/sqlite.py
-│   │   ├── memory/hashing.py
-│   │   └── tts/chatterbox.py
-│   └── runtime/
-│       └── providers.py           # model caches, locks, adapter construction
-├── data/                          # SQLite long-term memory (gitignored)
-├── static/
-│   ├── index.html                 # semantic shell only
-│   ├── css/app.css
-│   └── js/
-│       ├── main.js                # browser composition root
-│       ├── audio/                 # capture, VAD, WAV, playback
-│       ├── camera/                # consent modes, capture, upload, context
-│       ├── memory/client.js
-│       ├── state/store.js
-│       ├── transport/turn_socket.js
-│       ├── transport/vision_api.js
-│       └── ui/view.js
-├── tests/
-│   ├── unit/
-│   ├── contract/
-│   ├── integration/
-│   └── browser/
-├── docs/
-├── package.json                   # ES-module test runner only
-├── requirements-dev.txt
-└── voice/reference.wav
-```
-
-`app.py` remains a compatibility shim so `uvicorn app:app` continues to work.
-The top-level `tutor` package avoids a module and package both being named
-`app`.
-
-## Module Responsibilities
-
-| Module | Owns | Must not own |
-|--------|------|--------------|
-| `api/http.py` | HTTP routes and response mapping | Prompt policy or provider calls |
-| `api/ws_turn.py` | Text/audio/vision frame order, validation, event serialization | Model or memory implementation details |
-| `application/turn_service.py` | Turn lifecycle, visual resolution, concurrency, cancellation | FastAPI, SQLite, MLX, or PyTorch SDK types |
-| `application/vision_orchestrator.py` | Visual-intent classification, frame policy, live observation | Camera permission UI or storage |
-| `application/memory_manager.py` | Memory extraction, retrieval, deduplication, expiry, privacy | HTTP or raw SQL |
-| `application/conversation_orchestrator.py` | Provider choice, memory context, message assembly, turn recording | Wire framing |
-| `domain/` | Prompt rules, bounded messages, speech text rules | Network calls or browser state |
-| `ports/` | Stable provider-neutral capabilities | Concrete SDK imports |
-| `adapters/` | faster-whisper and optional MLX STT, Ollama/OpenAI-compatible text/vision, SQLite, hashing embeddings, cross-platform Chatterbox, FFmpeg | API framing or browser behavior |
-| `runtime/` | Model caches, locks, construction, shutdown | Business decisions |
-| `contracts/ws_turn.py` | Wire schema and protocol versioning | Provider-specific fields |
-| Browser `transport/` | WebSocket lifecycle and protocol adaptation | VAD math or DOM rendering |
-| Browser `audio/` | Capture, VAD, WAV encoding, playback scheduling | Conversation policy |
-| Browser `camera/` | Explicit camera modes, local stream, frame capture, upload, visual cache | Model calls or memory persistence |
-| Browser `memory/` | Memory API client | Raw memory decisions |
-| Browser `state/` + `ui/` | Explicit state and rendering | Model/provider behavior |
-
-## Dependency Rules
+## Boundaries
 
 ```text
 api -> application -> ports
@@ -171,192 +61,532 @@ contracts domain      adapters
           runtime/composition
 ```
 
-- Dependencies point inward toward application/domain ports.
-- Adapters implement ports and may import provider SDKs.
-- The composition root is the only place that selects concrete adapters.
-- Browser modules use standard ES module imports with no build step initially.
-- Cross-layer data uses dataclasses, Pydantic models, or primitives, never
-  Whisper, MLX, PyTorch, Ollama, Chatterbox, NumPy model objects, or WebSocket
-  objects.
+- `api` owns FastAPI routes, WebSocket framing, validation, and serialization.
+- `application` owns turn lifecycle, behavior arbitration, visual resolution,
+  memory policy, history assembly, and sentence-level TTS scheduling.
+- `ports` contain no Pipecat, DeepSeek, OpenVINO, browser, SQLite, or FastAPI
+  types.
+- `adapters` own Pipecat service construction and frame translation, DeepSeek
+  SSE parsing, PyAV, SQLite, and hashing embeddings.
+- `runtime/providers.py` is the only concrete provider composition root.
+- `domain` owns bilingual language detection, prompts, history rules, behavior
+  contracts, and TTS-safe text.
 
-## Provider Interfaces
+Pipecat SDK objects and frames never cross into application or browser code.
+The voice adapters expose only the existing `SpeechToText` and
+`StreamingTextToSpeech` ports.
 
-The exact names can change during implementation, but the capabilities should
-remain this narrow:
+## Folder Structure
+
+```text
+.
+├── app.py
+├── tutor/
+│   ├── main.py
+│   ├── config.py
+│   ├── api/
+│   │   ├── http.py
+│   │   ├── memory.py
+│   │   ├── vision.py
+│   │   └── ws_turn.py
+│   ├── application/
+│   │   ├── behavior_orchestrator.py
+│   │   ├── conversation_orchestrator.py
+│   │   ├── events.py
+│   │   ├── memory_manager.py
+│   │   ├── text_stream.py
+│   │   ├── turn_service.py
+│   │   └── vision_orchestrator.py
+│   ├── orchestration/
+│   │   ├── agent.py
+│   │   ├── safety_flow.py
+│   │   ├── workflow.py
+│   │   └── workflows/{web_search,mcp_tool}.py
+│   ├── contracts/
+│   │   ├── memory.py
+│   │   ├── vision.py
+│   │   └── ws_turn.py
+│   ├── domain/
+│   │   ├── behavior.py
+│   │   ├── child_safety.py
+│   │   ├── language.py
+│   │   ├── messages.py
+│   │   ├── prompts.py
+│   │   └── speech_text.py
+│   ├── ports/
+│   │   ├── audio.py
+│   │   ├── language_id.py
+│   │   ├── llm.py
+│   │   ├── memory.py
+│   │   ├── providers.py
+│   │   ├── stt.py
+│   │   ├── tools.py
+│   │   ├── tts.py
+│   │   └── vision.py
+│   ├── adapters/
+│   │   ├── audio/pyav.py
+│   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
+│   │   ├── tts/{chotu_onnx,chotu_g2p,pipecat_piper,vieneu_clone,routed}.py
+│   │   ├── openai_compatible/{chat,vision,common}.py
+│   │   ├── mcp/{client,config}.py
+│   │   └── memory/{hashing,sqlite}.py
+│   └── runtime/providers.py
+├── static/
+│   ├── index.html
+│   ├── css/
+│   └── js/{audio,camera,memory,state,transport,ui}/
+├── tests/{unit,contract,integration,browser}/
+└── docs/
+```
+
+## Provider Ports
 
 ```python
-class AudioPreprocessor(Protocol):
-    def prepare(self, data: bytes, suffix: str, workdir: Path) -> Path: ...
-
 class SpeechToText(Protocol):
-    def transcribe(self, wav_path: Path) -> str: ...
-
-class StreamingChatModel(Protocol):
-    def stream(self, messages: Sequence[ChatMessage]) -> AsyncIterator[str]: ...
-
-class StreamingVisionProvider(Protocol):
-    def stream(
-        self,
-        messages: Sequence[Mapping[str, object]],
-        images: Sequence[VisionImage],
-    ) -> AsyncIterator[str]: ...
-
-class MemoryRepository(Protocol):
-    def list_memories(self) -> list[MemoryRecord]: ...
-    def save_memory(self, memory: MemoryRecord) -> None: ...
-    def delete_memory(self, memory_id: str) -> bool: ...
+    def warmup(self) -> None: ...
+    async def transcribe(self, wav_path: Path) -> str: ...
 
 class StreamingTextToSpeech(Protocol):
     sample_rate: int
-    def stream_pcm16(self, text: str) -> Iterator[bytes]: ...
+    def warmup(self) -> None: ...
+    def stream_pcm16(self, text: str) -> AsyncIterator[bytes]: ...
 ```
 
-`TurnService` moves blocking provider calls to worker threads, serializes
-model generation, and emits a provider-neutral event stream. The
-WebSocket API translates those events into the wire format.
+STT and TTS are asynchronous at the port boundary. `TurnService` no longer
+needs a custom TTS worker thread or blocking audio queue. Two asyncio tasks
+stream provider events into one serialized event queue:
 
-## Shared Contracts And Configuration
+- LLM text deltas and complete TTS sentences;
+- Pipecat Piper audio chunks and TTS lifecycle events.
 
-- Validate inbound config, roles, history bounds, suffix, and message types at
-  the WebSocket boundary.
-- Centralize event discriminators and payload models in one backend contract
-  module; document the same event table for browser transport tests.
-- Preserve the current unversioned `/ws/turn` during migration. Add capability
-  or version negotiation only through a separate approved change.
-- Load environment values once into a frozen typed settings object.
-- Select text and vision providers independently through `LLM_PROVIDER` and
-  `VISION_PROVIDER`; both default to `ollama`.
-- If `VISION_MODEL` starts with `deepseek` and `VISION_PROVIDER` is omitted,
-  infer `openai_compatible` and reuse the configured LLM endpoint/key.
-- OpenAI-compatible providers use bearer authentication when an API key is set
-  and consume standard SSE `choices[].delta.content` chunks.
-- `auto` thinking mode disables DeepSeek thinking for direct spoken responses;
-  explicit `enabled` or `disabled` values override this behavior.
-- Vision image inputs cross the port as typed `VisionImage` values; the
-  OpenAI-compatible adapter converts them to data-URL content parts.
+Cancellation cancels both tasks, closes the sentence queue, and prevents late
+audio from escaping the turn.
 
-- Resolve filesystem paths from the project root, not import-time globals.
-- Keep the tutor system prompt in `domain/prompts.py`; clients may override it
-  only through the existing validated field.
-- `STT_MODEL` selects the concrete local adapter by model identity. Portable
-  names such as `large-v3-turbo` use faster-whisper; `mlx-community` Qwen and
-  Whisper models use optional Apple Silicon adapters, and Parakeet retains its
-  compatibility adapter.
-- `STT_DEVICE` and `STT_COMPUTE_TYPE` configure the portable faster-whisper
-  runtime without changing application or API code.
-- If a configured optional MLX STT dependency is absent, composition falls
-  back to the portable model and logs the requested/fallback model.
-- `STT_HOTWORDS` is passed to local ASR adapters as a bounded bias for product
-  names and recurring proper nouns; it must not carry sentences or personal
-  memory.
-- `STT_LANGUAGE` is limited to `auto`, `vi`, or `en`; forced modes trade
-  bilingual switching for more deterministic decoding.
-- `TTS_DEVICE=auto` selects CUDA, MPS, or CPU for the portable Chatterbox
-  runtime.
-- TTS composition prefers the portable Chatterbox API when available and
-  selects the legacy MLX adapter only when that API is absent.
-- Portable Chatterbox compatibility checks the installed
-  `from_pretrained` signature: Nano is requested when supported, otherwise the
-  standard Turbo checkpoint is used.
+## Pipecat Adapters
 
-## Multimodal Turn Contract
+### STT
 
-- `input_mode` supports `audio` and `text`; legacy clients that omit it remain
-  audio turns.
-- A turn may include up to four validated JPEG/PNG/WebP attachments.
-- Visual intent planning runs after text or STT produces the user message.
-- Current-scene/object/read intents may request a new frame. Follow-up and
-  comparison intents prefer cached frames within their TTL.
-- Intent planning recognizes English and Vietnamese scene/object/read/reuse
-  phrases, including explicit photo-capture requests.
-- `vision_request` is sent on the same WebSocket only when visual input is
-  required. The browser responds with `vision_response` containing validated
-  images or an explicit unavailable reason.
-- The original user question and selected images reach one vision-model request.
-- Completed turns expose `model_used`; image-bearing turns must report the
-  configured vision model, while ordinary turns report the text model.
-- Turns with images include explicit response guidance for natural spoken scene
-  descriptions, cautious interpretation, and no invented visual details.
-- Text-only turns never invoke the vision model.
+- With `SPOKEN_LANGUAGES=en,vi`, `WhisperLanguageIdentifier` uses `models/faster-whisper/tiny` and
+  `detect_language` before any STT model runs.
+- `LanguageRoutedSTT` accepts only `en` and `vi` above the configured minimum
+  confidence. Unsupported languages return an empty transcript without calling
+  an STT provider, DeepSeek, memory, or TTS.
+- English (only with `SPOKEN_LANGUAGES=en,vi`) uses `models/faster-whisper/base.en` by default, or NVIDIA Parakeet
+  TDT 0.6B v3 (`STT_ENGINE_EN=sherpa_parakeet`) where RAM allows.
+- Vietnamese uses the local Gipformer 1.5 68M INT8 Zipformer transducer
+  through the Sherpa adapter.
+- `SherpaOfflineSTT` runs every sherpa-onnx family the app supports: Zipformer
+  (`sherpa_zipformer`), Parakeet (`sherpa_parakeet`), Qwen3-ASR
+  (`sherpa_qwen3`), and Cohere Transcribe (`sherpa_cohere`).
 
-## Camera Modes
+STT bake-off (2026-12-16, Mac CPU, 4 threads, int8). English: 73 clean
+LibriSpeech clips + 120 with household/babble/fan noise. Vietnamese: 240
+GigaSpeech2 clips clean and noisy. Noise: 136 noise-only clips.
 
-| Mode | Local stream | Upload/analysis behavior |
-|------|--------------|--------------------------|
-| Off | Stopped and cleared | Visual request offers explicit camera enable or upload |
-| Ready | Active after user consent | Frames captured only for visual turns |
-| Live | Active after explicit live enable | Changed frames analyzed at configured interval |
+| Model | en clean / noisy WER | vi clean / noisy WER | p50 | RAM | Noise-only clips with text |
+|-------|----------------------|----------------------|-----|-----|----------------------------|
+| Whisper base.en | 9.2% / 14.1% | - | 458 ms | 0.4 GB | few |
+| Parakeet TDT 0.6B v3 | 3.0% / 4.1% | - | 120 ms | 1.5 GB | 28/136, 1 past the gate |
+| Cohere Transcribe 2B | 2.1% / 2.4% | 12.5% / 16.7% | 523 ms | 3.9 GB | 110/136 ("Thank you.") |
+| Qwen3-ASR 0.6B | 4.3% / 6.8% | 15.1% / 19.7% | 577 ms | 3.0 GB | 46/136 |
+| Whisper large-v3-turbo | 4.3% / 4.5% | 15.5% / 19.7% | 3.9 s | 1.6 GB | - |
+| Gipformer 1.5 68M | - | 7.5% / 9.2% | 87 ms | 0.5 GB | - |
 
-The browser retains at most three frames in memory with a server-configured
-TTL. Camera Off clears this cache and the live observation. Images never pass
-through the memory repository.
+Cohere Transcribe is the most accurate English model but invents "Thank you."
+from silence and noise and reports no confidence to gate it, so Parakeet is
+the English choice. Gipformer stays for Vietnamese: the LLM-decoder models
+drop sentence endings. Cohere Transcribe 2.0 nano needs a sherpa-onnx newer
+than 2.0.4. Young children's speech stays hard for every model tested.
+- Both language providers are lazy and cached independently, so only languages
+  actually used consume model RAM.
+- Audio is validated as 16 kHz mono PCM16 WAV and passed to Pipecat as raw PCM.
+- Pipecat `ErrorFrame` values become provider-neutral errors.
+- The optional MLX import is bypassed on headless macOS so Faster Whisper can
+  still run on CPU; Ubuntu ARM64 does not take that path.
 
-## Memory Model
+### TTS
 
-- Short-term conversation memory is browser-session state sent as bounded
-  history.
-- Long-term SQLite memories are limited to preference, fact, and profile items.
-- Local hashing embeddings provide deterministic semantic retrieval without a
-  model download. The embedding interface can later use MLX or another local
-  embedding provider.
-- Normalization and cosine similarity deduplicate memories.
-- Expired memories are excluded from retrieval; importance and recency affect
-  ranking.
-- Memory creation rejects likely emails, phone numbers, passwords, tokens,
-  account numbers, and similar sensitive content.
-- `/api/memories` supports list, create, edit, delete, and clear.
+- `PipecatPiperTTS` lazily creates one `PiperTTSService` per language and caches
+  both voices.
+- English voice: `en_US-lessac-high`.
+- Vietnamese voice: `vi_VN-vais1000-medium`.
+- Voice selection is deterministic from the completed sentence text.
+- Every completed sentence is synthesized independently, preserving
+  first-audio latency.
+- Both voice configs must advertise the same sample rate because the WebSocket
+  turn sends one `tts_start.sample_rate`.
+- Pipecat audio frames are reduced to raw bytes at the adapter boundary.
 
-## Extension Paths
+### Chotu-TTS (default)
 
-New LLM provider: implement `StreamingChatModel`, select it in the composition
-root, and reuse the turn service and browser protocol.
+`TTS_ENGINE=chotu` (the default) selects `ChotuOnnxTTS`: a ~1.2 MB int8
+streaming ONNX graph exported by the Chotu-TTS Vietnamese fork, one voice
+vector, and `vocab.json`. One voice speaks both languages, so a reply never
+switches models mid-sentence. Text goes through `chotu_g2p` (the fork's
+phonemizer, `uccharan==1.2.2`): Vietnamese syllables get tone tokens and
+English words inside them are read as US English; all-English sentences use
+US English phonemes (`TTS_CHOTU_ENGLISH`). The graph runs chunk by chunk with
+its recurrent state (first chunk 2 phonemes, +8 per step, 16 phonemes of
+lookahead). Each sentence starts from fresh state; barge-in stops between
+sentences, which take milliseconds.
 
-Existing OpenAI-compatible endpoint: set `LLM_PROVIDER=openai_compatible`,
-`LLM_BASE_URL`, `LLM_MODEL`, and optionally `LLM_API_KEY`. DeepSeek Flash uses
-model ID `deepseek-flash`; `deepseek` and `openai` are accepted provider aliases.
+| Engine (Mac M1, 1 thread) | RSS | Synthesis | WER vi / vi+en / en |
+|---------------------------|-----|-----------|---------------------|
+| Chotu int8 | ~100 MB | RTF 0.007, 15-30 ms a sentence | 2% / 19% / 11% |
+| VieNeu v3 Nano + Piper p270 | ~630 MB | RTF 0.26 | 2% / 38% / 1% |
 
-New STT or TTS provider: implement the corresponding port and preserve sample
-rate/format metadata on emitted audio.
+WER from Whisper large-v3-turbo on 4 Vietnamese, 5 mixed and 15 English DORA
+sentences (2026-12-24). English is the weak side: the voice was fine-tuned on
+Vietnamese conversation. `TTS_CHOTU_LANGUAGES=vi` keeps English on Piper.
+Missing files log a warning and keep Piper, which stays downloaded as the
+fallback.
 
-New voice model: keep model loading and conditioning in a TTS adapter/runtime
-cache; UI and turn orchestration remain unchanged.
+### Optional Cloned Voice
 
-New vision provider: implement `StreamingVisionProvider`; intent planning,
-camera consent, and turn streaming remain unchanged.
+`TTS_ENGINE=vieneu_clone` selects `VieneuCloneTTS` (VieNeu-TTS v3, ONNX
+Runtime, no PyTorch, Apache-2.0). `scripts/enroll_voice.py` turns a 3-10 s
+clip into a profile (speaker embedding + reference codes) once, offline; the
+runtime loads only the profile, never the recording.
 
-New memory backend or embedding model: implement `MemoryRepository` or
-`EmbeddingProvider`; memory policy and UI contracts remain unchanged.
+| Model | Rate | Runtime RSS (Mac) | First audio (Mac) | Round-trip WER en / vi |
+|-------|------|-------------------|-------------------|------------------------|
+| v3 Turbo (default) | 48 kHz | 1.1-1.4 GB | 0.3-0.4 s | 8% / 4% |
+| v3 Nano | 24 kHz | ~0.4 GB | 1.4-1.9 s | 41% / 8% |
+| Piper (not cloned) | 22.05 kHz | 120-220 MB | fast | 1% / 2% |
 
-New learning capability: add an application service and ports under a feature
-namespace only after its behavior and storage contract are known. Do not build
-a generic plugin platform preemptively.
+WER comes from 12 English and 12 Vietnamese DORA sentences, synthesized and
+transcribed by the app's own STT (2026-12-16, one 8 s reference clip). Most
+remaining Turbo errors are the first word of a sentence and the name "DORA".
+The reference clip matters: other 8 s windows of the same recording gave
+16-27% English WER. Likeness (speaker-embedding cosine to the real speaker,
+two independent models) rose from 0.46 to 0.65, against 0.70 for the speaker's
+own clips, once the reference kept only that speaker's speech, cut pauses, and
+skipped the denoiser; English WER rose with it, since a child-like voice is
+less crisp.
 
-## Architectural Decisions
+Enrollment peaks at 1.1 GB (Nano) or 2.2 GB (Turbo), so run it on a desktop.
+`TTS_CLONE_LANGUAGES=auto` (default) follows the profile: Turbo speaks English
+and Vietnamese; Nano speaks Vietnamese only. An explicit list or a Nano
+profile wraps the clone in `LanguageRoutedTTS`: listed languages use the
+cloned voice, resampled to Piper's 22.05 kHz so the turn keeps one
+`tts_start.sample_rate`; the others stay on Piper. A missing
+package or profile logs a warning and keeps Piper. Turbo uses fp32 because
+its int8 graph needs x86 VNNI. Fixed English safety replies spell out
+negations ("is not", "do not"): both clone models blurred "can't" into "can"
+in an STT round trip, while Piper did not.
 
-| Accepted Decision | Rationale |
-|-------------------|-----------|
-| Keep one backend process | All AI models are local and latency-sensitive; service boundaries would add coordination cost |
-| Use ports/adapters | Allows deterministic tests and provider replacement without changing turn or UI logic |
-| Keep vanilla browser ES modules | Current UI needs no framework; modules improve testability without a build/runtime migration |
-| Preserve wire format during refactor | Avoids simultaneous frontend/backend risk and protects streaming behavior |
-| Introduce composition root and typed config | Makes model caches, locks, and providers explicit and replaceable |
-| Add contract tests before route extraction | Prevents subtle event-order, cancellation, and PCM regressions |
-| Keep camera frames client-session-only | Satisfies privacy goals while preserving follow-up visual context |
-| Use server-driven visual intent | Voice questions are classified only after STT, and one multimodal request keeps image + question aligned |
-| Persist long-term memories only | Avoids storing raw conversation or images by default |
-| Use local hashing embeddings initially | Provides zero-download semantic retrieval behind a replaceable interface |
-| Keep provider selection in runtime configuration | Allows Ollama, DeepSeek, or another compatible endpoint without application/browser changes |
-| Normalize image inputs at the vision port | Prevents provider-specific base64/data-URL assumptions from leaking into orchestration |
+The clone also copies the reference's pace. A slow 6-year-old reference made
+DORA speak 2.4x slower than Piper. `enroll_voice.py --tempo 1.3` speeds the
+reference up (pitch kept) before enrollment: 26% shorter English and 21%
+shorter Vietnamese audio, and as much less generation work, with the same
+clarity and slightly less likeness. Beyond 1.3x clarity drops fast (1.6x:
+English WER 31%, 1.9x: Vietnamese WER 16%).
 
-These decisions are now represented in code and covered by the baseline test
-suite.
+### Voice Transcript Gate
+
+Noise, sound effects, and unclear audio can pass the browser VAD and come back
+from STT as filler, loops, or text. `domain/transcript_gate.py` decides whether
+a voice transcript is worth answering; a rejected voice turn ends with
+`empty_transcript` and the LLM is never called. Typed text is never gated.
+
+- Rules: no letters, non-Latin script, sound captions (`[Music]`, `LAUGHTER`),
+  known Whisper phrases ("Thanks for watching"), filler only ("uh", "ờ"),
+  repetition loops ("Hey! Hey! Hey!").
+- Confidence: STT adapters return `ScoredTranscript` with the decoder's mean
+  token log-probability (Whisper `avg_logprob`, Gipformer `ys_log_probs`).
+  Defaults `STT_MIN_CONFIDENCE_EN=-1.0` and `STT_MIN_CONFIDENCE_VI=-0.45`.
+- Short answers ("yes", "không", "ừ") are kept: they mean something after a
+  question.
+- Calibration (2026-12-16): all 324 real en/vi speech clips (clean, noisy, a
+  child) kept except one already misrouted; noise-only clips answered dropped
+  from 8 to 4 of 96 (lone "Ừ"). Background talkers remain real speech to STT
+  (32 of 40 still answered); that needs speaker or direction detection.
+- No server-side denoiser: GTCRN before STT raised Gipformer WER on every
+  noisy condition (household 5 dB 8.9% -> 10.5%, babble 10 dB 9.5% -> 12.6%)
+  and did not help clean speech. The browser already applies WebRTC noise
+  suppression, echo cancellation, and gain control.
+
+## DeepSeek Boundary
+
+- `DEEPSEEK_MODEL` accepts only `deepseek-flash`.
+- Text and image calls share one base URL, model, and API key.
+- The adapter calls Chat Completions with SSE streaming.
+- Only standard `choices[].delta.content` reaches the application.
+- Thinking/reasoning-only fields are never returned to users or TTS.
+- Local model files and provider SDK objects stay out of application code.
+
+## Spoken Language Policy
+
+- `SPOKEN_LANGUAGES=vi` (the default) sends every voice turn straight to the
+  Vietnamese engine. No language-ID or English model is loaded. On the 1 vCPU
+  server Whisper Tiny language ID cost 1.1-1.4 s per spoken turn against
+  0.2-0.4 s for Gipformer, which is why typing felt instant and speaking did not.
+- `SPOKEN_LANGUAGES=en,vi` restores language ID and routing. A bilingual STT
+  model can later replace the Vietnamese one behind the same `SpeechToText` port.
+
+The rest of this section applies to typed text and to replies.
+
+- `tutor/domain/language.py` detects the dominant supported language using
+  Vietnamese characters and deterministic word signals.
+- `COMPANION_LANGUAGE=auto` uses English only as the fallback for ambiguous
+  empty or very short input.
+- `BehaviorDecision.response_language` is selected per turn.
+- Behavior guidance instructs the model to answer in the detected language and
+  mirror the dominant language when the child mixes English and Vietnamese.
+- TTS cleans Markdown/URLs and suppresses scripts neither Piper voice supports.
+
+## Scene And Owner Awareness
+
+`application/scene.py` runs next to STT on each voice turn and turns what it
+finds into prompt guidance. It adds no WebSocket events and no fixed replies.
+
+- Noise: `domain/sound.py` compares background with voice level inside the clip.
+  From 75%, or from 40% when Gipformer's own confidence is low, the reply
+  suggests a way to reduce noise, at most every 3 minutes. A noisy turn with no
+  recognizable word is answered at most every 30 seconds.
+- Voice: `application/owner_identity.py` compares a CAM++ embedding (sherpa-onnx)
+  with the enrolled samples: owner, other, or unsure. With `OWNER_ONLY=true` (the
+  default) another speaker's turn ends as `empty_transcript` with
+  `reason: not_owner`, before any LLM call. With `false`, another speaker's turn
+  neither reads nor writes the owner's memories. Unsure is treated as the owner.
+- Faces: YuNet + SFace (OpenCV) count faces and look for the owner, only in
+  Live Vision frames and in pictures a turn already uses. The result is added to
+  the live description and the prompt, since the vision model cannot know who
+  the owner is. Live Vision resends a still scene every 60 s.
+- Speaking first (`SPEAK_FIRST=true`): in Live Vision the browser posts a frame to
+  `/api/vision/look` every 3 s, once a face is enrolled. The check is local. When
+  the owner's face looks happy or sad in two looks in a row, the browser starts a
+  turn with `initiative: laughing|sad` and that frame, if nobody is talking. The
+  vision model confirms the mood, or answers `[[SILENT]]` and the turn ends as
+  `empty_transcript` with `reason: nothing_to_say`. DORA asks at most every 3
+  minutes (tears after a laugh count anew); the mood never becomes a memory. Such
+  a turn has no `transcript` event.
+- Nothing is analyzed before the owner enrolls. `data/identity/owner.json`
+  (mode 0600) holds embeddings only, never audio or pictures.
+- `GET/DELETE /api/identity`, `POST /api/identity/voice`, `POST
+  /api/identity/face` back the "Nhận diện chủ nhân" panel. Like the memory API
+  they have no login: protect the host before exposing it.
+- This is a convenience, not authentication: a recording can pass as the owner.
+
+Denoising (GTCRN) was tried and left out: it made Gipformer's errors worse.
+
+## General Behavior Orchestration
+
+`BehaviorOrchestrator` remains the only application-level behavior authority.
+Its deterministic priority is:
+
+1. Safety.
+2. Perception.
+3. Memory control.
+4. Learning/extension.
+5. General language.
+
+Session continuity, expression, and capability synergy are composed across the
+selected behavior. Safety remains active in the background. The orchestrator
+does not call Pipecat, DeepSeek, browser APIs, or storage.
+
+## WebSocket Compatibility
+
+Preserved:
+
+- `/`, `/api/health`, and `/ws/turn`;
+- one JSON config frame followed by binary audio for audio turns;
+- `transcript` before assistant `text_delta`;
+- `tts_start` before the first binary audio chunk;
+- little-endian PCM16, one channel, with the advertised sample rate;
+- `text_done` and `tts_done`, plus typed errors;
+- `vision_request` / `vision_response` on the same socket;
+- disconnect, stop-audio, barge-in, and queue shutdown behavior.
+
+Added without changing the above:
+
+- Early speech recognition. When the speaker first pauses (350 ms of
+  silence), the browser may send the utterance so far with
+  `"await_commit": true`. The server transcribes it during the rest of the
+  end-of-speech silence but emits nothing, not even an error, until the
+  browser sends `{"type":"commit"}`; `{"type":"cancel"}`, a closed socket,
+  or 20 s without a commit drops the turn. If the speaker goes on, the
+  browser cancels and later sends the full utterance as usual. This saves
+  about 0.65 s plus connection and upload time; measured word error rate
+  is unchanged (6.86% vs 6.60% on 23 clips, within noise-to-noise variation).
+- TTS pacing. Sentence-level engines may receive a long sentence in clause
+  pieces when it would not be synthesized before the queued audio ends
+  (`application/tts_pacing.py`). Event order and PCM framing are unchanged.
+
+## Vision And Privacy
+
+- Camera and microphone require explicit user actions.
+- Camera Off / Ready / Live states remain visible with immediate controls.
+- Frames are selected and resized in the browser before upload.
+- Visual frames are browser-session-only and never enter SQLite memory.
+- Text-only turns do not call the image model.
+- Image-bearing turns use DeepSeek Flash with the original user question.
+
+### Deciding when to take a photo
+
+Two layers decide whether a turn needs a camera frame, both before any text,
+TTS, or history is produced:
+
+1. **Rules** (`application/vision_orchestrator.py`): English and Vietnamese
+   patterns for "take a photo", "what is this", "read this", and showing
+   phrases ("look at my drawing", "xem cái này"). Compare/reuse follow-ups
+   ("which one is bigger", "nó màu gì") fire only when the browser reports a
+   recent frame via `TurnConfig.recent_visual_age_ms` (within the visual TTL)
+   or Live Vision is on, so ordinary chat never triggers a capture.
+2. **Model** (`MODEL_VISUAL_REQUESTS=true`): when the rules do not ask and the
+   turn has no image and is not a safety turn, the prompt adds
+   `VISUAL_REQUEST_GUIDANCE`. The model may answer with exactly `[[LOOK]]`.
+   `TurnService` reads the opening of the stream through `LookRequestFilter`;
+   on the marker it closes that stream, emits one `vision_request`
+   (Perception mode), and re-prepares the turn with the returned image. The
+   marker is stripped from any other position and never reaches the user,
+   TTS, or history. If no frame arrives, the turn ends with the usual typed
+   error.
+
+## Memory
+
+- Browser history is bounded (12 messages) and remains session-local; the
+  server keeps the newest 20 and uses `HISTORY_LIMIT` of them.
+- SQLite stores only permitted long-term memories. Kinds follow Hindsight's
+  memory networks, adapted for a child companion: `profile`, `preference`,
+  `fact` (about the user), `object` (where a thing is), `event` (with a date),
+  `episode` (a shared moment or learning progress,
+  expires after `MEMORY_EPISODE_TTL_DAYS`), and one `summary` (reflected
+  profile).
+- **Retain** (`application/memory_consolidator.py`): explicit commands ("remember
+  that", "my name is") are stored by rules before `text_done`. After the turn,
+  a background task sends the exchange plus related known memories to a
+  low-temperature JSON completion through the `StreamingChatModel` port
+  (`ProviderSet.memory_llm`). Candidates pass the same sensitive filter,
+  deduplication, and item limit. One model call runs at a time; excess work is
+  dropped; failures never reach the turn. Each candidate may carry entities and
+  an event time, replace a known memory it contradicts, or forget one; the model
+  can only point at memories it was shown.
+- Visual turns (image or live-camera context) never pass the reply to retain,
+  so scene details cannot enter long-term memory. Memory-control and safety
+  turns skip retain entirely.
+- **Recall**: reciprocal-rank fusion of semantic (hashing embeddings), keyword
+  (BM25), temporal ("last time", "hôm qua" -> recent episodes), and pinned
+  (importance >= 0.9), shared-entity, named-day, and upcoming-event (36 h)
+  rankings. Dates use `COMPANION_TIMEZONE`. The summary is always included as context.
+- **Reflect**: after `MEMORY_REFLECT_EVERY` changed memories, or on
+  `POST /api/memories/reflect`, the memories are consolidated into the single
+  summary. It is editable and deletable like any memory.
+- Prompt policy lives in `domain/memory_prompts.py`; `MEMORY_REASONING=rules`
+  or a missing API key disables model-based memory and keeps the rules.
+- Sensitive identifiers are rejected; `name` is never set automatically.
+- Users can inspect, edit, delete, clear, group, compact, and reflect memories.
+
+## Child Safety Flow
+
+`tutor/orchestration/safety_flow.py` is a LangGraph `StateGraph`, compiled
+once at startup, that runs before behavior arbitration on every turn:
+
+```text
+START -> screen --(nothing found)--------------------------------> allow
+           |--(ambiguous words, or sad/bullied + classifier)----> classify
+           +--(clear rule match)---------------------------------> decide
+classify -> decide --(self-harm, abuse, danger now)---> support  (fixed reply)
+                   |-(sexual, dangerous instructions)-> redirect (fixed reply)
+                   |-(risky, violent, bullying, sad,
+                   |   private details, rude words)---> guide    (model + guidance)
+                   +-(classifier says harmless)-------> allow
+```
+
+- Policy lives in `tutor/domain/child_safety.py`: bilingual rules, categories,
+  fixed English/Vietnamese replies, model guidance, and the classifier prompt.
+- `screen` uses rules only. Patterns are written against everyday child talk
+  ("con lạc đà", "bị đánh thức", "guns in Fortnite" are not crises); play
+  contexts never trigger a weapons refusal.
+- `classify` sends only ambiguous turns ("my phone is dead" vs "I wish I was
+  dead") and sad/bullied turns to `ProviderSet.safety_llm` (temperature 0,
+  40 tokens, `SAFETY_TIMEOUT_SECONDS`). It may escalate a rule result, never
+  soften it; a timeout or error keeps careful guidance.
+- `support` replies thank the child, say it is not their fault where
+  relevant, point to a trusted adult, and name a free helpline for
+  `SAFETY_REGION` (vn: 111 children's helpline, 113/115). `redirect` replies
+  decline kindly and offer another activity (rotating). Neither calls the
+  voice model; they stream and speak like any reply, with
+  `model_used="dora-safety"`, and `text_done` waits for `tts_start` so the
+  browser keeps the turn until the reply is audible.
+- Support, redirect, and serious categories run in Safety mode: no memory
+  retrieval or storage, tools, or `[[LOOK]]`. Gentler categories keep the
+  normal behavior with guidance; memory storage and tools are off.
+- The flow adds ~1.5 ms per turn on a development Mac. If LangGraph cannot be
+  imported, or the flow raises, `BehaviorOrchestrator` applies the same rules
+  and fixed replies without the graph. `/api/health` reports `safety_flow`
+  (`langgraph` or `rules`) and `safety_classifier`.
+
+## Voice-Agent Workflows (MCP Tools)
+
+DORA can run *workflows*: tasks that need outside data, such as a web search
+for current news. They live in `tutor/orchestration/`:
+
+| File | Role |
+|------|------|
+| `workflow.py` | `Workflow` interface and `ToolBox` (all tools of the configured MCP servers) |
+| `workflows/web_search.py` | `web_search(query)`: one MCP search call, results trimmed and marked untrusted |
+| `workflows/mcp_tool.py` | Exposes any MCP tool as-is (`TOOL_WORKFLOWS=mcp:server.tool`) |
+| `agent.py` | `ToolAgent`: the model -> workflows -> model loop |
+
+The loop is a three-node graph, so it is written directly instead of with
+LangGraph (which would add langchain-core to the 2 GB device):
+
+```text
+respond --(tool calls)--> run workflows (parallel, timed out) --> respond
+   |                                     at most TOOL_MAX_ROUNDS; the last
+   +--(text only)--> done                round cannot call tools
+```
+
+- The voice model sees each workflow as one OpenAI-style function
+  (`ToolCallingChatModel.stream_with_tools`). DeepSeek streams any text it
+  says before a call ("Let me look that up!"); if it says nothing, the
+  workflow's own short announcement is spoken, so the child hears something
+  within a second while the search runs.
+- `ToolAgent.stream()` yields only spoken text, so `TurnService` streams,
+  speaks, probes for `[[LOOK]]`, and cancels it like any reply. Tool calls,
+  MCP traffic, and tool results never reach the screen, TTS, or history.
+- Tools are offered only to text turns outside Safety mode. Tool turns never
+  pass the reply to memory retain (it may repeat web text).
+- Queries that match the memory sensitive-data patterns are not sent.
+  Results are wrapped as untrusted text; the prompt tells the model to ignore
+  instructions inside them and keep only child-suitable facts.
+- MCP servers come from `MCP_CONFIG` (Claude-Desktop format, see
+  `mcp_servers.example.json`), one `MCPToolClient` each in
+  `tutor/adapters/mcp/`. stdio servers get only a minimal environment plus
+  their own `env`, so provider keys never reach them. Servers are discovered
+  in the background at startup; `/api/health` lists active workflows in
+  `tools`.
+
+Adding a workflow: write a class with `spec`, `announcement(language)` and
+`async run(arguments) -> str` in `tutor/orchestration/workflows/`, and build
+it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
+`TOOL_WORKFLOWS=web_search,mcp:weather.get_forecast`.
+
+## Decisions
+
+| Decision | Rationale |
+|----------|-----------|
+| Use Pipecat local Whisper/Piper services | Removes duplicate speech runtimes while retaining a provider-neutral application boundary |
+| Run Tiny Whisper LID before STT | Avoids running one multilingual model for every language; comparing only en/vi keeps short child phrases from being dropped |
+| Use English Base + Vietnamese Sherpa Zipformer | Faster English decoding and a compact Vietnamese-specialized model |
+| Keep routed STT models lazy | Avoids loading both language models unless both languages are used |
+| Keep browser VAD instead of adding server-side Silero VAD | Audio is already segmented before `/ws/turn`; a second VAD adds work without a streaming transport |
+| Keep Whisper Tiny LID instead of ECAPA-TDNN | Avoids PyTorch runtime overhead and ECAPA's documented weakness on children's speech |
+| Use English high + Vietnamese medium Piper | High English quality and the best available official Vietnamese Piper voice |
+| Cache one Piper service per language | Removes voice-switch load stalls without duplicating models per request |
+| Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |
+| Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
+| Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
+| Write the tool loop directly instead of LangGraph | The graph has three nodes; avoiding langchain-core keeps RAM and startup low on Cortex-A53 |
+| Use LangGraph for the child-safety flow (requested 2026-12-16) | Explicit, inspectable support/redirect/guide branches; measured cost ~37 MB RSS and a ~2 s import on a Mac, paid once at startup; rules keep working without it |
+| Optional VieNeu-TTS cloned voice, Piper by default | Local, torch-free, bilingual cloning; Turbo (default) is clearest in en and vi but needs ≥4 GB; Nano fits 2 GB for Vietnamese |
+| Adopt Hindsight ideas, not the Hindsight service | Retain/recall/reflect improve memory without PostgreSQL, a second server, or extra resident RAM on the 2 GB target |
 
 ## Non-Goals
 
-- No microservices, message broker, authentication, or cloud dependency.
-- No cloud storage or remote image analysis by default.
-- No framework or TypeScript migration without a separate measured decision.
-- No change to VAD thresholds, TTS chunking, playback scheduling, or wire
-  payloads as part of a structural-only refactor.
-- No full-duplex model redesign until the current turn architecture is covered
-  by regression tests and an approved feature design.
+- No separate STT/TTS microservices.
+- No cloud speech fallback.
+- No local reasoning model on the 2 GB edge target.
+- No WebSocket protocol redesign in this migration.
+- No image persistence.

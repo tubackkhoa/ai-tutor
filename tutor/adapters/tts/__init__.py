@@ -1,4 +1,3 @@
-from tutor.adapters.tts.chatterbox import ChatterboxTTS
-from tutor.adapters.tts.chatterbox_mlx import ChatterboxMLXTTS
+from tutor.adapters.tts.pipecat_piper import PipecatPiperTTS
 
-__all__ = ["ChatterboxMLXTTS", "ChatterboxTTS"]
+__all__ = ["PipecatPiperTTS"]

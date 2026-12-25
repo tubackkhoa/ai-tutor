@@ -43,6 +43,9 @@
             <div class="system-flags">
               <span class="mic-badge off" id="micBadge">MIC OFF</span>
               <span class="vad-badge" id="vadBadge">Chưa bật</span>
+              <span class="behavior-badge" id="behaviorBadge">
+                CONVERSATION / WARM
+              </span>
             </div>
             <dl class="system-meta">
               <div><dt>LAYER</dt><dd>COMPANION / LIVE</dd></div>
@@ -141,7 +144,7 @@
             <textarea
               id="messageInput"
               rows="2"
-              placeholder="Nhập tin nhắn hoặc mô tả ảnh đã chọn..."
+              placeholder="Nhập tin nhắn hoặc mô tả ảnh đã chọn... (Enter để gửi, Shift+Enter xuống dòng)"
             ></textarea>
             <button class="primary-sm" id="sendTextBtn" type="submit">
               GỬI
@@ -320,6 +323,35 @@
             </div>
           </section>
 
+          <section class="panel owner-panel" id="ownerSection">
+            <div class="panel-heading">
+              <div>
+                <div class="layer-label">TẦNG III / CHỦ NHÂN</div>
+                <h2>Nhận diện chủ nhân</h2>
+              </div>
+              <button class="text-control danger-text" id="forgetOwnerBtn" hidden>
+                XÓA MẪU
+              </button>
+            </div>
+            <div class="owner-row">
+              <div>
+                <strong>Giọng nói</strong>
+                <span id="ownerVoiceState">Chưa đăng ký</span>
+              </div>
+              <button class="secondary" id="enrollVoiceBtn">ĐĂNG KÝ GIỌNG</button>
+            </div>
+            <div class="owner-row">
+              <div>
+                <strong>Khuôn mặt</strong>
+                <span id="ownerFaceState">Chưa đăng ký</span>
+              </div>
+              <button class="secondary" id="enrollFaceBtn">ĐĂNG KÝ MẶT</button>
+            </div>
+            <p class="owner-status" id="ownerStatus" role="status" aria-live="polite">
+              DORA chỉ lưu dãy số đặc trưng, không lưu ghi âm hay ảnh.
+            </p>
+          </section>
+
           <section class="prompt-panel memory-panel" id="memoryPanel">
             <div class="panel-heading">
               <div>
@@ -328,6 +360,12 @@
               </div>
               <div class="memory-actions">
                 <button class="text-control" id="refreshMemoryBtn">REFRESH</button>
+                <button class="text-control" id="compactMemoryBtn">
+                  COMPACT
+                </button>
+                <button class="text-control" id="reflectMemoryBtn" hidden>
+                  REFLECT
+                </button>
                 <button class="text-control danger-text" id="clearMemoryBtn">
                   CLEAR
                 </button>
@@ -336,7 +374,40 @@
             <div class="memory-privacy">
               SQLite cục bộ. Chỉ lưu ký ức dài hạn có chọn lọc. Ảnh không được
               lưu vào bộ nhớ.
+              <span id="memoryModeNote"></span>
             </div>
+            <form class="memory-form" id="memoryForm">
+              <label>
+                <span>TÊN / NHÓM</span>
+                <input
+                  id="memoryNameInput"
+                  maxlength="80"
+                  placeholder="Ví dụ: sở thích, mẹ, toán học"
+                />
+              </label>
+              <label>
+                <span>NỘI DUNG</span>
+                <input
+                  id="memoryTextInput"
+                  maxlength="1000"
+                  required
+                  placeholder="Điều cần ghi nhớ..."
+                />
+              </label>
+              <div class="memory-form-row">
+                <select id="memoryKindSelect">
+                  <option value="fact">fact</option>
+                  <option value="preference">preference</option>
+                  <option value="profile">profile</option>
+                  <option value="object">object</option>
+                  <option value="event">event</option>
+                  <option value="episode">episode</option>
+                </select>
+                <button class="primary-sm" id="saveMemoryBtn" type="submit">
+                  LƯU
+                </button>
+              </div>
+            </form>
             <div class="memory-list" id="memoryList"></div>
           </section>
         </aside>
@@ -344,7 +415,7 @@
 
       <footer class="document-footer">
         <span>DORA · PRODUCT GENESIS / COMPANION SURFACE</span>
-        <span>PARAKEET STT · MULTIMODAL MODEL · SQLITE MEMORY · CHATTERBOX TTS</span>
+        <span>WHISPER STT · MULTIMODAL · SQLITE MEMORY · PIPER TTS</span>
         <span>LOCAL / CONSENT / CONTINUITY</span>
       </footer>
     </div>

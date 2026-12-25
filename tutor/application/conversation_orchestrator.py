@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import date
+from functools import partial
 
+from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
 from tutor.domain.messages import build_messages
-from tutor.domain.prompts import VISION_RESPONSE_GUIDANCE
+from tutor.domain.prompts import (
+    VISION_RESPONSE_GUIDANCE,
+    VISUAL_REQUEST_GUIDANCE,
+    tool_use_guidance,
+)
+from tutor.orchestration.agent import ToolAgent
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.vision import StreamingVisionProvider, VisionImage
 
@@ -16,6 +25,10 @@ class PreparedConversation:
     messages: list[dict[str, object]]
     images: tuple[VisionImage, ...]
     model_name: str
+    use_tools: bool = False
+    language: str = "en"
+    # Names of the workflows the agent ran for this reply (filled while streaming).
+    tool_trace: list[str] = field(default_factory=list)
 
 
 class ConversationOrchestrator:
@@ -26,11 +39,21 @@ class ConversationOrchestrator:
         vision: StreamingVisionProvider,
         memory: MemoryManager,
         history_limit: int,
+        consolidator: MemoryConsolidator | None = None,
+        tool_agent: ToolAgent | None = None,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self._llm = llm
         self._vision = vision
         self._memory = memory
         self._history_limit = history_limit
+        self._consolidator = consolidator
+        self._tool_agent = tool_agent
+        self._today = today
+
+    @property
+    def tools_enabled(self) -> bool:
+        return self._tool_agent is not None and self._tool_agent.enabled
 
     async def prepare(
         self,
@@ -39,6 +62,11 @@ class ConversationOrchestrator:
         images: tuple[ImageAttachment, ...],
         *,
         include_live_context: bool,
+        behavior_guidance: str | None = None,
+        allow_memory: bool = True,
+        allow_visual_request: bool = False,
+        allow_tools: bool = False,
+        language: str = "en",
     ) -> PreparedConversation:
         history = [
             message.model_dump() for message in config.history[-self._history_limit :]
@@ -50,14 +78,35 @@ class ConversationOrchestrator:
             history_limit=self._history_limit,
         )
 
-        memory_context = await asyncio.to_thread(
-            self._memory.context_for_prompt,
-            user_text,
+        memory_context = (
+            await asyncio.to_thread(
+                self._memory.context_for_prompt,
+                user_text,
+            )
+            if allow_memory
+            else ""
         )
         context_messages: list[dict[str, object]] = []
+        if behavior_guidance:
+            context_messages.append({"role": "system", "content": behavior_guidance})
         if images:
             context_messages.append(
                 {"role": "system", "content": VISION_RESPONSE_GUIDANCE}
+            )
+        elif allow_visual_request:
+            context_messages.append(
+                {"role": "system", "content": VISUAL_REQUEST_GUIDANCE}
+            )
+        use_tools = allow_tools and not images and self.tools_enabled
+        if use_tools and self._tool_agent is not None:
+            context_messages.append(
+                {
+                    "role": "system",
+                    "content": tool_use_guidance(
+                        self._today().isoformat(),
+                        ", ".join(self._tool_agent.workflow_names),
+                    ),
+                }
             )
         if memory_context:
             context_messages.append({"role": "system", "content": memory_context})
@@ -82,19 +131,45 @@ class ConversationOrchestrator:
                 for image in images
             ),
             model_name=self._vision.name if images else self._llm.name,
+            use_tools=use_tools,
+            language=language,
         )
 
-    async def stream(self, prepared: PreparedConversation):
-        stream = (
-            self._vision.stream(prepared.messages, prepared.images)
-            if prepared.images
-            else self._llm.stream(prepared.messages)
-        )
-        async for delta in stream:
-            yield delta
+    def stream(self, prepared: PreparedConversation) -> AsyncIterator[str]:
+        if prepared.images:
+            return self._vision.stream(prepared.messages, prepared.images)
+        if prepared.use_tools and self._tool_agent is not None:
+            return self._tool_agent.stream(
+                prepared.messages,
+                language=prepared.language,
+                trace=prepared.tool_trace,
+            )
+        return self._llm.stream(prepared.messages)
 
-    async def record_turn(self, user_text: str) -> None:
+    async def record_turn(
+        self,
+        user_text: str,
+        reply: str | None = None,
+        *,
+        allow_memory: bool = True,
+        share_reply: bool = True,
+    ) -> None:
+        """Store memories from a completed turn.
+
+        Explicit rule-based memories ("remember that ...") are stored before the
+        turn finishes so the very next turn can use them. Model-based retain
+        runs afterwards in the background. Replies grounded in camera images are
+        never shared with retain, so no visual detail reaches long-term memory.
+        """
+        if not allow_memory:
+            return
+        model_retain = self._consolidator is not None and self._consolidator.enabled
         await asyncio.to_thread(
-            self._memory.extract_and_store,
+            partial(self._memory.extract_and_store, explicit_only=model_retain),
             user_text,
         )
+        if self._consolidator is not None:
+            self._consolidator.schedule_retain(
+                user_text,
+                reply if share_reply else None,
+            )

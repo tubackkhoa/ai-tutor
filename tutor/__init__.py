@@ -1,1 +1,1 @@
-"""Local AI English tutor application package."""
+"""Local bilingual AI companion application package."""

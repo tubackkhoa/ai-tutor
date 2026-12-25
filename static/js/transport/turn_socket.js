@@ -5,6 +5,7 @@ export class TurnSocketClient {
     this.generation = 0;
     this.connectTimer = null;
     this.messageChain = Promise.resolve();
+    this.commitOnOpen = false;
   }
 
   start(turn) {
@@ -26,8 +27,25 @@ export class TurnSocketClient {
     );
   }
 
+  // Confirm a provisional (awaitCommit) turn: the pause ended the utterance.
+  // Returns false when the socket is gone, so the caller resends the turn.
+  commit() {
+    const socket = this.socket;
+    if (!socket) return false;
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'commit' }));
+      return true;
+    }
+    if (socket.readyState === WebSocket.CONNECTING) {
+      this.commitOnOpen = true;
+      return true;
+    }
+    return false;
+  }
+
   abort() {
     this.generation++;
+    this.commitOnOpen = false;
     clearTimeout(this.connectTimer);
     this.connectTimer = null;
     this.messageChain = Promise.resolve();
@@ -82,10 +100,19 @@ export class TurnSocketClient {
           attachments: turn.attachments || [],
           camera_mode: turn.cameraMode || 'off',
           live_visual_context: turn.liveVisualContext || null,
-          live_visual_updated_at: turn.liveVisualUpdatedAt || null
+          live_visual_updated_at: turn.liveVisualUpdatedAt || null,
+          recent_visual_age_ms: Number.isFinite(turn.recentVisualAgeMs)
+            ? Math.max(0, Math.round(turn.recentVisualAgeMs))
+            : null,
+          await_commit: Boolean(turn.awaitCommit && turn.audio),
+          initiative: turn.initiative || null
         })
       );
       if (turn.audio) socket.send(turn.audio);
+      if (this.commitOnOpen) {
+        this.commitOnOpen = false;
+        socket.send(JSON.stringify({ type: 'commit' }));
+      }
     };
 
     socket.onmessage = (event) => {
@@ -125,10 +152,14 @@ export class TurnSocketClient {
         return;
       }
 
-      this.handlers.onClose?.({
+      const closeInfo = {
         wasClean: event.wasClean,
         opened,
         turnHadStarted
+      };
+      this.messageChain.then(() => {
+        if (generation !== this.generation) return;
+        this.handlers.onClose?.(closeInfo);
       });
     };
   }
@@ -157,7 +188,7 @@ export class TurnSocketClient {
 
     switch (message.type) {
       case 'empty_transcript':
-        this.handlers.onEmptyTranscript?.();
+        this.handlers.onEmptyTranscript?.(message);
         break;
       case 'transcript':
         this.handlers.onTranscript?.(message.text);

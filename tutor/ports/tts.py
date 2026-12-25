@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import Protocol
 
 
@@ -11,4 +11,4 @@ class StreamingTextToSpeech(Protocol):
 
     def warmup(self) -> None: ...
 
-    def stream_pcm16(self, text: str) -> Iterator[bytes]: ...
+    def stream_pcm16(self, text: str) -> AsyncIterator[bytes]: ...

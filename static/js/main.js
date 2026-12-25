@@ -7,10 +7,15 @@ import {
   attachmentDataUrl,
   imageFileToAttachment
 } from './camera/upload.js';
+import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { ConversationStore, PromptStore } from './state/store.js';
+import {
+  microphoneGate,
+  shouldAbortForSpeechStart
+} from './state/turn_control.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
-import { observeLiveFrame } from './transport/vision_api.js';
+import { lookAtFaces, observeLiveFrame } from './transport/vision_api.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
@@ -18,6 +23,7 @@ const conversation = new ConversationStore({ storage: window.localStorage });
 const prompts = new PromptStore();
 const vad = new VadDetector();
 const memoryClient = new MemoryClient();
+const identityClient = new IdentityClient();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
 
 let sessionActive = false;
@@ -37,10 +43,17 @@ let currentTtsInitialized = false;
 let currentTtsFinished = false;
 let pendingAttachment = null;
 let pendingVision = null;
+// An early (awaitCommit) speech turn waiting for the end of the pause.
+let provisionalTurn = null;
+// Voice samples still to record; the next utterances enroll instead of chatting.
+let voiceSamplesLeft = 0;
+let voiceSampleBusy = false;
 let uploadForVision = false;
 let liveVisualContext = null;
 let liveVisualUpdatedAt = null;
 let liveVisionBusy = false;
+let ownerFaceSamples = 0;
+let quietSince = Date.now();
 
 const playback = new PcmPlayback({
   onProgress: (percent) => view.setTtsProgress(percent),
@@ -52,6 +65,7 @@ const camera = new CameraManager({
   video: view.cameraPreview,
   onModeChange: handleCameraModeChange,
   onLiveFrame: handleLiveVisionFrame,
+  onWatchFrame: watchOwner,
   onError: (error) => {
     view.setCameraState(camera.mode, cameraErrorMessage(error));
   }
@@ -63,13 +77,15 @@ const turnSocket = new TurnSocketClient({
     view.setStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
     refreshSessionUI();
   },
-  onEmptyTranscript: () => {
+  onEmptyTranscript: ({ reason } = {}) => {
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh tự nhiên.',
+        reason === 'not_owner'
+          ? 'Đã bỏ qua: không phải giọng chủ nhân.'
+          : 'Phiên đang bật. Mời bạn nói.',
         'listening'
       );
     } else {
@@ -80,25 +96,28 @@ const turnSocket = new TurnSocketClient({
   onTranscript: (text) => {
     currentUserTranscript = text;
     currentUserBubble = view.appendMessage('user', currentUserTranscript);
-    currentAiBubble = view.appendMessage('ai', '...');
+    currentAiBubble = view.appendMessage('ai', '', { pending: true });
     view.setStatus('AI đang suy nghĩ & trả lời...', 'busy');
   },
   onTextDelta: (delta) => {
+    // DORA speaking first has no user message to open the exchange.
+    currentAiBubble ||= view.appendMessage('ai', '', { pending: true });
     currentStreamedText += delta;
-    if (currentAiBubble) {
-      currentAiBubble.textContent = currentStreamedText;
-      view.scrollConversationToBottom();
-    }
+    scheduleReplyRender();
   },
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
     view.setActiveModel(message.model_used);
-    if (currentAiBubble) {
-      currentAiBubble.textContent = finalReply;
-      view.scrollConversationToBottom();
-    }
+    view.setBehaviorState(
+      message.behavior_mode,
+      message.screen_expression,
+      message.active_capabilities
+    );
+    cancelReplyRender();
+    view.setMessageText(currentAiBubble, finalReply);
 
     conversation.appendTurn(currentUserTranscript, finalReply);
+    scheduleMemoryRefresh();
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -117,7 +136,7 @@ const turnSocket = new TurnSocketClient({
       isProcessingTurn = false;
       isAISpeaking = false;
       view.setStatus(
-        error?.message || 'Không thể khởi động phát âm thanh trên Safari.',
+        error?.message || 'Không thể khởi động phát âm thanh trên Chromium.',
         'error'
       );
       view.setTtsState('Hãy chạm nút micro để bật lại âm thanh');
@@ -138,7 +157,7 @@ const turnSocket = new TurnSocketClient({
       view.setTtsState('Đã tạo xong audio');
       playback.markStreamFinished();
     } else {
-      view.setTtsState('Không có nội dung tiếng Anh để đọc');
+      view.setTtsState('Không có nội dung phù hợp để đọc');
       onTTSFullyEnded();
     }
   },
@@ -153,8 +172,17 @@ const turnSocket = new TurnSocketClient({
     retryAllowed = false;
     view.setTextBusy(false);
     view.hideVisionPrompt();
-    if (currentAiBubble && currentAiBubble.textContent === '...') {
-      currentAiBubble.textContent = `Không thể trả lời: ${message}`;
+    cancelReplyRender();
+    if (currentAiBubble && !currentStreamedText) {
+      view.setMessageText(currentAiBubble, `Không thể trả lời: ${message}`, {
+        error: true
+      });
+    } else if (!currentAiBubble) {
+      view.setMessageText(
+        view.appendMessage('ai', '', { pending: true }),
+        `Không thể trả lời: ${message}`,
+        { error: true }
+      );
     }
     view.setStatus(`Lỗi: ${message}`, 'error');
     refreshSessionUI();
@@ -165,6 +193,7 @@ const turnSocket = new TurnSocketClient({
   },
   onVisionRequest: handleVisionRequest,
   onSocketError: () => {
+    if (provisionalTurn) return;
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -175,11 +204,21 @@ const turnSocket = new TurnSocketClient({
     refreshSessionUI();
   },
   onClose: ({ wasClean, opened, turnHadStarted }) => {
+    if (provisionalTurn) {
+      // An uncommitted early turn ended (server timeout or network): the
+      // speaker is still talking, so the full utterance is sent as usual.
+      provisionalTurn = null;
+      return;
+    }
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
     clearPendingVisionRequest();
-    if (!currentTtsInitialized && isAISpeaking) {
+    if (
+      isAISpeaking &&
+      (!currentTtsInitialized || !playback.isPlaying)
+    ) {
+      playback.stop(false);
       onTTSFullyEnded();
     }
     if (
@@ -197,6 +236,23 @@ const turnSocket = new TurnSocketClient({
   }
 });
 
+// Streamed tokens can arrive faster than the display refreshes; render the
+// accumulated reply once per animation frame instead of once per token.
+let replyRenderFrame = 0;
+
+function scheduleReplyRender() {
+  if (replyRenderFrame || !currentAiBubble) return;
+  replyRenderFrame = requestAnimationFrame(() => {
+    replyRenderFrame = 0;
+    view.setMessageText(currentAiBubble, currentStreamedText);
+  });
+}
+
+function cancelReplyRender() {
+  cancelAnimationFrame(replyRenderFrame);
+  replyRenderFrame = 0;
+}
+
 function refreshSessionUI() {
   view.refreshSessionUI({
     sessionActive,
@@ -213,6 +269,7 @@ async function checkBackend() {
     const response = await fetch('/api/health');
     if (!response.ok) throw new Error('Backend unavailable');
     const data = await response.json();
+    view.setMemoryMode(data.memory_reasoning);
     if (data.visual_context_ttl_seconds) {
       visualContext.ttlMs = data.visual_context_ttl_seconds * 1000;
     }
@@ -226,13 +283,25 @@ async function checkBackend() {
       view.updatePromptBadge(prompts.isCustom);
     }
 
-    if (!(data.llm ?? data.ollama)) {
+    if (!data.llm) {
       view.setStatus(
         `Chưa kết nối được ${data.llm_provider || 'LLM'} (${data.llm_model || 'unknown model'}).`,
         'error'
       );
     } else if (!data.voice_files_present) {
-      view.setStatus('Ollama OK, nhưng thiếu voice/reference.wav.', 'error');
+      view.setStatus(
+        data.tts_error
+          ? `TTS lỗi: ${data.tts_error}`
+          : 'Thiếu model giọng Piper tiếng Anh hoặc tiếng Việt.',
+        'error'
+      );
+    } else if (!data.stt_available) {
+      view.setStatus(
+        data.stt_error
+          ? `STT lỗi: ${data.stt_error}`
+          : 'Thiếu hoặc chưa tải model STT multilingual.',
+        'error'
+      );
     } else {
       view.setStatus('Backend sẵn sàng. Nhấn micro để bắt đầu phiên.');
     }
@@ -258,6 +327,7 @@ function handleCameraModeChange(mode) {
 async function enableCameraReady() {
   try {
     await camera.enableReady();
+    await finishPendingVisionFromCamera();
     view.setStatus('Camera Ready. Camera chỉ chụp khi bạn hỏi về hình ảnh.');
   } catch (error) {
     view.setStatus(cameraErrorMessage(error), 'error');
@@ -268,6 +338,7 @@ async function enableLiveVision() {
   try {
     const interval = Number(view.liveVisionInterval.value);
     await camera.enableLive(interval);
+    await finishPendingVisionFromCamera();
     view.setStatus(
       `Live Vision đang bật. Phân tích khung hình thay đổi mỗi ${interval} giây.`,
       'busy'
@@ -293,7 +364,7 @@ async function handleLiveVisionFrame(frame) {
       conversationId: conversation.id,
       image: frame,
       question:
-        'Describe the important visible details briefly and accurately.',
+        'Mô tả ngắn gọn, chính xác điều quan trọng đang thấy, tối đa 2 câu, bằng tiếng Việt.',
       priorContext: liveVisualContext
     });
     liveVisualContext = observation.summary;
@@ -314,11 +385,48 @@ async function handleLiveVisionFrame(frame) {
   }
 }
 
+// What DORA reacts to on her own: the owner laughing or crying in Live Vision.
+const INITIATIVE_HISTORY = {
+  laughing: '(Chủ nhân đang cười, chưa nói gì.)',
+  sad: '(Chủ nhân đang buồn hoặc khóc, chưa nói gì.)'
+};
+const QUIET_BEFORE_SPEAKING_FIRST_MS = 4000;
+
+function canSpeakFirst() {
+  return (
+    !isProcessingTurn &&
+    !isAISpeaking &&
+    !pendingVision &&
+    !provisionalTurn &&
+    !voiceSamplesLeft &&
+    !micPaused &&
+    vad.state === 'listening' &&
+    !document.hidden &&
+    !view.messageInput.value.trim() &&
+    Date.now() - quietSince >= QUIET_BEFORE_SPEAKING_FIRST_MS
+  );
+}
+
+async function watchOwner(captureFrame) {
+  if (!ownerFaceSamples) return;
+  const frame = captureFrame();
+  const seen = await lookAtFaces({ conversationId: conversation.id, image: frame });
+  if (!seen.ask_about || !canSpeakFirst()) return;
+  beginTurn({
+    inputMode: 'text',
+    text: null,
+    attachments: [frame],
+    status: 'DORA đang để ý đến bạn...',
+    initiative: seen.ask_about
+  });
+  currentUserTranscript = INITIATIVE_HISTORY[seen.ask_about];
+}
+
 async function captureForVisionRequest(request) {
   if (!camera.isReady()) {
     await camera.enableReady();
   }
-  const frame = camera.capture({ source: 'camera', maxWidth: 960 });
+  const frame = camera.capture({ source: 'camera', maxDimension: 960 });
   const images = [frame].slice(0, request.max_images || 1);
   visualContext.add(images);
   return images;
@@ -335,7 +443,7 @@ async function handleVisionRequest(request) {
     return;
   }
 
-  if (camera.isReady()) {
+  if (camera.mode !== 'off') {
     try {
       const images = await captureForVisionRequest(request);
       turnSocket.respondToVision(request.request_id, { images });
@@ -357,6 +465,18 @@ async function handleVisionRequest(request) {
     }, Math.max(5000, (request.timeout_seconds || 30) * 1000 - 3000));
     pendingVision = { request, resolve, timeout };
   });
+}
+
+async function finishPendingVisionFromCamera() {
+  if (!pendingVision || !camera.isReady()) return false;
+  try {
+    const images = await captureForVisionRequest(pendingVision.request);
+    finishPendingVision(images);
+    return true;
+  } catch (error) {
+    view.setStatus(cameraErrorMessage(error), 'error');
+    return false;
+  }
 }
 
 function finishPendingVision(images, unavailableReason = null) {
@@ -406,18 +526,79 @@ async function loadMemories() {
     const items = await memoryClient.list();
     view.renderMemories(items, {
       onEdit: editMemory,
-      onDelete: deleteMemory
+      onDelete: deleteMemory,
+      onDeleteName: deleteMemoriesByName
     });
   } catch (error) {
     view.memoryList.textContent = error.message;
   }
 }
 
-async function editMemory(memory) {
-  const text = window.prompt('Chỉnh sửa ký ức:', memory.text);
-  if (!text || text.trim() === memory.text) return;
+// Model-based retain finishes a moment after the reply; refresh an open
+// memory panel so newly learned memories appear without a manual reload.
+let memoryRefreshTimer = null;
+
+function scheduleMemoryRefresh() {
+  if (!view.memoryPanel.classList.contains('open')) return;
+  clearTimeout(memoryRefreshTimer);
+  memoryRefreshTimer = setTimeout(loadMemories, 4000);
+}
+
+async function reflectMemories() {
+  view.reflectMemoryBtn.disabled = true;
+  view.setStatus('DORA đang tổng hợp hồ sơ ký ức...', 'busy');
   try {
-    await memoryClient.update(memory.id, { text: text.trim() });
+    const result = await memoryClient.reflect();
+    view.setStatus(
+      result.summary
+        ? `Đã tổng hợp hồ sơ từ ${result.source_count} ký ức.`
+        : 'Chưa có ký ức nào để tổng hợp.'
+    );
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  } finally {
+    view.reflectMemoryBtn.disabled = false;
+  }
+}
+
+async function editMemory(memory) {
+  const name = window.prompt('Tên / nhóm ký ức:', memory.name || '');
+  const text = window.prompt('Chỉnh sửa ký ức:', memory.text);
+  if (!text) return;
+  try {
+    await memoryClient.update(memory.id, {
+      name: name === null ? memory.name : name.trim(),
+      text: text.trim()
+    });
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+}
+
+async function saveMemory(event) {
+  event.preventDefault();
+  const text = view.memoryTextInput.value.trim();
+  if (!text) return;
+  try {
+    await memoryClient.create({
+      name: view.memoryNameInput.value.trim() || null,
+      text,
+      kind: view.memoryKindSelect.value
+    });
+    view.memoryNameInput.value = '';
+    view.memoryTextInput.value = '';
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+}
+
+async function deleteMemoriesByName(name) {
+  if (!window.confirm(`Xóa toàn bộ ký ức thuộc tên "${name}"?`)) return;
+  try {
+    await memoryClient.deleteByName(name);
     await loadMemories();
   } catch (error) {
     view.setStatus(error.message, 'error');
@@ -443,9 +624,12 @@ async function startSession() {
     micPaused = false;
     vad.noiseFloor = 0.006;
     vad.smoothedRms = 0;
-    vad.reset();
+    resetVad();
 
-    view.setStatus('Phiên đang bật. Hãy nói tiếng Anh tự nhiên.', 'listening');
+    view.setStatus(
+      'Phiên đang bật. Mời bạn nói.',
+      'listening'
+    );
     refreshSessionUI();
   } catch (error) {
     stopSession();
@@ -461,10 +645,12 @@ async function startSession() {
 function stopSession() {
   sessionActive = false;
   micPaused = false;
+  if (voiceSamplesLeft) stopVoiceEnrollment();
   abortActiveTurn();
+  interruptPlayback();
   playback.stop(true);
   capture.stop();
-  vad.reset();
+  resetVad();
   view.setStatus('Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
   refreshSessionUI();
 }
@@ -481,34 +667,56 @@ function processMicFrame(rawFrame, sampleRate) {
   }
 
   const now = Date.now();
-  const blocked =
-    isProcessingTurn ||
-    now < echoGuardUntil ||
-    (isAISpeaking && !view.bargeInToggle.checked);
+  const gate = microphoneGate({
+    isProcessingTurn,
+    hasPendingVision: Boolean(pendingVision),
+    isAISpeaking,
+    bargeInEnabled: view.bargeInToggle.checked,
+    echoBlocked: now < echoGuardUntil
+  });
 
   const result = vad.processFrame(rawFrame, sampleRate, {
     sensitivity: view.sensitivitySlider.value,
     silenceMs: Number(view.silenceSlider.value),
     isAISpeaking,
     allowBargeIn: view.bargeInToggle.checked,
-    blocked
+    blocked: gate.blocked
   });
 
   view.setMeter(result.level, vad.state === 'speaking');
   if (result.ignored) return;
 
-  if (result.bargeIn) {
+  if (
+    result.bargeIn ||
+    shouldAbortForSpeechStart({
+      visualWaitCanBeInterrupted: gate.visualWaitCanBeInterrupted,
+      speechStarted: result.speechStarted
+    })
+  ) {
     abortActiveTurn();
-    playback.stop(false);
+    interruptPlayback();
   }
 
   if (result.speechStarted) {
+    quietSince = Date.now();
     view.setStatus('Đang nghe bạn nói...', 'speaking');
     refreshSessionUI();
   }
 
-  if (result.utteranceReady) {
-    sendTurnStreaming(result.utteranceReady);
+  if (result.prefetchCancelled) cancelProvisionalTurn();
+  if (result.prefetch && !voiceSamplesLeft) startProvisionalTurn(result.prefetch);
+
+  if (result.utteranceReady && voiceSamplesLeft) {
+    enrollVoiceSample(result.utteranceReady);
+  } else if (result.utteranceReady) {
+    if (!(result.prefetchValid && commitProvisionalTurn())) {
+      sendTurnStreaming(result.utteranceReady);
+    }
+  } else if (result.speechDiscarded) {
+    cancelProvisionalTurn();
+    // Too short to be speech (cough, click, echo tail): go back to listening
+    // visibly instead of showing "listening to you" forever.
+    showIdleStatus();
   }
 }
 
@@ -517,7 +725,7 @@ function commitUtterance(force = false) {
   if (!wavBuffer) {
     if (sessionActive) {
       view.setStatus(
-        'Phiên đang bật. Hãy nói tiếng Anh tự nhiên.',
+        'Phiên đang bật. Mời bạn nói.',
         'listening'
       );
       refreshSessionUI();
@@ -525,7 +733,109 @@ function commitUtterance(force = false) {
     return;
   }
 
-  sendTurnStreaming(wavBuffer);
+  if (voiceSamplesLeft) enrollVoiceSample(wavBuffer);
+  else sendTurnStreaming(wavBuffer);
+}
+
+const VOICE_SAMPLES = 3;
+const VOICE_PROMPTS = [
+  'Xin chào DORA, mình là chủ nhân của bạn đây.',
+  'Hôm nay trời đẹp, mình muốn kể cho bạn nghe một chuyện vui.',
+  'Từ giờ hễ nghe giọng này thì bạn biết ngay là mình nhé.'
+];
+
+function promptVoiceSample(note = '') {
+  const done = VOICE_SAMPLES - voiceSamplesLeft;
+  view.setOwnerStatus(
+    `${note}Câu ${done + 1}/${VOICE_SAMPLES}, hãy đọc: “${VOICE_PROMPTS[done]}”`
+  );
+}
+
+function showOwnerSamples(samples) {
+  ownerFaceSamples = samples.face_samples;
+  view.setOwnerSamples(samples);
+}
+
+async function loadOwnerSamples() {
+  try {
+    showOwnerSamples(await identityClient.status());
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  }
+}
+
+function stopVoiceEnrollment(text = 'Đã hủy đăng ký giọng.') {
+  voiceSamplesLeft = 0;
+  view.setVoiceEnrolling(false);
+  view.setOwnerStatus(text);
+}
+
+async function toggleVoiceEnrollment() {
+  if (voiceSamplesLeft) {
+    stopVoiceEnrollment();
+    return;
+  }
+  if (!sessionActive) await startSession();
+  if (!sessionActive || micPaused) {
+    view.setOwnerStatus('Hãy bật micro trước khi đăng ký giọng.', { error: true });
+    return;
+  }
+  abortActiveTurn();
+  interruptPlayback();
+  resetVad();
+  voiceSamplesLeft = VOICE_SAMPLES;
+  view.setVoiceEnrolling(true);
+  promptVoiceSample('Ở chỗ yên tĩnh. ');
+}
+
+async function enrollVoiceSample(wavBuffer) {
+  if (voiceSampleBusy) return;
+  voiceSampleBusy = true;
+  view.setOwnerStatus('Đang ghi nhận giọng...');
+  try {
+    showOwnerSamples(await identityClient.enrollVoice(wavBuffer));
+    if (!voiceSamplesLeft) return;
+    voiceSamplesLeft -= 1;
+    if (voiceSamplesLeft) promptVoiceSample('Tốt lắm. ');
+    else stopVoiceEnrollment('Xong! DORA đã nhận ra giọng của bạn.');
+  } catch (error) {
+    if (voiceSamplesLeft) promptVoiceSample(`${error.message} `);
+  } finally {
+    voiceSampleBusy = false;
+    showIdleStatus();
+  }
+}
+
+async function enrollFaceSample() {
+  view.enrollFaceBtn.disabled = true;
+  try {
+    // The click is the explicit permission to open the camera.
+    if (!camera.isReady()) await enableCameraReady();
+    if (!camera.isReady()) throw new Error('Hãy cho phép camera để đăng ký mặt.');
+    const image = camera.capture({ source: 'camera', maxDimension: 960 });
+    const samples = await identityClient.enrollFace(image);
+    showOwnerSamples(samples);
+    view.setOwnerStatus(
+      samples.face_samples < 3
+        ? 'Đã nhận mẫu. Quay mặt nhẹ sang bên rồi bấm thêm lần nữa để nhận chuẩn hơn.'
+        : 'Xong! Bật Live Vision để DORA biết khi nào bạn ở trước camera.'
+    );
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  } finally {
+    view.enrollFaceBtn.disabled = false;
+  }
+}
+
+async function forgetOwner() {
+  if (!window.confirm('Xóa toàn bộ mẫu giọng và khuôn mặt của chủ nhân?')) return;
+  try {
+    await identityClient.forget();
+    stopVoiceEnrollment('Đã xóa mẫu nhận diện.');
+    await loadOwnerSamples();
+  } catch (error) {
+    view.setOwnerStatus(error.message, { error: true });
+  }
 }
 
 function sendTurnStreaming(wavBuffer) {
@@ -546,7 +856,7 @@ function sendTextTurn() {
   const text = view.messageInput.value.trim();
   const attachments = consumePendingAttachment();
   if (!text && !attachments.length) return;
-  if (isProcessingTurn) return;
+  if (isProcessingTurn && !pendingVision) return;
 
   playback.unlockFromGesture();
   view.messageInput.value = '';
@@ -572,11 +882,68 @@ function beginTurn({
   audio,
   filename = null,
   attachments,
-  status
+  status,
+  initiative = null
 }) {
   abortActiveTurn();
-  playback.stop(false);
+  interruptPlayback();
+  showTurnInProgress(status);
+  turnSocket.start(
+    turnRequest({ inputMode, text, audio, filename, attachments, initiative })
+  );
+}
 
+// Early speech recognition: when the speaker pauses, the utterance so far is
+// sent with awaitCommit. The server transcribes it during the rest of the
+// end-of-speech silence; the turn starts on commit or is dropped if the
+// speaker goes on. Nothing on screen changes until the commit.
+
+function startProvisionalTurn(wavBuffer) {
+  if (isProcessingTurn || pendingVision || isAISpeaking) return;
+  const supplementalText = view.messageInput.value.trim();
+  provisionalTurn = { supplementalText };
+  turnSocket.start(
+    turnRequest({
+      inputMode: 'audio',
+      text: supplementalText || null,
+      audio: wavBuffer,
+      filename: 'vad.wav',
+      attachments: pendingAttachment ? [pendingAttachment] : [],
+      awaitCommit: true
+    })
+  );
+}
+
+function resetVad() {
+  cancelProvisionalTurn();
+  vad.reset();
+}
+
+function cancelProvisionalTurn() {
+  if (!provisionalTurn) return;
+  provisionalTurn = null;
+  turnSocket.abort();
+}
+
+// True when the early turn was confirmed; false means send the turn again.
+function commitProvisionalTurn() {
+  const turn = provisionalTurn;
+  provisionalTurn = null;
+  if (!turn || !turnSocket.commit()) return false;
+  consumePendingAttachment();
+  if (
+    turn.supplementalText &&
+    view.messageInput.value.trim() === turn.supplementalText
+  ) {
+    view.messageInput.value = '';
+  }
+  interruptPlayback();
+  showTurnInProgress('Đang nhận diện giọng nói...');
+  return true;
+}
+
+function showTurnInProgress(status) {
+  cancelReplyRender();
   currentUserTranscript = '';
   currentStreamedText = '';
   currentUserBubble = null;
@@ -589,8 +956,19 @@ function beginTurn({
   view.setTextBusy(true);
   view.setStatus(status, 'busy');
   refreshSessionUI();
+}
+
+function turnRequest({
+  inputMode,
+  text,
+  audio,
+  filename = null,
+  attachments,
+  awaitCommit = false,
+  initiative = null
+}) {
   const currentLiveContext = freshLiveVisualContext();
-  turnSocket.start({
+  return {
     inputMode,
     text,
     history: conversation.history,
@@ -601,8 +979,18 @@ function beginTurn({
     attachments,
     cameraMode: camera.mode,
     liveVisualContext: currentLiveContext?.text || null,
-    liveVisualUpdatedAt: currentLiveContext?.timestamp || null
-  });
+    liveVisualUpdatedAt: currentLiveContext?.timestamp || null,
+    // Lets "what color is it?" reuse a photo taken moments ago, while the
+    // same words without a recent photo stay a general-knowledge question.
+    recentVisualAgeMs: recentVisualAgeMs(),
+    awaitCommit,
+    initiative
+  };
+}
+
+function recentVisualAgeMs() {
+  const latest = visualContext.latest();
+  return latest ? Math.max(0, Date.now() - latest.captured_at) : null;
 }
 
 function freshLiveVisualContext() {
@@ -622,6 +1010,7 @@ function freshLiveVisualContext() {
 }
 
 function abortActiveTurn() {
+  provisionalTurn = null;
   turnSocket.abort();
   isProcessingTurn = false;
   retryAllowed = false;
@@ -631,20 +1020,43 @@ function abortActiveTurn() {
 
 function onTTSFullyEnded() {
   isAISpeaking = false;
+  quietSince = Date.now();
   echoGuardUntil = Date.now() + 180;
+  view.stopAudioBtn.disabled = true;
+  showIdleStatus('Phiên đang bật. Mời bạn nói tiếp.');
+}
 
-  if (sessionActive) {
-    view.setStatus('Phiên đang bật. Mời bạn nói tiếp.', 'listening');
+// Stopping playback early never fires the natural "ended" callback, so the
+// speaking flag must be cleared here. Leaving it set kept the microphone gate
+// closed (barge-in off) after a barge-in, a typed message, or a failed turn,
+// which made the session stop listening after the first exchange.
+function interruptPlayback() {
+  playback.stop(false);
+  if (isAISpeaking) {
+    isAISpeaking = false;
+    view.stopAudioBtn.disabled = true;
+    view.setTtsState('Đã dừng phát');
+  }
+}
+
+function showIdleStatus(listeningText = 'Phiên đang bật. Mời bạn nói.') {
+  if (isProcessingTurn) {
+    view.setStatus('AI đang xử lý...', 'busy');
+  } else if (isAISpeaking) {
+    view.setStatus('AI đang trả lời bằng giọng nói...', 'busy');
+  } else if (sessionActive && !micPaused) {
+    view.setStatus(listeningText, 'listening');
+  } else if (sessionActive) {
+    view.setStatus('Mic đang tạm dừng.');
   } else {
-    view.setStatus('Hoàn tất.');
+    view.setStatus('Sẵn sàng. Nhấn micro hoặc nhập tin nhắn.');
   }
   refreshSessionUI();
 }
 
 function stopAudio() {
   abortActiveTurn();
-  playback.stop(false);
-  view.setTtsState('Đã dừng phát');
+  interruptPlayback();
   onTTSFullyEnded();
 }
 
@@ -726,6 +1138,19 @@ view.textComposer.addEventListener('submit', (event) => {
   sendTextTurn();
 });
 
+// Enter sends, Shift+Enter adds a line. Skip while an IME (e.g. Vietnamese
+// Telex) is composing so confirming a diacritic never sends a half word.
+view.messageInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  view.textComposer.requestSubmit();
+});
+
+view.enrollVoiceBtn.addEventListener('click', toggleVoiceEnrollment);
+view.enrollFaceBtn.addEventListener('click', enrollFaceSample);
+view.forgetOwnerBtn.addEventListener('click', forgetOwner);
+loadOwnerSamples();
+
 view.memoryBtn.addEventListener('click', async () => {
   view.memoryPanel.classList.toggle('open');
   if (view.memoryPanel.classList.contains('open')) {
@@ -734,6 +1159,20 @@ view.memoryBtn.addEventListener('click', async () => {
 });
 
 view.refreshMemoryBtn.addEventListener('click', loadMemories);
+view.compactMemoryBtn.addEventListener('click', async () => {
+  try {
+    const result = await memoryClient.compact();
+    view.setStatus(
+      `Đã compact bộ nhớ: ${result.deleted_expired} hết hạn, ` +
+      `${result.deleted_duplicates} trùng, ${result.deleted_over_limit} vượt giới hạn.`
+    );
+    await loadMemories();
+  } catch (error) {
+    view.setStatus(error.message, 'error');
+  }
+});
+view.reflectMemoryBtn.addEventListener('click', reflectMemories);
+view.memoryForm.addEventListener('submit', saveMemory);
 
 view.clearMemoryBtn.addEventListener('click', async () => {
   if (!window.confirm('Xóa toàn bộ bộ nhớ dài hạn?')) return;
@@ -757,11 +1196,14 @@ view.sessionBtn.addEventListener('click', () => {
 view.pauseMicBtn.addEventListener('click', () => {
   if (!sessionActive) return;
   micPaused = !micPaused;
-  vad.reset();
+  resetVad();
   if (micPaused) {
     view.setStatus('Mic đang tạm dừng.');
   } else {
-    view.setStatus('Phiên đang bật. Hãy nói tiếng Anh tự nhiên.', 'listening');
+    view.setStatus(
+      'Phiên đang bật. Mời bạn nói.',
+      'listening'
+    );
   }
   refreshSessionUI();
 });
@@ -775,7 +1217,7 @@ view.stopAudioBtn.addEventListener('click', stopAudio);
 
 view.clearBtn.addEventListener('click', () => {
   abortActiveTurn();
-  playback.stop(false);
+  interruptPlayback();
   conversation.clear();
   visualContext.clear();
   liveVisualContext = null;
@@ -795,7 +1237,7 @@ view.clearBtn.addEventListener('click', () => {
 document.addEventListener('visibilitychange', async () => {
   pageIsVisible = !document.hidden;
   if (!pageIsVisible) {
-    vad.reset();
+    resetVad();
     interruptionNoticeShown = true;
     return;
   }
@@ -803,7 +1245,7 @@ document.addEventListener('visibilitychange', async () => {
   if (!sessionActive) return;
   if (!capture.isTrackLive()) {
     view.setStatus(
-      'Microphone đã bị ngắt khi Safari ở nền. Hãy dừng và bắt đầu lại phiên.',
+      'Microphone đã bị ngắt khi Chromium ở nền. Hãy dừng và bắt đầu lại phiên.',
       'error'
     );
     view.recordHint.textContent =
@@ -815,7 +1257,7 @@ document.addEventListener('visibilitychange', async () => {
     await capture.resume();
     await playback.resumeIfSuspended();
     view.setStatus(
-      'Đã quay lại phiên. Hãy nói tiếng Anh tự nhiên.',
+      'Đã quay lại phiên. Mời bạn nói.',
       'listening'
     );
   } catch (_) {
@@ -837,7 +1279,7 @@ window.addEventListener('pageshow', () => {
 
 window.addEventListener('pagehide', () => {
   pageIsVisible = false;
-  vad.reset();
+  resetVad();
 });
 
 window.addEventListener('beforeunload', () => {

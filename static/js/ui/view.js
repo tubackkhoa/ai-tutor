@@ -9,6 +9,7 @@ export class TutorView {
     this.statusEl = query('#status');
     this.statusDot = query('#statusDot');
     this.vadBadge = query('#vadBadge');
+    this.behaviorBadge = query('#behaviorBadge');
     this.micBadge = query('#micBadge');
     this.activeModel = query('#activeModel');
     this.pauseMicBtn = query('#pauseMicBtn');
@@ -33,7 +34,14 @@ export class TutorView {
     this.memoryPanel = query('#memoryPanel');
     this.memoryList = query('#memoryList');
     this.refreshMemoryBtn = query('#refreshMemoryBtn');
+    this.compactMemoryBtn = query('#compactMemoryBtn');
+    this.reflectMemoryBtn = query('#reflectMemoryBtn');
+    this.memoryModeNote = query('#memoryModeNote');
     this.clearMemoryBtn = query('#clearMemoryBtn');
+    this.memoryForm = query('#memoryForm');
+    this.memoryNameInput = query('#memoryNameInput');
+    this.memoryTextInput = query('#memoryTextInput');
+    this.memoryKindSelect = query('#memoryKindSelect');
     this.cameraPreview = query('#cameraPreview');
     this.cameraPreviewWrap = query('.camera-preview-wrap');
     this.cameraModeBadge = query('#cameraModeBadge');
@@ -41,6 +49,12 @@ export class TutorView {
     this.cameraReadyBtn = query('#cameraReadyBtn');
     this.cameraLiveBtn = query('#cameraLiveBtn');
     this.cameraOffBtn = query('#cameraOffBtn');
+    this.enrollVoiceBtn = query('#enrollVoiceBtn');
+    this.enrollFaceBtn = query('#enrollFaceBtn');
+    this.forgetOwnerBtn = query('#forgetOwnerBtn');
+    this.ownerVoiceState = query('#ownerVoiceState');
+    this.ownerFaceState = query('#ownerFaceState');
+    this.ownerStatus = query('#ownerStatus');
     this.liveVisionInterval = query('#liveVisionInterval');
     this.imageUploadInput = query('#imageUploadInput');
     this.pendingImageWrap = query('#pendingImageWrap');
@@ -70,9 +84,17 @@ export class TutorView {
     this.vadBadge.className = type ? `vad-badge ${type}` : 'vad-badge';
   }
 
+  // Microphone frames arrive ~125 times per second; paint at most once per
+  // animation frame so the Cortex-A53 kiosk is not spending CPU on layout.
   setMeter(level, active) {
-    this.meterBar.style.width = `${level}%`;
-    this.meterBar.classList.toggle('active', active);
+    this.pendingMeter = { level, active };
+    if (this.meterFrame) return;
+    this.meterFrame = requestAnimationFrame(() => {
+      this.meterFrame = 0;
+      const { level: latest, active: isActive } = this.pendingMeter;
+      this.meterBar.style.transform = `scaleX(${latest / 100})`;
+      this.meterBar.classList.toggle('active', isActive);
+    });
   }
 
   setActiveModel(modelName) {
@@ -83,21 +105,52 @@ export class TutorView {
     this.ttsState.textContent = text;
   }
 
+  setBehaviorState(mode, expression, capabilities = []) {
+    const normalizedMode = String(mode || 'conversation').toUpperCase();
+    const normalizedExpression = String(expression || 'warm').toUpperCase();
+    this.behaviorBadge.textContent =
+      `${normalizedMode} / ${normalizedExpression}`;
+    this.behaviorBadge.className = `behavior-badge ${String(mode || 'conversation')}`;
+    this.behaviorBadge.title = capabilities.length
+      ? `Active: ${capabilities.join(', ')}`
+      : 'General Behavior Orchestration';
+  }
+
   setTtsProgress(percent) {
     this.ttsProgress.style.width = `${percent}%`;
   }
 
-  scrollConversationToBottom() {
-    this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
+  isConversationNearBottom() {
+    const el = this.conversationEl;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 96;
   }
 
-  appendMessage(role, initialText = '') {
+  // Follow the stream only while the reader is at the bottom, so scrolling up
+  // to reread an earlier answer is not yanked back on every token.
+  scrollConversationToBottom(force = false) {
+    if (force || this.isConversationNearBottom()) {
+      this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
+    }
+  }
+
+  setMessageText(content, text, { error = false } = {}) {
+    if (!content) return;
+    const follow = this.isConversationNearBottom();
+    content.textContent = text;
+    content.removeAttribute('aria-label');
+    const box = content.parentElement;
+    box?.classList.remove('pending');
+    box?.classList.toggle('error', error);
+    if (follow) this.scrollConversationToBottom(true);
+  }
+
+  appendMessage(role, initialText = '', { pending = false } = {}) {
     this.conversationEl.querySelector('#emptyPlaceholder')?.remove();
 
     const box = document.createElement('div');
     box.className = `message ${
       role === 'user' ? 'user-message' : 'ai-message'
-    }`;
+    }${pending ? ' pending' : ''}`;
 
     const heading = document.createElement('div');
     heading.className = 'message-heading';
@@ -108,10 +161,11 @@ export class TutorView {
     const content = document.createElement('div');
     content.className = 'message-content';
     content.textContent = initialText;
+    if (pending) content.setAttribute('aria-label', 'DORA đang suy nghĩ');
 
     box.append(heading, content);
     this.conversationEl.appendChild(box);
-    this.scrollConversationToBottom();
+    this.scrollConversationToBottom(role === 'user');
     return content;
   }
 
@@ -130,6 +184,22 @@ export class TutorView {
       ? 'SYSTEM PROMPT / CUSTOM'
       : 'SYSTEM PROMPT';
     this.togglePromptBtn.classList.toggle('active', isCustom);
+  }
+
+  setOwnerSamples({ voice_samples: voice, face_samples: face }) {
+    const label = (count) => (count ? `Đã đăng ký (${count} mẫu)` : 'Chưa đăng ký');
+    this.ownerVoiceState.textContent = label(voice);
+    this.ownerFaceState.textContent = label(face);
+    this.forgetOwnerBtn.hidden = !voice && !face;
+  }
+
+  setOwnerStatus(text, { error = false } = {}) {
+    this.ownerStatus.textContent = text;
+    this.ownerStatus.classList.toggle('error', error);
+  }
+
+  setVoiceEnrolling(active) {
+    this.enrollVoiceBtn.textContent = active ? 'HỦY' : 'ĐĂNG KÝ GIỌNG';
   }
 
   setCameraState(mode, statusText) {
@@ -170,7 +240,7 @@ export class TutorView {
     this.sendTextBtn.disabled = busy;
   }
 
-  renderMemories(items, { onEdit, onDelete }) {
+  renderMemories(items, { onEdit, onDelete, onDeleteName }) {
     this.memoryList.replaceChildren();
     if (!items.length) {
       const empty = document.createElement('div');
@@ -181,18 +251,22 @@ export class TutorView {
       return;
     }
 
-    for (const item of items) {
+    // The reflected summary is pinned first; everything else keeps the
+    // server's importance/recency order.
+    const ordered = [
+      ...items.filter((item) => item.kind === 'summary'),
+      ...items.filter((item) => item.kind !== 'summary')
+    ];
+    for (const item of ordered) {
       const row = document.createElement('div');
-      row.className = 'memory-item';
+      row.className = `memory-item memory-${item.kind}`;
       const body = document.createElement('div');
       const text = document.createElement('div');
       text.className = 'memory-text';
       text.textContent = item.text;
       const meta = document.createElement('div');
       meta.className = 'memory-meta';
-      meta.textContent = `${item.kind} · importance ${Math.round(
-        item.importance * 100
-      )}%`;
+      meta.textContent = memoryMetaLabel(item);
       body.append(text, meta);
 
       const actions = document.createElement('div');
@@ -206,10 +280,25 @@ export class TutorView {
       remove.textContent = 'Xóa';
       remove.addEventListener('click', () => onDelete(item));
       actions.append(edit, remove);
+      if (item.name) {
+        const removeName = document.createElement('button');
+        removeName.className = 'secondary danger';
+        removeName.textContent = 'Xóa tên';
+        removeName.addEventListener('click', () => onDeleteName(item.name));
+        actions.append(removeName);
+      }
 
       row.append(body, actions);
       this.memoryList.appendChild(row);
     }
+  }
+
+  setMemoryMode(mode) {
+    const modelMemory = mode === 'llm';
+    this.reflectMemoryBtn.hidden = !modelMemory;
+    this.memoryModeNote.textContent = modelMemory
+      ? 'AI rút ký ức từ lượt nói đã hoàn tất (không dùng ảnh) và định kỳ tổng hợp hồ sơ.'
+      : '';
   }
 
   refreshSessionUI(state) {
@@ -283,11 +372,41 @@ export class TutorView {
     } else {
       this.sessionBtn.textContent = 'STOP';
       this.sessionBtn.className = 'mic-button session-listening';
-      this.recordLabel.textContent = 'Phiên đang bật · Hãy nói tiếng Anh';
+      this.recordLabel.textContent =
+        'Phiên đang bật · Hãy nói tiếng Anh hoặc tiếng Việt';
       this.recordHint.textContent =
         'Nhấn nút tròn bất kỳ lúc nào để kết thúc phiên';
       this.sendNowBtn.disabled = true;
       this.setVadBadge('Đang lắng nghe', 'listening');
     }
   }
+}
+
+const KIND_LABELS = {
+  summary: 'HỒ SƠ TỔNG HỢP',
+  profile: 'profile',
+  preference: 'preference',
+  fact: 'fact',
+  episode: 'episode'
+};
+
+const SOURCE_LABELS = {
+  manual: 'thủ công',
+  conversation: 'hội thoại',
+  retain: 'AI rút ra',
+  reflection: 'AI tổng hợp'
+};
+
+export function memoryMetaLabel(item) {
+  const parts = [];
+  if (item.name) parts.push(item.name);
+  parts.push(KIND_LABELS[item.kind] || item.kind);
+  parts.push(SOURCE_LABELS[item.source] || item.source);
+  if (item.kind === 'episode' && item.created_at) {
+    parts.push(item.created_at.slice(0, 10));
+  }
+  if (item.kind !== 'summary') {
+    parts.push(`importance ${Math.round(item.importance * 100)}%`);
+  }
+  return parts.join(' · ');
 }

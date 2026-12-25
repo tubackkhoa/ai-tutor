@@ -51,3 +51,15 @@ test('prompt store persists custom prompts and resets to default', () => {
   assert.equal(store.isCustom, false);
   assert.equal(storage.getItem(store.key), null);
 });
+
+test('conversation store keeps only the most recent complete turns', () => {
+  const store = new ConversationStore({ maxMessages: 4 });
+  for (let i = 1; i <= 5; i++) store.appendTurn(`q${i}`, `a${i}`);
+
+  assert.deepEqual(store.history, [
+    { role: 'user', content: 'q4' },
+    { role: 'assistant', content: 'a4' },
+    { role: 'user', content: 'q5' },
+    { role: 'assistant', content: 'a5' }
+  ]);
+});

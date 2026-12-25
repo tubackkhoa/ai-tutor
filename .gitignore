@@ -1,8 +1,18 @@
 .env
+.venv/
 __pycache__/
 .DS_Store
 .pytest_cache/
+.claude
 .coverage
 node_modules/
 data/*.db
 data/*.db-*
+models/
+outputs/
+voice/reference-clone.wav
+mcp_servers.json
+# Voice recordings and cloned-voice profiles are personal data.
+data/*.wav
+data/voice/
+data/identity/
