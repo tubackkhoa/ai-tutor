@@ -119,6 +119,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Recall fuses semantic, keyword, temporal, and pinned rankings; the reflected
   summary is unique and always present in context.
 - Recall also follows shared entities, named days, and events in the next 36 h.
+- `scripts/eval_memory.py` measures recall on `tests/fixtures/memory_eval_vi.json`;
+  tune on its tune half only. A unit test guards the held-out numbers.
+- With either embedder, someone else never gets an `ask` or `private` memory from
+  any ranking, and a change of embedder keeps every memory.
 - A newer fact replaces the memory it contradicts; "forget" removes only
   memories the model was shown.
 

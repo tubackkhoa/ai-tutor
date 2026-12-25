@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tutor.domain.sharing import SHARE_LEVELS
-from tutor.ports.memory import MemoryRecord
+from tutor.ports.memory import LEGACY_EMBEDDING, MemoryRecord
 
 
 class SQLiteMemoryRepository:
@@ -27,7 +27,7 @@ class SQLiteMemoryRepository:
             rows = connection.execute("""
                 SELECT id, kind, text, normalized_text, embedding, importance,
                        source, created_at, updated_at, last_used_at, expires_at,
-                       name, entities, event_at, share
+                       name, entities, event_at, share, embedding_model
                 FROM memories
                 ORDER BY importance DESC, updated_at DESC
                 """).fetchall()
@@ -39,7 +39,7 @@ class SQLiteMemoryRepository:
                 """
                 SELECT id, kind, text, normalized_text, embedding, importance,
                        source, created_at, updated_at, last_used_at, expires_at,
-                       name, entities, event_at, share
+                       name, entities, event_at, share, embedding_model
                 FROM memories WHERE id = ?
                 """,
                 (memory_id,),
@@ -53,8 +53,8 @@ class SQLiteMemoryRepository:
                 INSERT INTO memories (
                     id, kind, text, normalized_text, embedding, importance,
                     source, created_at, updated_at, last_used_at, expires_at,
-                    name, entities, event_at, share
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    name, entities, event_at, share, embedding_model
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     kind = excluded.kind,
                     text = excluded.text,
@@ -67,7 +67,8 @@ class SQLiteMemoryRepository:
                     name = excluded.name,
                     entities = excluded.entities,
                     event_at = excluded.event_at,
-                    share = excluded.share
+                    share = excluded.share,
+                    embedding_model = excluded.embedding_model
                 """,
                 (
                     memory.id,
@@ -85,6 +86,20 @@ class SQLiteMemoryRepository:
                     json.dumps(memory.entities, ensure_ascii=False),
                     self._iso(memory.event_at),
                     memory.share,
+                    memory.embedding_model,
+                ),
+            )
+
+    def save_embedding(self, memory: MemoryRecord) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE memories SET embedding = ?, embedding_model = ? "
+                "WHERE id = ? AND text = ?",
+                (
+                    json.dumps(memory.embedding),
+                    memory.embedding_model,
+                    memory.id,
+                    memory.text,
                 ),
             )
 
@@ -122,7 +137,7 @@ class SQLiteMemoryRepository:
             for row in connection.execute("PRAGMA table_info(memories)").fetchall()
         }
         # Databases made by earlier versions gain the newer columns in place.
-        for column in ("name", "entities", "event_at", "share"):
+        for column in ("name", "entities", "event_at", "share", "embedding_model"):
             if column not in columns:
                 connection.execute(f"ALTER TABLE memories ADD COLUMN {column} TEXT")
         with suppress(OSError):
@@ -162,6 +177,7 @@ class SQLiteMemoryRepository:
             entities=tuple(json.loads(row["entities"] or "[]")),
             event_at=self._datetime(row["event_at"]),
             share=row["share"] if row["share"] in SHARE_LEVELS else None,
+            embedding_model=row["embedding_model"] or LEGACY_EMBEDDING,
         )
 
     @staticmethod

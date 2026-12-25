@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import math
 import re
-import unicodedata
 import uuid
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
+from tutor.application.memory_recall import (
+    TEMPORAL_CUE_RE,
+    days_mentioned,
+    keyword_ranking,
+    linked_ranking,
+    outdated_ids,
+    same_words,
+)
 from tutor.domain.sharing import (
     MemoryScope,
     Share,
@@ -89,9 +95,23 @@ EXTRACTION_PATTERNS: tuple[tuple[MemoryKind, re.Pattern[str], float], ...] = (
 
 # Hindsight-style multi-strategy recall. Each strategy ranks memories on its
 # own; reciprocal-rank fusion merges them so one weak signal cannot dominate.
-RRF_K = 60
-SEMANTIC_MIN_SIMILARITY = 0.08
-KEYWORD_MIN_RELATIVE_SCORE = 0.3
+RRF_K = 10
+# A match on one common word counts little, a match on the whole question a lot.
+KEYWORD_WEAKEST = 0.3
+KEYWORD_COVERED = 2.0
+# Below this a model that knows meaning judges better than the shared word.
+KEYWORD_MIN_COVERAGE = 0.3
+SEMANTIC_WEIGHT = 1.0
+LETTERS_WEIGHT = 0.5
+DAY_WEIGHT = 1.5
+EPISODE_WEIGHT = 0.7
+LINKED_WEIGHT = 0.4
+# Pinned and upcoming memories fill free places; they never push an answer out.
+ALWAYS_WEIGHT = 0.3
+SEMANTIC_LIMIT = 8
+DUPLICATE_SIMILARITY = 0.94
+# Vectors of another model brought up to date within one search.
+REFRESH_PER_SEARCH = 8
 PINNED_MIN_IMPORTANCE = 0.9
 TEMPORAL_EPISODES = 3
 MAX_SUMMARY_CHARS = 600
@@ -100,109 +120,6 @@ UPCOMING_WINDOW = timedelta(hours=36)
 # "Don't tell anyone" is about what was said in the last few minutes.
 JUST_MENTIONED = timedelta(minutes=3)
 MAX_ENTITIES = 12
-TOKEN_RE = re.compile(r"[\w']+", re.UNICODE)
-TEMPORAL_CUE_RE = re.compile(
-    r"\b(?:last time|yesterday|earlier|before|remember when|"
-    r"we (?:talked|did|learned|learnt|practi[cs]ed|played)|"
-    r"lần trước|hôm qua|hôm trước|lúc nãy|vừa rồi|đã học|đã nói)\b",
-    re.IGNORECASE,
-)
-STOPWORDS = frozenset(
-    [
-        "a",
-        "an",
-        "and",
-        "are",
-        "as",
-        "at",
-        "be",
-        "but",
-        "by",
-        "can",
-        "did",
-        "do",
-        "does",
-        "for",
-        "from",
-        "had",
-        "has",
-        "have",
-        "he",
-        "her",
-        "his",
-        "how",
-        "i",
-        "if",
-        "in",
-        "is",
-        "it",
-        "its",
-        "me",
-        "my",
-        "of",
-        "on",
-        "or",
-        "our",
-        "she",
-        "so",
-        "that",
-        "the",
-        "their",
-        "them",
-        "they",
-        "this",
-        "to",
-        "was",
-        "we",
-        "were",
-        "what",
-        "when",
-        "where",
-        "which",
-        "who",
-        "why",
-        "will",
-        "with",
-        "you",
-        "your",
-        "user",
-        "users",
-        "dora",
-        "và",
-        "là",
-        "của",
-        "có",
-        "cho",
-        "không",
-        "với",
-        "những",
-        "các",
-        "một",
-        "này",
-        "đó",
-        "thì",
-        "mà",
-        "được",
-        "người",
-        "dùng",
-        "bạn",
-        "mình",
-        "tôi",
-        "em",
-        "anh",
-        "chị",
-        "gì",
-        "sao",
-        "nào",
-        "thế",
-        "nhé",
-        "ạ",
-        "à",
-        "ơi",
-    ]
-)
-
-
 CLAUSE_BREAK_RE = re.compile(r"[,;.!?]|\s(?:but|and then|so|nhưng|vì vậy)\s")
 
 
@@ -282,6 +199,7 @@ class MemoryManager:
                 text=cleaned,
                 normalized_text=self._normalize(cleaned),
                 embedding=embedding,
+                embedding_model=self._embedder.model_id,
                 importance=max(existing.importance, importance),
                 updated_at=now,
                 expires_at=expires_at or existing.expires_at,
@@ -300,6 +218,7 @@ class MemoryManager:
             text=cleaned,
             normalized_text=self._normalize(cleaned),
             embedding=embedding,
+            embedding_model=self._embedder.model_id,
             importance=importance,
             source=source,
             created_at=now,
@@ -372,23 +291,45 @@ class MemoryManager:
 
         Memories outside ``scope`` are dropped before anything is ranked.
         """
+        selected = self._recall(query, limit=limit, scope=scope)
+        if not touch:
+            return selected
+
+        now = datetime.now(timezone.utc)
+        touched: list[MemoryRecord] = []
+        for memory in selected:
+            updated = replace(memory, last_used_at=now)
+            self._repository.save_memory(updated)
+            touched.append(updated)
+        return touched
+
+    def _recall(
+        self, query: str, *, limit: int, scope: MemoryScope, outdated: bool = False
+    ) -> list[MemoryRecord]:
         if limit <= 0:
             return []
         now = datetime.now(timezone.utc)
-        active = [
+        current = [
             memory
             for memory in self._repository.list_memories()
-            if memory.kind != "summary"
-            and not self._expired(memory, now)
-            and self._in_scope(memory, scope)
+            if memory.kind != "summary" and not self._expired(memory, now)
+        ]
+        current = self._refreshed(current, REFRESH_PER_SEARCH)
+        # Judged before the scope filter: when the newer one is private, someone
+        # else gets neither, instead of an old fact told as if it still held.
+        hidden = set() if outdated else outdated_ids(current)
+        active = [
+            memory
+            for memory in current
+            if memory.id not in hidden and self._in_scope(memory, scope)
         ]
         if not active:
             return []
 
         scores: dict[str, float] = {}
-        for ranking in self._rankings(query, active):
+        for weight, ranking in self._rankings(query, active):
             for rank, memory in enumerate(ranking):
-                scores[memory.id] = scores.get(memory.id, 0.0) + 1.0 / (
+                scores[memory.id] = scores.get(memory.id, 0.0) + weight / (
                     RRF_K + rank + 1
                 )
         by_id = {memory.id: memory for memory in active}
@@ -401,23 +342,38 @@ class MemoryManager:
             ),
             reverse=True,
         )
-        selected = [by_id[memory_id] for memory_id in ordered[:limit]]
-        if not touch:
-            return selected
+        return [by_id[memory_id] for memory_id in ordered[:limit]]
 
-        touched: list[MemoryRecord] = []
-        for memory in selected:
-            updated = replace(memory, last_used_at=now)
-            self._repository.save_memory(updated)
-            touched.append(updated)
-        return touched
+    def refresh_embeddings(self) -> int:
+        """Bring every vector to the current model; texts are never touched."""
+        memories = self._repository.list_memories()
+        stale = sum(m.embedding_model != self._embedder.model_id for m in memories)
+        self._refreshed(memories, len(memories))
+        return stale
+
+    def _refreshed(
+        self, memories: Sequence[MemoryRecord], limit: int
+    ) -> list[MemoryRecord]:
+        refreshed: list[MemoryRecord] = []
+        for memory in memories:
+            if limit > 0 and memory.embedding_model != self._embedder.model_id:
+                limit -= 1
+                memory = replace(
+                    memory,
+                    embedding=self._embedder.embed(memory.text),
+                    embedding_model=self._embedder.model_id,
+                )
+                self._repository.save_embedding(memory)
+            refreshed.append(memory)
+        return refreshed
 
     def related_texts(self, query: str, *, limit: int = 8) -> list[str]:
         """Read-only recall used to tell extraction what is already known."""
         return [memory.text for memory in self.related(query, limit=limit)]
 
     def related(self, query: str, *, limit: int = 8) -> list[MemoryRecord]:
-        return self.search(query, limit=limit, touch=False)
+        """What extraction may replace or forget, so outdated ones are included."""
+        return self._recall(query, limit=limit, scope=MemoryScope.ALL, outdated=True)
 
     def summary(self) -> MemoryRecord | None:
         now = datetime.now(timezone.utc)
@@ -449,6 +405,7 @@ class MemoryManager:
             "text": cleaned,
             "normalized_text": self._normalize(cleaned),
             "embedding": self._embedder.embed(cleaned),
+            "embedding_model": self._embedder.model_id,
             "importance": 1.0,
             "updated_at": now,
             "expires_at": None,
@@ -517,29 +474,26 @@ class MemoryManager:
         self,
         query: str,
         memories: Sequence[MemoryRecord],
-    ) -> list[list[MemoryRecord]]:
-        query_embedding = self._embedder.embed(query)
-        semantic = sorted(
-            (
-                (self._cosine(query_embedding, memory.embedding), memory)
-                for memory in memories
-            ),
-            key=lambda item: item[0],
-            reverse=True,
-        )
-        keyword = _keyword_ranking(query, memories)
+    ) -> list[tuple[float, list[MemoryRecord]]]:
+        keyword, coverage = keyword_ranking(query, memories)
+        # Vietnamese typed without accents means little to a model.
+        knows_meaning = self._embedder.knows_meaning and not query.isascii()
+        if knows_meaning and coverage < KEYWORD_MIN_COVERAGE:
+            keyword = []
         rankings = [
-            [
-                memory
-                for similarity, memory in semantic
-                if similarity >= SEMANTIC_MIN_SIMILARITY
-            ],
-            keyword,
-            _linked_ranking(keyword[:GRAPH_SEEDS], memories),
-            sorted(
-                (m for m in memories if m.importance >= PINNED_MIN_IMPORTANCE),
-                key=lambda memory: memory.importance,
-                reverse=True,
+            (
+                SEMANTIC_WEIGHT if knows_meaning else LETTERS_WEIGHT,
+                self._semantic_ranking(query, memories),
+            ),
+            (KEYWORD_WEAKEST + KEYWORD_COVERED * coverage, keyword),
+            (LINKED_WEIGHT, linked_ranking(keyword[:GRAPH_SEEDS], memories)),
+            (
+                ALWAYS_WEIGHT,
+                sorted(
+                    (m for m in memories if m.importance >= PINNED_MIN_IMPORTANCE),
+                    key=lambda memory: memory.importance,
+                    reverse=True,
+                ),
             ),
         ]
         if TEMPORAL_CUE_RE.search(query):
@@ -548,22 +502,39 @@ class MemoryManager:
                 key=lambda memory: memory.created_at,
                 reverse=True,
             )
-            rankings.append(episodes[:TEMPORAL_EPISODES])
+            rankings.append((EPISODE_WEIGHT, episodes[:TEMPORAL_EPISODES]))
         now = datetime.now(self._timezone)
-        if days := _days_mentioned(query, now.date()):
-            rankings.append([m for m in memories if self._day(m) in days])
+        if days := days_mentioned(query, now.date()):
+            # What happened that day, before what was merely said that day.
+            that_day = sorted(
+                (m for m in memories if self._day(m) in days),
+                key=lambda m: (m.event_at is None, m.kind != "episode", -m.importance),
+            )
+            rankings.append((DAY_WEIGHT, that_day))
         # What is coming up matters whatever the user talks about.
         rankings.append(
-            sorted(
-                (
-                    m
-                    for m in memories
-                    if m.event_at and now <= m.event_at <= now + UPCOMING_WINDOW
+            (
+                ALWAYS_WEIGHT,
+                sorted(
+                    (
+                        m
+                        for m in memories
+                        if m.event_at and now <= m.event_at <= now + UPCOMING_WINDOW
+                    ),
+                    key=lambda m: m.event_at or now,
                 ),
-                key=lambda m: m.event_at or now,
             )
         )
         return rankings
+
+    def _semantic_ranking(
+        self, query: str, memories: Sequence[MemoryRecord]
+    ) -> list[MemoryRecord]:
+        vector = self._embedder.embed_query(query)
+        scored = [(self._similarity(vector, m), m) for m in memories]
+        scored = [item for item in scored if item[0] >= self._embedder.min_similarity]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [memory for _, memory in scored[:SEMANTIC_LIMIT]]
 
     def _day(self, memory: MemoryRecord) -> date:
         return (memory.event_at or memory.created_at).astimezone(self._timezone).date()
@@ -596,6 +567,7 @@ class MemoryManager:
             text=new_text,
             normalized_text=self._normalize(new_text),
             embedding=self._embedder.embed(new_text),
+            embedding_model=self._embedder.model_id,
             kind=kind or existing.kind,
             importance=existing.importance if importance is None else importance,
             updated_at=datetime.now(timezone.utc),
@@ -739,7 +711,7 @@ class MemoryManager:
                 continue
             if memory.normalized_text == normalized:
                 return memory
-            if self._cosine(embedding, memory.embedding) >= 0.94:
+            if self._same_statement(text, embedding, memory):
                 return memory
         return None
 
@@ -752,10 +724,21 @@ class MemoryManager:
             return False
         if (memory.name or "").casefold() != (candidate.name or "").casefold():
             return False
-        return (
-            memory.normalized_text == candidate.normalized_text
-            or self._cosine(memory.embedding, candidate.embedding) >= 0.94
+        if memory.normalized_text == candidate.normalized_text:
+            return True
+        comparable = memory.embedding_model == self._embedder.model_id
+        return self._same_statement(
+            memory.text, memory.embedding if comparable else [], candidate
         )
+
+    def _same_statement(
+        self, text: str, embedding: list[float], memory: MemoryRecord
+    ) -> bool:
+        if self._embedder.knows_meaning:
+            # "thích nước cam" and "thích nước chanh" are close in meaning, and
+            # merging them would lose one: only the same words are a duplicate.
+            return same_words(text, memory.text)
+        return self._similarity(embedding, memory) >= DUPLICATE_SIMILARITY
 
     def _enforce_limit(self) -> None:
         memories = self._repository.list_memories()
@@ -787,6 +770,12 @@ class MemoryManager:
     def _expired(memory: MemoryRecord, now: datetime) -> bool:
         return bool(memory.expires_at and memory.expires_at <= now)
 
+    def _similarity(self, vector: list[float], memory: MemoryRecord) -> float:
+        """0 for a vector of another model: keywords still find that memory."""
+        if memory.embedding_model != self._embedder.model_id:
+            return 0.0
+        return self._cosine(vector, memory.embedding)
+
     @staticmethod
     def _cosine(left: list[float], right: list[float]) -> float:
         if not left or not right:
@@ -797,117 +786,6 @@ class MemoryManager:
         if not left_norm or not right_norm:
             return 0.0
         return dot / (left_norm * right_norm)
-
-
-def _tokens(text: str) -> list[str]:
-    """Words plus, for accented ones, their tone-free form.
-
-    Speech recognition often gets a Vietnamese tone wrong; the tone-free form
-    still matches, while an exact match scores twice.
-    """
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    tokens: list[str] = []
-    for token in TOKEN_RE.findall(normalized):
-        if len(token) > 1 and token not in STOPWORDS:
-            tokens.extend((token, f"~{_fold(token)}"))
-    return tokens
-
-
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFD", text.casefold().replace("đ", "d"))
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
-
-
-def _linked_ranking(
-    seeds: Sequence[MemoryRecord], memories: Sequence[MemoryRecord]
-) -> list[MemoryRecord]:
-    """Memories that share a person, thing or place with the best keyword hits."""
-    names = {
-        memory.id: {_fold(entity) for entity in memory.entities} for memory in memories
-    }
-    linked = [
-        (
-            sum(
-                len(names[memory.id] & names[seed.id])
-                for seed in seeds
-                if seed.id != memory.id
-            ),
-            memory,
-        )
-        for memory in memories
-    ]
-    linked = [item for item in linked if item[0]]
-    linked.sort(key=lambda item: (item[0], item[1].updated_at), reverse=True)
-    return [memory for _, memory in linked]
-
-
-_DAY_WORDS = (
-    (re.compile(r"\b(?:hôm nay|sáng nay|chiều nay|tối nay|today|tonight)\b"), 0),
-    (re.compile(r"\b(?:hôm qua|tối qua|yesterday|last night)\b"), -1),
-    (re.compile(r"\bhôm kia\b"), -2),
-    (re.compile(r"\b(?:ngày mai|sáng mai|chiều mai|tối mai|tomorrow)\b"), 1),
-    (re.compile(r"\b(?:ngày kia|mốt)\b"), 2),
-)
-
-
-def _days_mentioned(query: str, today: date) -> set[date]:
-    text = unicodedata.normalize("NFC", query).casefold()
-    days = {
-        today + timedelta(days=offset)
-        for pattern, offset in _DAY_WORDS
-        if pattern.search(text)
-    }
-    if re.search(r"\b(?:tuần trước|last week)\b", text):
-        monday = today - timedelta(days=today.weekday() + 7)
-        days |= {monday + timedelta(days=n) for n in range(7)}
-    if re.search(r"\b(?:tuần này|this week)\b", text):
-        monday = today - timedelta(days=today.weekday())
-        days |= {monday + timedelta(days=n) for n in range(7)}
-    return days
-
-
-def _keyword_ranking(
-    query: str,
-    memories: Sequence[MemoryRecord],
-    *,
-    k1: float = 1.2,
-    b: float = 0.75,
-) -> list[MemoryRecord]:
-    """BM25 over memory text; keeps hits close to the best keyword match."""
-    query_terms = set(_tokens(query))
-    if not query_terms:
-        return []
-    documents = [
-        _tokens(" ".join((memory.text, *memory.entities))) for memory in memories
-    ]
-    count = len(documents)
-    average_length = sum(len(doc) for doc in documents) / count or 1.0
-    frequency = Counter(term for doc in documents for term in set(doc))
-
-    scored: list[tuple[float, MemoryRecord]] = []
-    for memory, doc in zip(memories, documents):
-        terms = Counter(doc)
-        score = 0.0
-        for term in query_terms & terms.keys():
-            idf = math.log(
-                1 + (count - frequency[term] + 0.5) / (frequency[term] + 0.5)
-            )
-            tf = terms[term]
-            score += (
-                idf
-                * tf
-                * (k1 + 1)
-                / (tf + k1 * (1 - b + b * len(doc) / average_length))
-            )
-        if score > 0:
-            scored.append((score, memory))
-    if not scored:
-        return []
-    best = max(score for score, _ in scored)
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [
-        memory for score, memory in scored if score >= best * KEYWORD_MIN_RELATIVE_SCORE
-    ]
 
 
 def default_memory_expiry(days: int = 180) -> datetime:
