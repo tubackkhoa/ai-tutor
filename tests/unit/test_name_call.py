@@ -18,6 +18,7 @@ from tutor.domain.name_call import detect_name_call
         "Lo gia ơi",
         "Nô na ơi",
         "Đô già ơi",
+        "Đâu xa ơi",
     ],
 )
 def test_only_the_name(text: str) -> None:
@@ -57,6 +58,7 @@ def test_the_name_with_a_request(text: str) -> None:
         "Bố ơi",
         "Lo ra ngoài đi",
         "Hoa ơi",
+        "Đâu xa đâu",
         "Bạn DORA hôm qua kể",
         "",
     ],

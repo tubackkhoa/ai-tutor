@@ -114,10 +114,11 @@ test('a turn carries the test fields, and its report the time and the words', ()
   assert.deepEqual(turn.active.testFields, {
     debug: true,
     simulated: ['dog'],
-    remember_simulated: false
+    remember_simulated: false,
+    respond_to: 'everyone'
   });
-  receive('turn.options', { respond_to: 'everyone', remember_simulated: true });
-  assert.equal(test.prepare(plain).testFields.respond_to, 'everyone');
+  receive('turn.options', { respond_to: 'owner', remember_simulated: true });
+  assert.equal(test.prepare(plain).testFields.respond_to, 'owner');
   assert.equal(test.prepare(plain).testFields.remember_simulated, true);
 
   test._markSimulated = () => {};

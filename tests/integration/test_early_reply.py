@@ -21,6 +21,7 @@ from tests.integration.test_ws_turn import (
 )
 from tutor.application.owner_identity import Speaker
 from tutor.application.scene import Hearing
+from tutor.domain.name_call import GUEST_NAME_CALL_GUIDANCE
 from tutor.main import create_app
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.tools import ToolCall
@@ -291,3 +292,19 @@ def test_a_failed_early_request_is_asked_again(tmp_path: Path) -> None:
         messages = _receive_until_done(ws)
     assert "error" not in _types(messages)
     assert _reply(messages)["reply"].startswith(SECRET)
+
+
+def test_a_guest_calling_dora_is_answered_by_the_early_reply(tmp_path: Path) -> None:
+    providers, settings = _app(tmp_path, "DORA ơi, bé thích gì?", owner_only=False)
+    app = create_app(settings=settings, providers=providers)
+    app.state.scene.listen = lambda _path: Hearing(
+        speaker=Speaker.OTHER, voiced_seconds=2.0
+    )
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as ws:
+        ws.send_text(_provisional_config())
+        ws.send_bytes(b"wav")
+        _wait_until(lambda: providers.llm.sent == 2)
+        ws.send_text(json.dumps({"type": "commit"}))
+        _receive_until_done(ws)
+    assert len(providers.llm.requests) == 1
+    assert providers.llm.requests[0][-2]["content"] == GUEST_NAME_CALL_GUIDANCE

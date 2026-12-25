@@ -1,5 +1,16 @@
 // RMS of clear speech; louder counts as a fully open mouth.
 const FULL_LEVEL_RMS = 0.18;
+// A louder or calmer voice comes gradually.
+const BOOST_SECONDS = 2;
+
+// Straight up to 0.7, then bent, so that a raised peak never crackles.
+const SOFT_LIMIT = Float32Array.from({ length: 1025 }, (_, index) => {
+  const value = index / 512 - 1;
+  const size = Math.abs(value);
+  return size <= 0.7
+    ? value
+    : Math.sign(value) * (0.7 + 0.3 * Math.tanh((size - 0.7) / 0.3));
+});
 
 export class PcmPlayback {
   constructor({ onProgress = () => {}, onEnded = () => {} } = {}) {
@@ -8,6 +19,8 @@ export class PcmPlayback {
     this.context = null;
     this.analyser = null;
     this.levelSamples = null;
+    this.boostNode = null;
+    this.boostDb = 0;
     this.unlockPromise = null;
     this.nextStartTime = 0;
     // source -> { startAt, duration } of each chunk not yet played out.
@@ -148,6 +161,7 @@ export class PcmPlayback {
       this.context.close().catch(() => {});
       this.context = null;
       this.analyser = null;
+      this.boostNode = null;
     }
     if (notify) this.onEnded();
   }
@@ -212,6 +226,7 @@ export class PcmPlayback {
     if (!this.context || this.context.state === 'closed') {
       this.context = new AudioContext();
       this.analyser = null;
+      this.boostNode = null;
       if (this.paused) this.context.suspend().catch(() => {});
     }
     return this.context;
@@ -221,9 +236,34 @@ export class PcmPlayback {
     if (!this.analyser && this.context.createAnalyser) {
       this.analyser = this.context.createAnalyser();
       this.analyser.fftSize = 512;
-      this.analyser.connect(this.context.destination);
+      this.analyser.connect(this._loudness());
     }
     return this.analyser || this.context.destination;
+  }
+
+  // Louder than the volume the user chose, in a noisy room.
+  setBoost(db) {
+    if (db === this.boostDb) return;
+    this.boostDb = db;
+    if (!this.boostNode) return;
+    const { gain } = this.boostNode.gain;
+    const now = this.context.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(gain.value, now);
+    gain.linearRampToValueAtTime(10 ** (db / 20), now + BOOST_SECONDS);
+    this.boostNode.limiter.curve = SOFT_LIMIT;
+  }
+
+  // After the analyser, so that the mouth moves the same at any loudness.
+  _loudness() {
+    const gain = this.context.createGain();
+    const limiter = this.context.createWaveShaper();
+    gain.gain.value = 10 ** (this.boostDb / 20);
+    limiter.curve = this.boostDb ? SOFT_LIMIT : null;
+    gain.connect(limiter);
+    limiter.connect(this.context.destination);
+    this.boostNode = { gain, limiter };
+    return gain;
   }
 
   _progress() {

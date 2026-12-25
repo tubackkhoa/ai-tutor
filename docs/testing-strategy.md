@@ -134,6 +134,9 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Steady background noise alone never becomes a turn (browser VAD).
 - A loud sound that is no voice does not pause the reply; without the voice
   model loudness alone still does (`speech_gate.test.js`, `vad.test.js`).
+- Barking after the last word does not hold an utterance open; a voice hardly louder
+  than a fan still makes a turn; in a quiet room the voice model cannot drop a soft
+  voice (`vad.test.js`).
 - Unknown or malformed messages between the test page and the conversation page are
   ignored; without test controls nothing of either is loaded or sent
   (`test_controls.test.js`, `test_admin.py`).

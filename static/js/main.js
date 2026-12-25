@@ -13,6 +13,7 @@ import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { openSession } from './state/session.js';
 import { BargeIn, heardPart } from './state/barge_in.js';
+import { NoiseLevel } from './state/noise_level.js';
 import { isStopRequest } from './state/stop_request.js';
 import {
   ConversationStore,
@@ -43,6 +44,7 @@ const prompts = new PromptStore({
 });
 const vad = new VadDetector();
 const speechGate = new SpeechGate();
+const noiseLevel = new NoiseLevel();
 const memoryClient = new MemoryClient();
 const identityClient = new IdentityClient();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
@@ -709,6 +711,7 @@ async function startSession() {
     face.sessionOpened();
     vad.noiseFloor = 0.006;
     vad.smoothedRms = 0;
+    noiseLevel.reset();
     resetVad();
 
     view.setStatus(
@@ -761,10 +764,10 @@ function processMicFrame(rawFrame, sampleRate) {
     echoBlocked: now < echoGuardUntil
   });
 
-  // Listened to only while there is a reply to interrupt: a noise at any other
-  // time costs nothing, and the model costs a small device something.
+  // The model costs a small device something, and a quiet room has nothing to
+  // judge.
   const busy = replyInProgress();
-  if (busy) speechGate.feed(rawFrame, sampleRate);
+  if (busy || vad.hearsSound) speechGate.feed(rawFrame, sampleRate);
   else speechGate.reset();
 
   const result = vad.processFrame(rawFrame, sampleRate, {
@@ -775,6 +778,11 @@ function processMicFrame(rawFrame, sampleRate) {
     speech: speechGate.speech,
     blocked: gate.blocked
   });
+
+  if (!isAISpeaking && !speechGate.speech && vad.lastRms !== null) {
+    noiseLevel.hear(vad.lastRms, (rawFrame.length / sampleRate) * 1000);
+  }
+  playback.setBoost(noiseLevel.boost(now));
 
   view.setMeter(result.level, vad.state === 'speaking');
   face.micFrame({
@@ -1293,6 +1301,7 @@ function onInterruptionHeard(text) {
   candidateUtterance = null;
   if (!overReply || !isStopRequest(text)) return true;
   view.appendMessage('user', text);
+  testLink.interruptionShown(turnSocket.candidate.turn);
   onTTSFullyEnded();
   return false;
 }
