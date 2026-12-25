@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import aclosing
+from dataclasses import asdict
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -18,6 +19,7 @@ from tutor.application.events import (
     TtsDone,
     TtsStarted,
     TurnError,
+    TurnInfo,
     VisualInputRequested,
 )
 from tutor.application.vision_orchestrator import VisualInputResolution
@@ -34,6 +36,7 @@ from tutor.contracts.ws_turn import (
     TtsStartEvent,
     TurnCommit,
     TurnConfig,
+    TurnInfoEvent,
     VisionRequestEvent,
     VisionResponse,
 )
@@ -61,6 +64,8 @@ async def websocket_turn(websocket: WebSocket) -> None:
             )
             return
 
+        if not getattr(websocket.app.state.settings, "test_controls", False):
+            config = config.model_copy(update={"respond_to": None})
         audio_bytes = (
             await websocket.receive_bytes() if config.input_mode == "audio" else None
         )
@@ -159,6 +164,7 @@ def _wire_payload(
         | TextDone
         | TtsDone
         | EmptyTranscript
+        | TurnInfo
         | VisualInputRequested
         | TurnError
     ),
@@ -188,6 +194,8 @@ def _wire_payload(
         return TtsDoneEvent().model_dump()
     if isinstance(event, EmptyTranscript):
         return EmptyTranscriptEvent(reason=event.reason).model_dump(exclude_none=True)
+    if isinstance(event, TurnInfo):
+        return TurnInfoEvent(**asdict(event)).model_dump()
     if isinstance(event, VisualInputRequested):
         return VisionRequestEvent(
             request_id=event.request_id,

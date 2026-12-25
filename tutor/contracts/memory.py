@@ -6,6 +6,8 @@ MemoryKind = Literal[
     "preference", "fact", "profile", "object", "event", "episode", "summary"
 ]
 
+Share = Literal["open", "ask", "private"]
+
 
 class MemoryItemResponse(BaseModel):
     id: str
@@ -20,6 +22,8 @@ class MemoryItemResponse(BaseModel):
     expires_at: str | None
     entities: list[str] = Field(default_factory=list)
     event_at: str | None = None
+    # Who may hear it from DORA; never classified reads as private.
+    share: Share = "private"
 
 
 class MemoryListResponse(BaseModel):
@@ -32,6 +36,7 @@ class MemoryCreateRequest(BaseModel):
     kind: MemoryKind = "fact"
     importance: float = Field(default=0.7, ge=0, le=1)
     expires_at: str | None = None
+    share: Share | None = None
 
 
 class MemoryUpdateRequest(BaseModel):
@@ -40,6 +45,7 @@ class MemoryUpdateRequest(BaseModel):
     kind: MemoryKind | None = None
     importance: float | None = Field(default=None, ge=0, le=1)
     expires_at: str | None = None
+    share: Share | None = None
 
 
 class MemoryCompactResponse(BaseModel):

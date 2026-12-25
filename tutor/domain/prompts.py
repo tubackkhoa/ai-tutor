@@ -105,6 +105,10 @@ LOOK_MARKER = "[[LOOK]]"
 
 # DORA opens the conversation because of the owner's face, without being spoken to.
 SILENT_MARKER = "[[SILENT]]"
+ADDRESSED_GUIDANCE = (
+    "This person may be talking to someone else in the room. If the words are not "
+    f"meant for you, reply with exactly {SILENT_MARKER} and nothing else."
+)
 INITIATIVE_USER_TEXT = {
     "laughing": "(Chủ nhân chưa nói gì. Camera thấy họ đang cười.)",
     "sad": "(Chủ nhân chưa nói gì. Camera thấy họ đang buồn hoặc khóc.)",

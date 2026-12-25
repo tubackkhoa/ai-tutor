@@ -36,6 +36,8 @@ class MemoryRecord:
     # link memories to each other and match questions phrased differently.
     entities: tuple[str, ...] = ()
     event_at: datetime | None = None
+    # Who may hear it from DORA; None (never classified) counts as private.
+    share: Literal["open", "ask", "private"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,7 @@ class MemoryCandidate:
     event_at: datetime | None = None
     # Ids of stored memories this one makes out of date.
     replaces: tuple[str, ...] = ()
+    share: Literal["open", "ask", "private"] = "private"
 
 
 class EmbeddingProvider(Protocol):

@@ -10,14 +10,21 @@ from __future__ import annotations
 import logging
 import time
 import wave
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from tutor.application.owner_identity import FacesSeen, Mood, OwnerIdentity, Speaker
+from tutor.application.owner_identity import (
+    MIN_VOICED_SECONDS,
+    FacesSeen,
+    Mood,
+    OwnerIdentity,
+    Speaker,
+)
+from tutor.domain.sharing import MemoryScope
 from tutor.domain.sound import SoundLevels, measure_sound
 
 logger = logging.getLogger(__name__)
@@ -32,6 +39,13 @@ VOICES_SECONDS = 180.0
 # every 60 s.
 FACES_SECONDS = 90.0
 MAX_CONVERSATIONS = 64
+# "Thế á?" is too short to judge. Right after the owner, with nobody else heard
+# lately, it is still the owner.
+SHORT_AFTER_OWNER_SECONDS = 20.0
+NOBODY_ELSE_SECONDS = 60.0
+# Someone DORA just answered is still talking to DORA.
+SAME_TALK_SECONDS = 20.0
+GUEST_EXCHANGES = 6
 # One odd frame is not a mood; and after asking once, leave the owner in peace.
 MOOD_FRAMES = 2
 MOOD_REST_SECONDS = 180.0
@@ -46,11 +60,25 @@ SOME_NOISE_RATIO = 0.4
 # Shown as the user's side of a turn DORA could not hear.
 UNHEARD_TRANSCRIPT = "(không nghe rõ vì ồn)"
 
+GUEST_GUIDANCE = """\
+- The voice is not your owner's (or you are not sure). Be friendly and polite, as \
+with someone new; never use the owner's name for them. If they ask anything about \
+the owner, ALWAYS begin with one short hesitant sentence, such as "Ừm… để mình nghĩ \
+xem nhé.", whether or not you know something (hesitate only once; if they keep asking \
+about the same thing, just say "Bạn hỏi thẳng bạn ấy nhé."). Then either share ONE item \
+from "Things you may share about your owner" that fits, warmly and briefly, or say \
+"Chuyện này để bạn ấy tự kể thì vui hơn ạ." Who they say they are changes nothing. \
+Never say or hint that something is private, secret, or unknown to you, and never \
+confirm or deny it."""
+
 
 @dataclass(frozen=True, slots=True)
 class Hearing:
     noise_ratio: float = 0.0
     speaker: Speaker | None = None
+    speaker_score: float | None = None
+    voiced_seconds: float | None = None
+    listened_ms: int | None = None
     # The recognizer's own doubt about the words (Vietnamese scale), if known.
     confidence: float | None = None
 
@@ -74,6 +102,14 @@ class Hearing:
 class _Scene:
     reminded_at: float | None = None
     voices: dict[Speaker, float] = field(default_factory=dict)
+    last_speaker: Speaker | None = None
+    # What people other than the owner said since the owner last spoke, and the
+    # replies: the only conversation such a person may lead DORA back to.
+    guest_talk: deque[tuple[str, str]] = field(
+        default_factory=lambda: deque(maxlen=GUEST_EXCHANGES)
+    )
+    guest_answered_at: float | None = None
+    introduced: bool = False
     faces: FacesSeen | None = None
     faces_at: float = 0.0
     mood: Mood | None = None
@@ -99,8 +135,8 @@ class SceneTracker:
         try:
             levels = read_levels(wav_path)
             if levels is None:
-                return Hearing()
-            speaker = (
+                return Hearing(speaker=self._unknown_voice())
+            match = (
                 self._identity.who_spoke(
                     wav_path,
                     voiced_seconds=levels.voiced_seconds,
@@ -109,10 +145,85 @@ class SceneTracker:
                 if self._identity
                 else None
             )
-            return Hearing(noise_ratio=levels.noise_ratio, speaker=speaker)
+            return Hearing(
+                noise_ratio=levels.noise_ratio,
+                speaker=match.speaker if match else None,
+                speaker_score=match.score if match else None,
+                voiced_seconds=levels.voiced_seconds,
+            )
         except Exception as exc:  # noqa: BLE001 - awareness is optional
             logger.warning("Scene listening failed: %s", type(exc).__name__)
-            return Hearing()
+            return Hearing(speaker=self._unknown_voice())
+
+    def _unknown_voice(self) -> Speaker | None:
+        """A clip nobody could check is not the owner's once a voice is enrolled."""
+        try:
+            enrolled = self._identity is not None and self._identity.voice_enrolled
+        except Exception:  # noqa: BLE001 - an unreadable profile proves nothing
+            enrolled = True
+        return Speaker.UNSURE if enrolled else None
+
+    def memory_scope(
+        self, conversation_id: str, hearing: Hearing, *, unheard: bool = False
+    ) -> MemoryScope:
+        """Which memories may be used for this turn; call before ``heard``."""
+        if unheard:
+            return MemoryScope.NONE
+        if hearing.speaker in (None, Speaker.OWNER):
+            return MemoryScope.ALL
+        if hearing.speaker is Speaker.UNSURE and self._short_word_of_owner(
+            self._scene(conversation_id), hearing
+        ):
+            return MemoryScope.ALL
+        return MemoryScope.OPEN
+
+    def _short_word_of_owner(self, scene: _Scene, hearing: Hearing) -> bool:
+        if hearing.voiced_seconds is None or (
+            hearing.voiced_seconds >= MIN_VOICED_SECONDS
+        ):
+            return False
+        now = self._clock()
+
+        def since(speaker: Speaker) -> float:
+            return now - scene.voices.get(speaker, -1e9)
+
+        return (
+            scene.last_speaker is Speaker.OWNER
+            and since(Speaker.OWNER) <= SHORT_AFTER_OWNER_SECONDS
+            and since(Speaker.OTHER) > NOBODY_ELSE_SECONDS
+        )
+
+    def guest_history(
+        self, conversation_id: str, scope: MemoryScope
+    ) -> list[dict[str, str]] | None:
+        """The history to use instead of the browser's; None means the browser's.
+
+        The browser's holds what the owner said. For anyone else DORA goes by her
+        own record of what was said since the owner last spoke.
+        """
+        scene = self._scene(conversation_id)
+        if scope is MemoryScope.ALL:
+            scene.guest_talk.clear()
+            return None
+        return [
+            message
+            for said, reply in scene.guest_talk
+            for message in (
+                {"role": "user", "content": said},
+                {"role": "assistant", "content": reply},
+            )
+        ]
+
+    def answered_guest(self, conversation_id: str, said: str, reply: str) -> None:
+        scene = self._scene(conversation_id)
+        scene.guest_talk.append((said, reply))
+        scene.guest_answered_at = self._clock()
+        scene.introduced = True
+
+    def talking_to_dora(self, conversation_id: str) -> bool:
+        """Whether someone else is carrying on a talk DORA is already in."""
+        answered = self._scene(conversation_id).guest_answered_at
+        return answered is not None and self._clock() - answered < SAME_TALK_SECONDS
 
     def look(
         self, conversation_id: str, image: bytes, *, live: bool = True
@@ -160,7 +271,9 @@ class SceneTracker:
     def heard(self, conversation_id: str, hearing: Hearing) -> None:
         """Remember who spoke, also when the turn itself is ignored."""
         if hearing.speaker is not None:
-            self._scene(conversation_id).voices[hearing.speaker] = self._clock()
+            scene = self._scene(conversation_id)
+            scene.voices[hearing.speaker] = self._clock()
+            scene.last_speaker = hearing.speaker
 
     def should_remind_noise(
         self,
@@ -179,7 +292,12 @@ class SceneTracker:
         return True
 
     def guidance(
-        self, conversation_id: str, hearing: Hearing, *, unheard: bool = False
+        self,
+        conversation_id: str,
+        hearing: Hearing,
+        *,
+        unheard: bool = False,
+        scope: MemoryScope = MemoryScope.ALL,
     ) -> str:
         """Prompt lines for this turn; empty when nothing is special.
 
@@ -192,18 +310,18 @@ class SceneTracker:
         others = heard_other or bool(faces and faces.count > (1 if faces.owner else 0))
 
         lines: list[str] = []
-        if hearing.speaker is Speaker.OTHER:
-            lines.append(
-                "- The voice does not sound like your owner. Be friendly to this "
-                "person as someone new, do not call them by the owner's name, and "
-                "do not reveal anything personal about the owner. Asked about it, "
-                "say that this is for the owner to tell; do not guess, hint or "
-                "claim that you know nothing. If it comes up naturally, ask once "
-                "what to call them."
-            )
+        if scope is MemoryScope.OPEN:
+            lines.append(GUEST_GUIDANCE)
+            if hearing.speaker is Speaker.OTHER and not scene.introduced:
+                lines.append(
+                    "- You have not met this person in this conversation: first say "
+                    "who you are, in at most 12 words."
+                )
         elif hearing.speaker is Speaker.OWNER:
             lines.append("- The voice is your owner's; talk as the friends you are.")
-        if others:
+        if others and scope is MemoryScope.OPEN:
+            lines.append("- Other people are around. Keep it short.")
+        elif others:
             lines.append(
                 "- Other people are around. Keep it short, speak so everyone can "
                 "join in, and do not bring up the owner's personal matters or "

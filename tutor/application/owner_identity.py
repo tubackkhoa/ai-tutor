@@ -50,6 +50,13 @@ class Speaker(str, Enum):
     UNSURE = "unsure"
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceMatch:
+    speaker: Speaker
+    # Likeness to the owner's voice; None when the clip was too short to judge.
+    score: float | None = None
+
+
 class Mood(str, Enum):
     """The owner's expressions that DORA may ask about without being spoken to."""
 
@@ -126,25 +133,30 @@ class OwnerIdentity:
             self._repository.delete()
             self._profile = OwnerProfile()
 
+    @property
+    def voice_enrolled(self) -> bool:
+        return bool(self.profile.voices)
+
     def who_spoke(
         self, wav_path: Path, *, voiced_seconds: float, noise_ratio: float
-    ) -> Speaker | None:
+    ) -> VoiceMatch | None:
         """None until a voice is enrolled; the clip is then not analyzed at all."""
         known = self.profile.voices
         if not known:
             return None
         if voiced_seconds < MIN_VOICED_SECONDS:
-            return Speaker.UNSURE
+            return VoiceMatch(Speaker.UNSURE)
         score = _cosine(_mean(known), self._voices.embed(wav_path))
         if score >= VOICE_OWNER_MIN:
-            return Speaker.OWNER
+            return VoiceMatch(Speaker.OWNER, score)
         if noise_ratio >= NOISY_RATIO:
             other_max = NOISY_VOICE_OTHER_MAX
         elif voiced_seconds < CLEAR_VOICED_SECONDS or noise_ratio >= CLEAR_NOISE_RATIO:
             other_max = UNCLEAR_VOICE_OTHER_MAX
         else:
             other_max = VOICE_OWNER_MIN
-        return Speaker.OTHER if score < other_max else Speaker.UNSURE
+        speaker = Speaker.OTHER if score < other_max else Speaker.UNSURE
+        return VoiceMatch(speaker, score)
 
     def who_is_visible(self, image: bytes) -> FacesSeen | None:
         """None until a face is enrolled; pictures are then not analyzed at all."""

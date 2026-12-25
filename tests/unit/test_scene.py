@@ -9,6 +9,7 @@ import pytest
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.application.owner_identity import Mood, OwnerIdentity, Speaker
 from tutor.application.scene import Hearing, SceneTracker, read_levels
+from tutor.domain.sharing import MemoryScope
 from tutor.ports.identity import FaceReading
 
 RATE = 16_000
@@ -113,12 +114,14 @@ def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
     # Similar is not enough in a clear clip; a short or noisy one proves little.
     assert scene.listen(clip).speaker is Speaker.OTHER
     for voiced, noise in ((1.0, 0.0), (2.0, 0.6)):
-        speaker = identity.who_spoke(clip, voiced_seconds=voiced, noise_ratio=noise)
+        match = identity.who_spoke(clip, voiced_seconds=voiced, noise_ratio=noise)
+        speaker = match.speaker if match else None
         assert speaker is Speaker.UNSURE
     voices.vector = (0.0, 1.0)
     stranger = scene.listen(clip)
     assert stranger.stranger
-    assert "do not reveal anything personal" in scene.guidance("c", stranger)
+    guidance = scene.guidance("c", stranger, scope=MemoryScope.OPEN)
+    assert "not your owner's" in guidance and "at most 12 words" in guidance
     # The group stays in mind when the owner speaks next.
     assert "Other people are around" in scene.guidance(
         "c", Hearing(speaker=Speaker.OWNER)

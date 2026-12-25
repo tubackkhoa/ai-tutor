@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,6 +34,7 @@ from tutor.application.events import (
     TtsDone,
     TtsStarted,
     TurnError,
+    TurnInfo,
     VisualInputRequested,
 )
 from tutor.application.expression_tags import ExpressionTagFilter
@@ -70,10 +71,12 @@ from tutor.domain.name_call import (
     detect_name_call,
 )
 from tutor.domain.prompts import (
+    ADDRESSED_GUIDANCE,
     INITIATIVE_USER_TEXT,
     SILENT_MARKER,
     initiative_guidance,
 )
+from tutor.domain.sharing import MemoryScope
 from tutor.domain.speech_text import (
     clean_for_tts,
     extract_speech_for_tts,
@@ -99,6 +102,8 @@ NAME_REPLY_MODEL = "dora-name-call"
 NAME_CALLS_ANSWERED = 3
 NAME_CALL_WINDOW_SECONDS = 20.0
 MAX_NAME_CALL_CONVERSATIONS = 64
+TURN_LOG_SIZE = 200
+HESITANT_FACE_GUIDANCE = "- Tag that hesitant sentence with [[FACE:hesitant:2]]."
 
 
 class SafetyAssessor(Protocol):
@@ -145,6 +150,8 @@ class TurnService:
         # Shared between profiles so the fixed sentences are synthesized once.
         self._speech = speech or CannedSpeech(tts, ())
         self._name_calls: OrderedDict[str, _NameCalls] = OrderedDict()
+        # For the test page; lost on restart on purpose. Holds no words.
+        self.turn_log: deque[TurnInfo] = deque(maxlen=TURN_LOG_SIZE)
 
     async def stream(
         self,
@@ -161,9 +168,62 @@ class TurnService:
         | TextDone
         | TtsDone
         | EmptyTranscript
+        | TurnInfo
         | VisualInputRequested
         | TurnError
     ]:
+        """One turn's events; with ``config.debug`` a TurnInfo ends the turn."""
+        info = TurnInfo(
+            turn_id=str(uuid.uuid4()),
+            at=time.time(),
+            simulated=tuple(config.simulated),
+        )
+        timing = _Timing()
+        events = self._stream(
+            config,
+            audio_bytes,
+            visual_resolver,
+            commit=commit,
+            info=info,
+            timing=timing,
+        )
+        understood = finished = failed = False
+        try:
+            async for event in events:
+                if isinstance(event, Transcript):
+                    understood = True
+                elif isinstance(event, AudioChunk):
+                    timing.mark("audio")
+                elif isinstance(event, TextDone):
+                    timing.mark("llm_done")
+                elif isinstance(event, TurnError):
+                    failed = True
+                elif isinstance(event, (TtsDone, EmptyTranscript)):
+                    timing.mark("done")
+                    finished = True
+                yield event
+            if finished and not failed:
+                info.ms.update(timing.summary())
+                if config.debug:
+                    yield info
+        finally:
+            await events.aclose()
+            if not failed and (finished or understood):
+                info.interrupted = not finished
+                info.ms.update(timing.summary())
+                self.turn_log.append(info)
+
+    async def _stream(
+        self,
+        config: TurnConfig,
+        audio_bytes: bytes | None,
+        visual_resolver: VisualResolver,
+        *,
+        commit: Callable[[], Awaitable[bool]] | None,
+        info: TurnInfo,
+        timing: _Timing,
+    ) -> AsyncIterator[object]:
+        conversation_id = config.conversation_id
         cancel_event = asyncio.Event()
         # Set once audio starts, TTS goes idle, or the TTS task ends.
         tts_started = asyncio.Event()
@@ -180,8 +240,21 @@ class TurnService:
                 if committed is None:
                     return
                 user_text, hearing = committed
-            if self._owner_only and hearing.stranger:
-                self._scene.heard(config.conversation_id, hearing)
+            info.speaker = hearing.speaker.value if hearing.speaker else None
+            info.speaker_score = _rounded(hearing.speaker_score)
+            info.voiced_seconds = _rounded(hearing.voiced_seconds)
+            info.noise_index = round(min(10.0, hearing.noise_ratio * 10), 1)
+            info.stt_confidence = _rounded(hearing.confidence)
+            if hearing.listened_ms is not None:
+                info.ms["stt"] = hearing.listened_ms
+            owner_only = (
+                self._owner_only
+                if config.respond_to is None
+                else config.respond_to == "owner"
+            )
+            if owner_only and hearing.stranger:
+                self._scene.heard(conversation_id, hearing)
+                info.decision = "ignored_not_owner"
                 yield EmptyTranscript("not_owner")
                 return
             # Too noisy to understand anything: say so instead of staying silent.
@@ -191,6 +264,7 @@ class TurnService:
             if unheard:
                 user_text = UNHEARD_TRANSCRIPT
             if not user_text:
+                info.decision = "ignored_noise"
                 yield EmptyTranscript()
                 return
 
@@ -205,12 +279,16 @@ class TurnService:
                     yield NameCalled(only_name=call.only_name)
             if call.only_name:
                 # Only the name, so there is nothing to assess and no model to ask.
-                name_reply = self._name_reply(config.conversation_id)
+                info.decision = "name_only"
+                name_reply = self._name_reply(conversation_id)
                 if name_reply is None:
+                    self._scene.heard(conversation_id, hearing)
                     yield EmptyTranscript("nothing_to_say")
                     return
             elif config.initiative is None:
+                timing.mark("safety_start")
                 safety = await self._assess_safety(user_text, previous_user_text)
+                timing.mark("safety")
             else:
                 self._scene.asked_about(config.conversation_id, Mood(config.initiative))
             turn_behavior = self._behavior_orchestrator.plan(
@@ -253,13 +331,42 @@ class TurnService:
             fixed_model = SAFETY_REPLY_MODEL
             if call.only_name:
                 fixed_reply, fixed_model = name_reply, NAME_REPLY_MODEL
-            scene_guidance = self._scene.guidance(
-                config.conversation_id, hearing, unheard=unheard
+            elif fixed_reply is not None:
+                info.decision = "safety"
+            # Anyone but the owner gets neither private memories nor what the
+            # owner just said: the model cannot tell what it was never given.
+            scope = self._scene.memory_scope(conversation_id, hearing, unheard=unheard)
+            history = self._scene.guest_history(conversation_id, scope)
+            guest = hearing.speaker is not None and scope is MemoryScope.OPEN
+            # Someone else may be talking to a person in the room, not to DORA.
+            may_ignore = (
+                hearing.stranger
+                and not unheard
+                and not call.called
+                and not self._scene.talking_to_dora(conversation_id)
             )
-            # A stranger neither hears the owner's memories nor adds to them.
-            private = hearing.stranger or unheard
+            scene_guidance = self._scene.guidance(
+                conversation_id, hearing, unheard=unheard, scope=scope
+            )
+            if guest and config.expressions:
+                scene_guidance += "\n" + HESITANT_FACE_GUIDANCE
+            if may_ignore:
+                pending_plan, can_ask = None, False
+                scene_guidance += "\n" + ADDRESSED_GUIDANCE
             # What a face showed is not something the owner said: never a memory.
-            forgettable = private or config.initiative is not None or call.only_name
+            # Neither is anything said while testing with simulated sounds.
+            forgettable = (
+                scope is not MemoryScope.ALL
+                or config.initiative is not None
+                or call.only_name
+                or (bool(config.simulated) and not config.remember_simulated)
+            )
+            if (
+                fixed_reply is not None
+                or not turn_behavior.decision.memory_retrieval_allowed
+            ):
+                scope = MemoryScope.NONE
+            info.memory_scope = scope.value
 
             while fixed_reply is None:
                 if pending_plan is not None:
@@ -292,22 +399,29 @@ class TurnService:
                         )
                         if part
                     ),
-                    allow_memory=(
-                        turn_behavior.decision.memory_retrieval_allowed and not private
-                    ),
+                    memory_scope=scope,
+                    history=history,
                     allow_visual_request=can_ask,
                     allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
                 )
-                llm_stream = _DeltaStream(self._conversation.stream(prepared))
+                timing.mark("llm_start")
+                llm_stream = _DeltaStream(
+                    self._conversation.stream(prepared),
+                    on_first=lambda: timing.mark("llm_first"),
+                )
                 look = LookRequestFilter(enabled=can_ask)
                 opening = ""
-                if config.initiative is not None:
+                if config.initiative is not None or may_ignore:
                     look = LookRequestFilter(enabled=True, marker=SILENT_MARKER)
                     try:
                         opening, silent = await _probe_for_look(llm_stream, look)
                     except Exception:  # noqa: BLE001 - the producer reports it
                         break
+                    if silent and may_ignore:
+                        info.decision = "ignored_not_addressed"
+                        yield EmptyTranscript("not_addressed")
+                        return
                     if silent:
                         self._scene.mood_was_wrong(config.conversation_id)
                         yield EmptyTranscript("nothing_to_say")
@@ -367,6 +481,7 @@ class TurnService:
                             faces=_faces_for(
                                 config, turn_behavior, call, unheard=unheard
                             ),
+                            guest_of=conversation_id if guest else None,
                         ),
                         sentence_queue,
                         event_queue,
@@ -505,6 +620,7 @@ class TurnService:
         if not audio_bytes:
             return "", Hearing()
 
+        started = time.monotonic()
         with tempfile.TemporaryDirectory() as temp_dir:
             try:
                 wav_path = await asyncio.to_thread(
@@ -522,7 +638,11 @@ class TurnService:
                 asyncio.to_thread(self._scene.listen, wav_path),
             )
             transcript = normalize_transcript(transcript)
-            hearing = replace(hearing, confidence=confidence)
+            hearing = replace(
+                hearing,
+                confidence=confidence,
+                listened_ms=round((time.monotonic() - started) * 1000),
+            )
 
         supplemental_text = (config.text or "").strip()
         text = "\n".join(
@@ -624,6 +744,8 @@ class TurnService:
             reply = "".join(reply_parts).strip()
             if not reply and prepared.images:
                 raise ProviderUnavailableError("The vision model returned no response.")
+            if llm_reply.guest_of is not None and reply:
+                self._scene.answered_guest(llm_reply.guest_of, user_text, reply)
             await self._conversation.record_turn(
                 user_text,
                 reply,
@@ -747,7 +869,12 @@ class _DeltaStream:
     closed by a single task.
     """
 
-    def __init__(self, source: AsyncIterator[str]) -> None:
+    def __init__(
+        self,
+        source: AsyncIterator[str],
+        on_first: Callable[[], None] = lambda: None,
+    ) -> None:
+        self._on_first = on_first
         self._queue: asyncio.Queue[object] = asyncio.Queue()
         self._done = False
         self._failure: Exception | None = None
@@ -756,6 +883,7 @@ class _DeltaStream:
     async def _pump(self, source: AsyncIterator[str]) -> None:
         try:
             async for delta in source:
+                self._on_first()
                 await self._queue.put(delta)
         except asyncio.CancelledError:
             raise
@@ -786,6 +914,38 @@ class _DeltaStream:
         self._done = True
         self._task.cancel()
         await asyncio.gather(self._task, return_exceptions=True)
+
+
+class _Timing:
+    """First time each step of a turn was reached."""
+
+    def __init__(self) -> None:
+        self._start = time.monotonic()
+        self._marks: dict[str, float] = {}
+
+    def mark(self, step: str) -> None:
+        self._marks.setdefault(step, time.monotonic())
+
+    def summary(self) -> dict[str, int]:
+        """Steps in ms; ``total_`` and ``_done`` count from the audio's arrival."""
+        marks = {"start": self._start, **self._marks}
+        spans = {
+            "safety": ("safety_start", "safety"),
+            "llm_first": ("llm_start", "llm_first"),
+            "tts_first": ("llm_first", "audio"),
+            "total_first_audio": ("start", "audio"),
+            "llm_done": ("start", "llm_done"),
+            "tts_done": ("start", "done"),
+        }
+        return {
+            name: round((marks[end] - marks[begin]) * 1000)
+            for name, (begin, end) in spans.items()
+            if begin in marks and end in marks
+        }
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 2)
 
 
 @dataclass(slots=True)
@@ -843,6 +1003,8 @@ class _LlmReply:
     model_requested_visual: bool
     allow_memory: bool
     faces: _Faces
+    # The conversation in which someone other than the owner gets this reply.
+    guest_of: str | None = None
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")

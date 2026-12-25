@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -56,7 +56,37 @@ class TtsDone:
 class EmptyTranscript:
     # "not_owner": someone else spoke. "nothing_to_say": DORA chose not to open
     # a conversation herself.
-    reason: Literal["not_owner", "nothing_to_say"] | None = None
+    # "not_addressed": people talking to each other; may follow a transcript.
+    reason: Literal["not_owner", "not_addressed", "nothing_to_say"] | None = None
+
+
+Decision = Literal[
+    "replied",
+    "name_only",
+    "safety",
+    "ignored_not_owner",
+    "ignored_not_addressed",
+    "ignored_noise",
+]
+
+
+@dataclass(slots=True)
+class TurnInfo:
+    """Why DORA answered or stayed silent. Never holds anything that was said."""
+
+    turn_id: str
+    at: float
+    speaker: str | None = None
+    speaker_score: float | None = None
+    voiced_seconds: float | None = None
+    noise_index: float = 0.0
+    stt_confidence: float | None = None
+    decision: Decision = "replied"
+    memory_scope: str = "none"
+    simulated: tuple[str, ...] = ()
+    # The person spoke again (or left) before DORA finished.
+    interrupted: bool = False
+    ms: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +117,7 @@ TurnEvent = (
     | TextDone
     | TtsDone
     | EmptyTranscript
+    | TurnInfo
     | VisualInputRequested
     | TurnError
 )

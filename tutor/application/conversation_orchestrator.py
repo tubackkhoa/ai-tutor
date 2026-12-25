@@ -16,6 +16,7 @@ from tutor.domain.prompts import (
     VISUAL_REQUEST_GUIDANCE,
     tool_use_guidance,
 )
+from tutor.domain.sharing import MemoryScope, says_secret, says_shareable
 from tutor.orchestration.agent import ToolAgent
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.vision import StreamingVisionProvider, VisionImage
@@ -64,14 +65,18 @@ class ConversationOrchestrator:
         *,
         include_live_context: bool,
         behavior_guidance: str | None = None,
-        allow_memory: bool = True,
+        memory_scope: MemoryScope = MemoryScope.ALL,
+        history: list[dict[str, str]] | None = None,
         allow_visual_request: bool = False,
         allow_tools: bool = False,
         language: str = "en",
     ) -> PreparedConversation:
-        history = [
-            message.model_dump() for message in config.history[-self._history_limit :]
-        ]
+        """``history`` replaces the browser's when someone else is speaking."""
+        if history is None:
+            history = [
+                message.model_dump()
+                for message in config.history[-self._history_limit :]
+            ]
         messages = build_messages(
             user_text,
             history,
@@ -83,13 +88,8 @@ class ConversationOrchestrator:
             # Constant text right after the system prompt, so providers can cache it.
             messages.insert(1, {"role": "system", "content": FACE_PROMPT})
 
-        memory_context = (
-            await asyncio.to_thread(
-                self._memory.context_for_prompt,
-                user_text,
-            )
-            if allow_memory
-            else ""
+        memory_context = await asyncio.to_thread(
+            partial(self._memory.context_for_prompt, user_text, scope=memory_scope)
         )
         context_messages: list[dict[str, object]] = []
         if behavior_guidance:
@@ -116,7 +116,12 @@ class ConversationOrchestrator:
         if memory_context:
             context_messages.append({"role": "system", "content": memory_context})
 
-        if include_live_context and config.live_visual_context:
+        # What the camera saw earlier may be about the owner.
+        if (
+            include_live_context
+            and config.live_visual_context
+            and memory_scope is MemoryScope.ALL
+        ):
             context_messages.append(
                 {
                     "role": "system",
@@ -168,6 +173,11 @@ class ConversationOrchestrator:
         """
         if not allow_memory:
             return
+        if says_secret(user_text) or says_shareable(user_text):
+            await asyncio.to_thread(
+                self._memory.set_recent_share,
+                "private" if says_secret(user_text) else "open",
+            )
         model_retain = self._consolidator is not None and self._consolidator.enabled
         await asyncio.to_thread(
             partial(self._memory.extract_and_store, explicit_only=model_retain),

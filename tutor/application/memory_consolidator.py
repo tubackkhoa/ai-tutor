@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
@@ -27,6 +28,7 @@ from tutor.domain.memory_prompts import (
     build_reflect_messages,
     build_retain_messages,
 )
+from tutor.domain.sharing import says_secret, share_level
 from tutor.ports.llm import StreamingChatModel
 from tutor.ports.memory import RETAINABLE_KINDS, MemoryCandidate, MemoryRecord
 
@@ -111,6 +113,8 @@ class MemoryConsolidator:
                 )
             )
             candidates = parse_candidates(raw, labels=labels, zone=zone)
+            if says_secret(user_text):
+                candidates = [replace(c, share="private") for c in candidates]
             stored = await asyncio.to_thread(self._store, candidates)
             for memory_id in parse_forgotten(raw, labels):
                 await asyncio.to_thread(self._memory.delete, memory_id)
@@ -189,6 +193,7 @@ class MemoryConsolidator:
                 entities=candidate.entities,
                 event_at=candidate.event_at,
                 replaces=candidate.replaces,
+                share=candidate.share,
             )
             if memory:
                 stored.append(memory)
@@ -226,6 +231,7 @@ def parse_candidates(
                 entities=_entities(item.get("entities")),
                 event_at=_event_time(item.get("event_at"), zone),
                 replaces=_known_ids(item.get("replaces"), labels),
+                share=share_level(text, item.get("share")),
             )
         )
         if len(candidates) >= MAX_RETAINED_PER_TURN:

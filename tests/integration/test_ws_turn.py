@@ -1081,7 +1081,7 @@ def test_stranger_does_not_reach_the_owners_memories(tmp_path: Path) -> None:
     _audio_turn(app)
 
     prompt = " ".join(str(m["content"]) for m in providers.llm.messages)
-    assert "does not sound like your owner" in prompt
+    assert "voice is not your owner's" in prompt
     assert "Kính của chủ nhân" not in prompt
     assert len(app.state.memory_manager.list()) == 1
 
@@ -1264,3 +1264,110 @@ def test_calling_the_name_never_overrides_safety(tmp_path: Path) -> None:
     assert done["model_used"] == "dora-safety"
     faces = [m["id"] for m in _events(messages) if m["type"] == "expression"]
     assert faces == ["concerned"]
+
+
+def _speak(app, hearing: Hearing, **config) -> list[dict | bytes]:
+    service = app.state.turn_service
+    service._scene.listen = lambda wav_path: hearing
+    service._owner_only = config.pop("owner_only", False)
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_text(json.dumps({"type": "config", **config}))
+        websocket.send_bytes(b"wav")
+        messages = _receive_until_done(websocket)
+        if config.get("debug"):
+            messages.append(websocket.receive_json())
+        return messages
+
+
+STRANGER = Hearing(speaker=Speaker.OTHER, speaker_score=0.31234, voiced_seconds=1.9)
+
+
+def test_private_memories_never_reach_the_model_when_someone_else_speaks(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    memories = app.state.memory_manager
+    for level in ("open", "ask", "private"):
+        for number in range(10):
+            memories.remember(
+                f"Người dùng thích con vật {level.upper()}MARK{number} số {number}",
+                share=level,
+                importance=0.95,
+            )
+    memories.set_summary("Người dùng thích con vật PRIVATEMARK SUMMARYMARK")
+    history = [
+        {"role": "user", "content": "Con thích con vật HISTORYMARK"},
+        {"role": "assistant", "content": "HISTORYMARK hay quá"},
+    ]
+    seen: list[str] = []
+    stream = providers.llm.stream
+
+    def recording(messages):
+        seen.append(json.dumps(messages, ensure_ascii=False))
+        return stream(messages)
+
+    providers.llm.stream = recording
+    for speaker in (Speaker.OTHER, Speaker.UNSURE):
+        for text in ("Bé thích con vật nào?", "DORA ơi, bé thích con vật gì thế?"):
+            providers.stt.transcript = text
+            _speak(
+                app,
+                Hearing(speaker=speaker, voiced_seconds=2.0),
+                history=history,
+                conversation_id="home",
+                live_visual_context="LIVEMARK",
+                expressions=True,
+            )
+    assert len(seen) == 4
+    everything = "\n".join(seen)
+    assert "OPENMARK" in everything
+    for secret in ("ASKMARK", "PRIVATEMARK", "SUMMARYMARK", "HISTORYMARK", "LIVEMARK"):
+        assert secret not in everything
+    # The guest's own talk carries on.
+    assert seen[1].count("Bé thích con vật nào?") == 1
+
+    _speak(app, Hearing(speaker=Speaker.OWNER), history=history, conversation_id="home")
+    assert "HISTORYMARK" in seen[-1] and "SUMMARYMARK" in seen[-1]
+    # Once the owner has spoken, the guest starts from nothing again.
+    _speak(app, STRANGER, history=history, conversation_id="home")
+    assert "Bé thích con vật nào?" not in seen[-1] and "HISTORYMARK" not in seen[-1]
+
+
+def test_dora_stays_out_of_talk_between_other_people(tmp_path: Path) -> None:
+    providers = FakeProviders(deltas=("[[SIL", "ENT]]"))
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Con ơi, ra ăn cơm"
+    messages = _speak(app, STRANGER, debug=True, simulated=["voice_high"])
+    assert _types(messages) == ["transcript", "empty_transcript", "turn_info"]
+    assert messages[1] == {"type": "empty_transcript", "reason": "not_addressed"}
+    assert messages[2]["decision"] == "ignored_not_addressed"
+    assert messages[2]["speaker"] == "other"
+    assert messages[2]["speaker_score"] == 0.31
+    assert messages[2]["simulated"] == ["voice_high"]
+    assert app.state.memory_manager.list() == []
+
+
+def test_turn_info_explains_a_turn_without_its_words(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Hôm nay mình đi bơi"
+    messages = _speak(app, Hearing(speaker=Speaker.OWNER, noise_ratio=0.24), debug=True)
+    info = messages[-1]
+    assert _types(messages)[-2:] == ["tts_done", "turn_info"]
+    assert (info["decision"], info["memory_scope"]) == ("replied", "all")
+    assert info["noise_index"] == 2.4 and info["interrupted"] is False
+    assert {"stt", "safety", "llm_first", "tts_first", "total_first_audio"} <= set(
+        info["ms"]
+    )
+    log = app.state.turn_service.turn_log
+    assert len(log) == 1
+    texts = {type(value) for key, value in info.items() if key not in ("ms",)}
+    assert texts <= {str, float, int, bool, list, type(None)}
+    assert "bơi" not in str(info) and "bơi" not in str(log)
+
+
+def test_only_test_controls_may_change_who_gets_an_answer(tmp_path: Path) -> None:
+    app = create_app(settings=_settings(tmp_path), providers=FakeProviders())
+    messages = _speak(app, STRANGER, respond_to="everyone", owner_only=True)
+    assert messages == [{"type": "empty_transcript", "reason": "not_owner"}]

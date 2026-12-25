@@ -9,6 +9,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
+from tutor.domain.sharing import (
+    MemoryScope,
+    Share,
+    private_by_rule,
+    share_level,
+    stricter,
+)
 from tutor.ports.memory import (
     EmbeddingProvider,
     MemoryKind,
@@ -90,6 +97,8 @@ TEMPORAL_EPISODES = 3
 MAX_SUMMARY_CHARS = 600
 GRAPH_SEEDS = 3
 UPCOMING_WINDOW = timedelta(hours=36)
+# "Don't tell anyone" is about what was said in the last few minutes.
+JUST_MENTIONED = timedelta(minutes=3)
 MAX_ENTITIES = 12
 TOKEN_RE = re.compile(r"[\w']+", re.UNICODE)
 TEMPORAL_CUE_RE = re.compile(
@@ -205,11 +214,13 @@ class MemoryManager:
         *,
         max_items: int = 500,
         timezone: tzinfo = timezone.utc,
+        share_open: bool = True,
     ) -> None:
         self._repository = repository
         self._embedder = embedder
         self._max_items = max_items
         self._timezone = timezone
+        self._share_open = share_open
 
     @property
     def timezone(self) -> tzinfo:
@@ -243,8 +254,13 @@ class MemoryManager:
         entities: Sequence[str] = (),
         event_at: datetime | None = None,
         replaces: Sequence[str] = (),
+        share: Share | None = None,
     ) -> MemoryRecord | None:
-        """Store a memory, updating a duplicate and dropping what it ``replaces``."""
+        """Store a memory, updating a duplicate and dropping what it ``replaces``.
+
+        ``share`` is a proposal: the rules, and any memory this one updates or
+        replaces, can only make it stricter.
+        """
         cleaned = self._clean(text)
         if not cleaned or self._sensitive(cleaned):
             return None
@@ -255,6 +271,10 @@ class MemoryManager:
         name = self._clean_name(name)
         now = datetime.now(timezone.utc)
         embedding = self._embedder.embed(cleaned)
+        level = share_level(cleaned, share)
+        for memory_id in replaces:
+            if replaced := self._repository.get_memory(memory_id):
+                level = stricter(level, replaced.share)
         existing = self._find_duplicate(cleaned, embedding, name=name)
         if existing:
             updated = replace(
@@ -268,6 +288,7 @@ class MemoryManager:
                 name=name or existing.name,
                 entities=entities or existing.entities,
                 event_at=event_at or existing.event_at,
+                share=stricter(level, existing.share),
             )
             self._repository.save_memory(updated)
             self._drop_replaced(updated, replaces)
@@ -287,6 +308,7 @@ class MemoryManager:
             name=name,
             entities=entities,
             event_at=event_at,
+            share=level,
         )
         self._repository.save_memory(memory)
         self._drop_replaced(memory, replaces)
@@ -344,15 +366,21 @@ class MemoryManager:
         *,
         limit: int = 5,
         touch: bool = True,
+        scope: MemoryScope = MemoryScope.ALL,
     ) -> list[MemoryRecord]:
-        """Recall memories by fusing semantic, keyword, temporal and pinned ranks."""
+        """Recall memories by fusing semantic, keyword, temporal and pinned ranks.
+
+        Memories outside ``scope`` are dropped before anything is ranked.
+        """
         if limit <= 0:
             return []
         now = datetime.now(timezone.utc)
         active = [
             memory
             for memory in self._repository.list_memories()
-            if memory.kind != "summary" and not self._expired(memory, now)
+            if memory.kind != "summary"
+            and not self._expired(memory, now)
+            and self._in_scope(memory, scope)
         ]
         if not active:
             return []
@@ -458,6 +486,33 @@ class MemoryManager:
             if memory.kind != "summary" and not self._expired(memory, now)
         ][:limit]
 
+    def _in_scope(self, memory: MemoryRecord, scope: MemoryScope) -> bool:
+        if scope is MemoryScope.ALL:
+            return True
+        return scope is MemoryScope.OPEN and self._share_open and memory.share == "open"
+
+    def set_recent_share(self, share: Share) -> int:
+        """Apply "you may tell this" or "don't tell anyone" to what was just said.
+
+        Keeping a secret covers everything stored in the last minutes; telling
+        opens only the newest memory, and never one the rules keep private.
+        """
+        since = datetime.now(timezone.utc) - JUST_MENTIONED
+        recent = sorted(
+            (
+                memory
+                for memory in self._repository.list_memories()
+                if memory.kind != "summary" and memory.updated_at >= since
+            ),
+            key=lambda memory: memory.updated_at,
+            reverse=True,
+        )
+        if share != "private":
+            recent = [m for m in recent[:1] if not private_by_rule(m.text)]
+        for memory in recent:
+            self._repository.save_memory(replace(memory, share=share))
+        return len(recent)
+
     def _rankings(
         self,
         query: str,
@@ -522,7 +577,9 @@ class MemoryManager:
         importance: float | None = None,
         expires_at: datetime | None = None,
         name: str | None = None,
+        share: Share | None = None,
     ) -> MemoryRecord | None:
+        """Edit by hand. An explicit ``share`` is the person's own decision."""
         existing = self._repository.get_memory(memory_id)
         if not existing:
             return None
@@ -531,6 +588,9 @@ class MemoryManager:
         if not new_text or self._sensitive(new_text):
             raise ValueError("Memory text is empty or contains sensitive data")
 
+        level = share or existing.share
+        if share is None and text is not None and private_by_rule(new_text):
+            level = "private"
         updated = replace(
             existing,
             text=new_text,
@@ -541,6 +601,7 @@ class MemoryManager:
             updated_at=datetime.now(timezone.utc),
             expires_at=expires_at if expires_at is not None else existing.expires_at,
             name=self._clean_name(name) if name is not None else existing.name,
+            share=level,
         )
         self._repository.save_memory(updated)
         return updated
@@ -580,8 +641,20 @@ class MemoryManager:
         kept: list[MemoryRecord] = []
         duplicates: list[MemoryRecord] = []
         for memory in active:
-            if any(self._duplicate_of(memory, candidate) for candidate in kept):
+            twin = next(
+                (
+                    n
+                    for n, other in enumerate(kept)
+                    if self._duplicate_of(memory, other)
+                ),
+                None,
+            )
+            if twin is not None:
                 duplicates.append(memory)
+                level = stricter(kept[twin].share, memory.share)
+                if level != stricter(kept[twin].share):
+                    kept[twin] = replace(kept[twin], share=level)
+                    self._repository.save_memory(kept[twin])
                 continue
             kept.append(memory)
         for memory in duplicates:
@@ -598,7 +671,26 @@ class MemoryManager:
             remaining=len(kept) - len(over_limit),
         )
 
-    def context_for_prompt(self, query: str, *, limit: int = 5) -> str:
+    def context_for_prompt(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        scope: MemoryScope = MemoryScope.ALL,
+    ) -> str:
+        if scope is MemoryScope.NONE:
+            return ""
+        if scope is MemoryScope.OPEN:
+            # The profile summary mixes all levels, so it stays out. The heading
+            # is sent even when nothing fits: DORA must sound the same either way.
+            shareable = self.search(query, limit=limit, touch=False, scope=scope)
+            lines = [self._context_line(memory) for memory in shareable]
+            return "\n".join(
+                (
+                    "Things you may share about your owner:",
+                    *(lines or ["(nothing fits this question)"]),
+                )
+            )
         summary = self.summary()
         memories = self.search(query, limit=limit)
         if not summary and not memories:

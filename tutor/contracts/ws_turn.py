@@ -103,6 +103,15 @@ class TurnConfig(BaseModel):
     initiative: Literal["laughing", "sad"] | None = None
     # The browser shows a face and understands "expression" and "name_called".
     expressions: bool = False
+    # Send "turn_info" at the end of the turn.
+    debug: bool = False
+    # Test controls only: who gets an answer. None follows the server's OWNER_ONLY.
+    respond_to: Literal["owner", "everyone"] | None = None
+    # Simulated sounds in this clip. Such a turn leaves no memory unless allowed.
+    simulated: list[
+        Literal["voice_high", "voice_low", "dog", "cat", "bird", "tv", "fan"]
+    ] = Field(default_factory=list, max_length=8)
+    remember_simulated: bool = False
 
     @field_validator("filename")
     @classmethod
@@ -175,7 +184,32 @@ class TtsDoneEvent(BaseModel):
 class EmptyTranscriptEvent(BaseModel):
     type: Literal["empty_transcript"] = "empty_transcript"
     # Sent only when the turn was ignored on purpose.
-    reason: Literal["not_owner", "nothing_to_say"] | None = None
+    reason: Literal["not_owner", "not_addressed", "nothing_to_say"] | None = None
+
+
+class TurnInfoEvent(BaseModel):
+    """Why DORA answered or not. No field may hold anything that was said."""
+
+    type: Literal["turn_info"] = "turn_info"
+    turn_id: str
+    at: float
+    speaker: Literal["owner", "other", "unsure"] | None
+    speaker_score: float | None
+    voiced_seconds: float | None
+    noise_index: float
+    stt_confidence: float | None
+    decision: Literal[
+        "replied",
+        "name_only",
+        "safety",
+        "ignored_not_owner",
+        "ignored_not_addressed",
+        "ignored_noise",
+    ]
+    memory_scope: Literal["all", "open", "none"]
+    simulated: list[str]
+    interrupted: bool
+    ms: dict[str, int]
 
 
 class ErrorEvent(BaseModel):
