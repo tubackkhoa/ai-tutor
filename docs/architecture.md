@@ -414,6 +414,38 @@ Data collected before accounts existed stays in `default`, which no account can
 open. `create_account.py --id NAME --import-existing` copies it into an account that
 has no data yet.
 
+### Login by voice and face
+
+A convenience for the test build, off by default and weaker than the password,
+which always stays available. It exists only with `FACE_LOGIN=true`,
+`AUTH_REQUIRED=true` and `OWNER_RECOGNITION=true`; otherwise its routes and files
+are 404 and the login page does not mention it.
+
+1. Someone logs in with the password and ticks "Tin máy này". The `dora_device`
+   cookie (random, 30 days) is stored as a hash in `data/devices.json` and opens only
+   that profile. A password login without the tick, a new password, or a sixth device
+   ends the trust.
+2. `POST /api/auth/challenge` returns a random seven-word phrase and a side to turn
+   the head to. It is valid once, on that device, for 45 seconds. A device may ask 10
+   times in 10 minutes.
+3. `POST /api/auth/verify` (multipart: `challenge_id`, `audio` as a 16 kHz mono WAV,
+   six JPEG `frames`; 1 MB in all) passes when the transcript is within 25% of the
+   phrase, `who_spoke` says owner, every picture shows exactly one face, at least four
+   match the owner, and those go from facing the camera to the requested side.
+
+`application/face_login.py` runs every check and answers 401 without saying which
+failed; the log names the checks only. 410 means an old challenge, 429 too many
+attempts or a busy server (one check at a time), 503 a missing model. Failures count
+with wrong passwords, but voice and face stop at 3 of the 5 attempts, and rest for 10
+minutes after 3 failures in a row, so they cannot lock the password out. Uploads are
+read only from trusted devices, checked before decoding, and kept in memory or in a
+temporary folder deleted before the answer.
+
+What can still pass: a video of the owner turning the right way together with a voice
+clone or a live imitation of the phrase, fed through a virtual camera. Lips are not
+compared with the sound. Counters and challenges are in memory, so a restart clears
+them. Accuracy with real people has not been measured.
+
 In the browser `state/session.js` reads `GET /api/auth/me` before the page starts,
 adds the profile to the `localStorage` keys, and opens `/login` when a request or a
 socket fails because the session ended.
