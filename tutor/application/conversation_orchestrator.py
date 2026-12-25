@@ -70,6 +70,7 @@ class ConversationOrchestrator:
         allow_visual_request: bool = False,
         allow_tools: bool = False,
         language: str = "en",
+        closing_guidance: str | None = None,
     ) -> PreparedConversation:
         """``history`` replaces the browser's when someone else is speaking."""
         if history is None:
@@ -136,6 +137,9 @@ class ConversationOrchestrator:
                 }
             )
 
+        if closing_guidance:
+            # A decision about the very next message works best right before it.
+            context_messages.append({"role": "system", "content": closing_guidance})
         messages[-1:-1] = context_messages
         return PreparedConversation(
             messages=messages,

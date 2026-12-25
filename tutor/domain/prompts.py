@@ -105,10 +105,16 @@ LOOK_MARKER = "[[LOOK]]"
 
 # DORA opens the conversation because of the owner's face, without being spoken to.
 SILENT_MARKER = "[[SILENT]]"
-ADDRESSED_GUIDANCE = (
-    "This person may be talking to someone else in the room. If the words are not "
-    f"meant for you, reply with exactly {SILENT_MARKER} and nothing else."
-)
+ADDRESSED_GUIDANCE = f"""\
+Decide first: are the next words meant for you? Your microphone hears a family at \
+home, and this voice, not your owner's, did not call your name.
+- Meant for someone else: calling or telling off a child ("con ơi", "đi ... đi con"), \
+speaking to "anh", "em", "con", "mẹ", household plans, requests or chores a talking \
+companion cannot do. Reply with exactly {SILENT_MARKER} and nothing else, no tag.
+- Meant for you: they mention DORA or a robot, ask something about your owner in the \
+third person ("bé thích gì?"), greet you, or ask for something you do, such as a \
+story, a joke or a fact.
+- When you cannot tell, stay out of it: {SILENT_MARKER}. Never ask whom they mean."""
 INITIATIVE_USER_TEXT = {
     "laughing": "(Chủ nhân chưa nói gì. Camera thấy họ đang cười.)",
     "sad": "(Chủ nhân chưa nói gì. Camera thấy họ đang buồn hoặc khóc.)",

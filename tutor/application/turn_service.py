@@ -352,7 +352,6 @@ class TurnService:
                 scene_guidance += "\n" + HESITANT_FACE_GUIDANCE
             if may_ignore:
                 pending_plan, can_ask = None, False
-                scene_guidance += "\n" + ADDRESSED_GUIDANCE
             # What a face showed is not something the owner said: never a memory.
             # Neither is anything said while testing with simulated sounds.
             forgettable = (
@@ -404,6 +403,7 @@ class TurnService:
                     allow_visual_request=can_ask,
                     allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
+                    closing_guidance=ADDRESSED_GUIDANCE if may_ignore else None,
                 )
                 timing.mark("llm_start")
                 llm_stream = _DeltaStream(
