@@ -365,10 +365,58 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   (mode 0600) holds embeddings only, never audio or pictures.
 - `GET/DELETE /api/identity`, `POST /api/identity/voice`, `POST
   /api/identity/face` back the "Nhận diện chủ nhân" panel. Like the memory API
-  they have no login: protect the host before exposing it.
+  they are open to anyone unless `AUTH_REQUIRED=true`.
 - This is a convenience, not authentication: a recording can pass as the owner.
 
 Denoising (GTCRN) was tried and left out: it made Gipformer's errors worse.
+
+## Access And Profiles
+
+`AUTH_REQUIRED=false` (the default, for tests and a robot of your own) serves one
+profile, `default`, to anyone who can reach the server, and logs a warning at
+startup. Set it to `true` on any server others can reach.
+
+With `true`, `api/access.py` wraps the whole application as plain ASGI middleware,
+so pages, `/static`, `/docs`, WebSockets and routes added later are closed unless
+listed in `OPEN_PATHS`. Without a session `/` leads to `/login`, other paths return
+401, `/ws/turn` is refused before `accept`, and `/api/health` returns only
+`{"status":"ok"}`. WebSockets and requests that change something must come from the
+same origin.
+
+- Accounts: `scripts/create_account.py` asks for a password and writes its scrypt
+  hash to `data/accounts.json` (0600). There is no sign-up page. Changes apply at
+  once; removing an account or changing its password ends its sessions.
+- Sessions: the `dora_session` cookie is signed with `data/session.key` (made on
+  first start, 0600) and lasts `SESSION_DAYS`. Deleting the key and restarting logs
+  everyone out. Logout is remembered in memory only, so a copy of a logged-out
+  cookie works again after a restart until it expires; change the password if a
+  cookie may have leaked.
+- Guessing: 5 failures in 5 minutes per address and profile, 30 for the server,
+  then 429 for the correct password too. Unknown profiles and wrong passwords give
+  the same answer in the same time.
+- Reverse proxy: keep the original `Host` (origin checks compare against it), pass
+  `X-Forwarded-For` (else everyone shares one address), and do not expose the
+  uvicorn port.
+
+`application/profiles.py` holds one `ProfileServices` per account: owner samples,
+scene, memories, consolidator, conversation and turn service, built on first use.
+Providers, voice and face models, the safety flow and tools are built once and
+shared. Routes must take personal services from `api/session.py: services()`, never
+from `app.state`, whose attributes are the default profile's.
+
+```text
+data/accounts.json, data/session.key
+data/identity/owner.json, data/companion_memory.db   profile "default"
+data/profiles/<id>/owner.json, memory.db             one folder per account
+```
+
+Data collected before accounts existed stays in `default`, which no account can
+open. `create_account.py --id NAME --import-existing` copies it into an account that
+has no data yet.
+
+In the browser `state/session.js` reads `GET /api/auth/me` before the page starts,
+adds the profile to the `localStorage` keys, and opens `/login` when a request or a
+socket fails because the session ended.
 
 ## General Behavior Orchestration
 

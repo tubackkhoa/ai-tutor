@@ -113,6 +113,15 @@ class Settings:
     owner_only: bool = True
     # In Live Vision, DORA may ask by herself why the owner laughs or cries.
     speak_first: bool = True
+    # Every page, file, API and WebSocket needs a login; each account has its own
+    # voice, face and memories. False serves one "default" profile to anyone.
+    auth_required: bool = False
+    session_days: int = 14
+    accounts_file: Path = Path("data/accounts.json")
+    profiles_dir: Path = Path("data/profiles")
+    # Test-only controls and face login. Both stay off in the family build.
+    test_controls: bool = False
+    face_login: bool = False
     owner_profile: Path = Path("data/identity/owner.json")
     speaker_model: Path = Path("models/identity/speaker_campplus_zh_en.onnx")
     face_detector_model: Path = Path("models/identity/face_yunet.onnx")
@@ -368,6 +377,22 @@ class Settings:
             speak_first=_normalize_bool(
                 source.get("SPEAK_FIRST", "true"), "SPEAK_FIRST"
             ),
+            auth_required=_normalize_bool(
+                source.get("AUTH_REQUIRED", "false"), "AUTH_REQUIRED"
+            ),
+            session_days=_normalize_positive_int(
+                source.get("SESSION_DAYS", "14"), "SESSION_DAYS"
+            ),
+            accounts_file=_resolve_path(
+                root, source.get("ACCOUNTS_FILE") or str(data_dir / "accounts.json")
+            ),
+            profiles_dir=_resolve_path(
+                root, source.get("PROFILES_DIR") or str(data_dir / "profiles")
+            ),
+            test_controls=_normalize_bool(
+                source.get("TEST_CONTROLS", "false"), "TEST_CONTROLS"
+            ),
+            face_login=_normalize_bool(source.get("FACE_LOGIN", "false"), "FACE_LOGIN"),
             owner_profile=data_dir / "identity" / "owner.json",
             speaker_model=models_dir / "identity" / "speaker_campplus_zh_en.onnx",
             face_detector_model=models_dir / "identity" / "face_yunet.onnx",
@@ -376,6 +401,15 @@ class Settings:
             tts_speaker_en=source.get("TTS_SPEAKER_EN", "").strip(),
             tts_speaker_vi=source.get("TTS_SPEAKER_VI", "").strip(),
         )
+
+    @property
+    def session_key_file(self) -> Path:
+        return self.data_dir / "session.key"
+
+    def profile_files(self, account_id: str) -> tuple[Path, Path]:
+        """Owner samples and memory database of an account's private folder."""
+        folder = self.profiles_dir / account_id
+        return folder / "owner.json", folder / "memory.db"
 
     def ensure_runtime_dirs(self) -> None:
         self.outputs_dir.mkdir(parents=True, exist_ok=True)

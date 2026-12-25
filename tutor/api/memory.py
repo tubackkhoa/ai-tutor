@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from tutor.api.session import services
 from tutor.contracts.memory import (
     MemoryCompactResponse,
     MemoryCreateRequest,
@@ -25,7 +26,7 @@ async def list_memories(
     name: str | None = Query(default=None, max_length=80),
 ) -> MemoryListResponse:
     memories = await asyncio.to_thread(
-        request.app.state.memory_manager.list,
+        services(request).memory_manager.list,
         name=name,
     )
     return MemoryListResponse(items=[_response(memory) for memory in memories])
@@ -38,7 +39,7 @@ async def create_memory(
 ) -> MemoryItemResponse:
     expires_at = _parse_datetime(payload.expires_at)
     memory = await asyncio.to_thread(
-        request.app.state.memory_manager.remember,
+        services(request).memory_manager.remember,
         payload.text,
         kind=payload.kind,
         importance=payload.importance,
@@ -62,7 +63,7 @@ async def update_memory(
 ) -> MemoryItemResponse:
     try:
         memory = await asyncio.to_thread(
-            request.app.state.memory_manager.update,
+            services(request).memory_manager.update,
             memory_id,
             text=payload.text,
             kind=payload.kind,
@@ -79,7 +80,7 @@ async def update_memory(
 
 @router.post("/memories/compact", response_model=MemoryCompactResponse)
 async def compact_memories(request: Request) -> MemoryCompactResponse:
-    result = await asyncio.to_thread(request.app.state.memory_manager.compact)
+    result = await asyncio.to_thread(services(request).memory_manager.compact)
     return MemoryCompactResponse(
         deleted_expired=result.deleted_expired,
         deleted_duplicates=result.deleted_duplicates,
@@ -91,7 +92,7 @@ async def compact_memories(request: Request) -> MemoryCompactResponse:
 @router.post("/memories/reflect", response_model=MemoryReflectResponse)
 async def reflect_memories(request: Request) -> MemoryReflectResponse:
     """Consolidate memories into the profile summary now (Hindsight reflect)."""
-    consolidator = request.app.state.memory_consolidator
+    consolidator = services(request).memory_consolidator
     if not consolidator.enabled:
         raise HTTPException(
             status_code=409,
@@ -105,7 +106,7 @@ async def reflect_memories(request: Request) -> MemoryReflectResponse:
             detail="Could not reach the AI model to reflect on memories.",
         ) from exc
     memories = await asyncio.to_thread(
-        request.app.state.memory_manager.memories_for_reflection
+        services(request).memory_manager.memories_for_reflection
     )
     return MemoryReflectResponse(
         summary=_response(summary) if summary else None,
@@ -116,7 +117,7 @@ async def reflect_memories(request: Request) -> MemoryReflectResponse:
 @router.delete("/memories/by-name/{memory_name}", status_code=204)
 async def delete_memories_by_name(memory_name: str, request: Request) -> None:
     deleted = await asyncio.to_thread(
-        request.app.state.memory_manager.delete_by_name,
+        services(request).memory_manager.delete_by_name,
         memory_name,
     )
     if deleted == 0:
@@ -126,7 +127,7 @@ async def delete_memories_by_name(memory_name: str, request: Request) -> None:
 @router.delete("/memories/{memory_id}", status_code=204)
 async def delete_memory(memory_id: str, request: Request) -> None:
     deleted = await asyncio.to_thread(
-        request.app.state.memory_manager.delete,
+        services(request).memory_manager.delete,
         memory_id,
     )
     if not deleted:
@@ -135,7 +136,7 @@ async def delete_memory(memory_id: str, request: Request) -> None:
 
 @router.delete("/memories", status_code=204)
 async def clear_memories(request: Request) -> None:
-    await asyncio.to_thread(request.app.state.memory_manager.clear)
+    await asyncio.to_thread(services(request).memory_manager.clear)
 
 
 def _response(memory: MemoryRecord) -> MemoryItemResponse:

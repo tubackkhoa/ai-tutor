@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f2f0eb" />
+    <meta name="robots" content="noindex" />
+    <title>DORA · Đăng nhập</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/login/login.css" />
+  </head>
+
+  <body>
+    <main class="frame">
+      <header>
+        <div class="overline">
+          <span>DORA / COMPANION PROTOCOL</span>
+          <span>A-00</span>
+        </div>
+        <h1>DORA</h1>
+        <p class="lede">Bạn vào bằng hồ sơ của mình nhé.</p>
+      </header>
+
+      <!-- method=post: without the script, the password must not reach the URL. -->
+      <form id="loginForm" method="post" action="/api/auth/login">
+        <h2><span>00</span> Đăng nhập</h2>
+        <label for="profile">Mã hồ sơ</label>
+        <input
+          id="profile"
+          name="profile"
+          autocomplete="username"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+          maxlength="32"
+          required
+          autofocus
+        />
+        <label for="password">Mật khẩu</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          maxlength="256"
+          required
+        />
+        <p class="message" id="loginMessage" role="status" aria-live="polite"></p>
+        <button id="loginBtn" type="submit">VÀO GẶP DORA</button>
+      </form>
+
+      <p class="note">
+        <strong>RIÊNG TƯ:</strong> giọng, khuôn mặt và ký ức của mỗi hồ sơ được
+        giữ riêng.
+      </p>
+      <noscript>
+        <p class="note">Trang này cần bật JavaScript để đăng nhập.</p>
+      </noscript>
+    </main>
+    <script type="module" src="/static/login/login.js"></script>
+  </body>
+</html>

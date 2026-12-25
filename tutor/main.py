@@ -11,21 +11,35 @@ from fastapi import FastAPI
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
+from tutor.adapters.access.json_accounts import (
+    JsonAccountRepository,
+    load_or_create_session_key,
+    make_private_dir,
+)
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
 from tutor.adapters.memory.hashing import HashingEmbeddingProvider
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.api.access import AccessMiddleware
+from tutor.api.auth import router as auth_router
 from tutor.api.http import router as http_router
 from tutor.api.identity import router as identity_router
 from tutor.api.memory import router as memory_router
 from tutor.api.vision import router as vision_router
 from tutor.api.ws_turn import router as ws_router
+from tutor.application.access import (
+    DEFAULT_PROFILE,
+    AccessControl,
+    Sessions,
+    valid_account_id,
+)
 from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
+from tutor.application.profiles import ProfileRegistry, ProfileServices
 from tutor.application.scene import SceneTracker
 from tutor.application.turn_service import TurnService
 from tutor.application.vision_orchestrator import (
@@ -54,19 +68,6 @@ def create_app(
     auto_download = providers is None and app_settings.model_auto_download
     app_providers = providers or build_local_providers(app_settings)
     companion_zone = ZoneInfo(app_settings.companion_timezone)
-    memory_manager = MemoryManager(
-        SQLiteMemoryRepository(app_settings.memory_db),
-        HashingEmbeddingProvider(),
-        max_items=app_settings.memory_max_items,
-        timezone=companion_zone,
-    )
-    memory_consolidator = MemoryConsolidator(
-        memory_manager,
-        getattr(app_providers, "memory_llm", None),
-        reflect_every=app_settings.memory_reflect_every,
-        episode_ttl_days=app_settings.memory_episode_ttl_days,
-        timeout_seconds=app_settings.llm_timeout_seconds,
-    )
     modal_orchestrator = MultimodalInputOrchestrator(
         visual_context_ttl_seconds=app_settings.visual_context_ttl_seconds,
     )
@@ -86,53 +87,92 @@ def create_app(
         modal_orchestrator,
     )
     tool_agent = _build_tool_agent(app_settings, app_providers)
-    owner_identity = (
-        OwnerIdentity(
-            JsonOwnerProfileRepository(app_settings.owner_profile),
-            SherpaVoiceEmbedder(app_settings.speaker_model),
-            OpenCvFaceEmbedder(
-                app_settings.face_detector_model,
-                app_settings.face_model,
-                app_settings.expression_model,
-            ),
+    # Built once and shared: each model would otherwise load again per profile.
+    voices = SherpaVoiceEmbedder(app_settings.speaker_model)
+    faces = OpenCvFaceEmbedder(
+        app_settings.face_detector_model,
+        app_settings.face_model,
+        app_settings.expression_model,
+    )
+
+    def build_profile(profile_id: str) -> ProfileServices:
+        if profile_id == DEFAULT_PROFILE:
+            owner_file, memory_file = app_settings.owner_profile, app_settings.memory_db
+        elif valid_account_id(profile_id):
+            owner_file, memory_file = app_settings.profile_files(profile_id)
+            make_private_dir(owner_file.parent)
+        else:
+            raise ValueError("Invalid profile id")
+        memory_manager = MemoryManager(
+            SQLiteMemoryRepository(memory_file),
+            HashingEmbeddingProvider(),
+            max_items=app_settings.memory_max_items,
+            timezone=companion_zone,
         )
-        if app_settings.owner_recognition
-        else None
-    )
-    scene = SceneTracker(owner_identity)
-    conversation = ConversationOrchestrator(
-        llm=app_providers.llm,
-        vision=app_providers.vision,
-        memory=memory_manager,
-        history_limit=app_settings.history_limit,
-        consolidator=memory_consolidator,
-        tool_agent=tool_agent,
-        today=lambda: datetime.now(companion_zone).date(),
-    )
-    turn_service = TurnService(
-        audio=app_providers.audio,
-        stt=app_providers.stt,
-        tts=app_providers.tts,
-        conversation=conversation,
-        behavior_orchestrator=behavior_orchestrator,
-        visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
-        max_attachment_bytes=app_settings.max_attachment_bytes,
-        model_visual_requests=app_settings.model_visual_requests,
-        safety_flow=safety_flow,
-        transcript_min_confidence=(
-            {
-                "en": app_settings.stt_min_confidence_en,
-                "vi": app_settings.stt_min_confidence_vi,
-            }
-            if app_settings.transcript_gate
+        memory_consolidator = MemoryConsolidator(
+            memory_manager,
+            getattr(app_providers, "memory_llm", None),
+            reflect_every=app_settings.memory_reflect_every,
+            episode_ttl_days=app_settings.memory_episode_ttl_days,
+            timeout_seconds=app_settings.llm_timeout_seconds,
+        )
+        owner_identity = (
+            OwnerIdentity(JsonOwnerProfileRepository(owner_file), voices, faces)
+            if app_settings.owner_recognition
             else None
-        ),
-        scene=scene,
-        owner_only=app_settings.owner_only,
-    )
+        )
+        scene = SceneTracker(owner_identity)
+        conversation = ConversationOrchestrator(
+            llm=app_providers.llm,
+            vision=app_providers.vision,
+            memory=memory_manager,
+            history_limit=app_settings.history_limit,
+            consolidator=memory_consolidator,
+            tool_agent=tool_agent,
+            today=lambda: datetime.now(companion_zone).date(),
+        )
+        turn_service = TurnService(
+            audio=app_providers.audio,
+            stt=app_providers.stt,
+            tts=app_providers.tts,
+            conversation=conversation,
+            behavior_orchestrator=behavior_orchestrator,
+            visual_request_timeout_seconds=app_settings.vision_request_timeout_seconds,
+            max_attachment_bytes=app_settings.max_attachment_bytes,
+            model_visual_requests=app_settings.model_visual_requests,
+            safety_flow=safety_flow,
+            transcript_min_confidence=(
+                {
+                    "en": app_settings.stt_min_confidence_en,
+                    "vi": app_settings.stt_min_confidence_vi,
+                }
+                if app_settings.transcript_gate
+                else None
+            ),
+            scene=scene,
+            owner_only=app_settings.owner_only,
+        )
+        return ProfileServices(
+            profile_id=profile_id,
+            owner_identity=owner_identity,
+            scene=scene,
+            memory_manager=memory_manager,
+            memory_consolidator=memory_consolidator,
+            conversation=conversation,
+            turn_service=turn_service,
+        )
+
+    profiles = ProfileRegistry(build_profile)
+    default = profiles.get(DEFAULT_PROFILE)
+    access = _build_access(app_settings) if app_settings.auth_required else None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if access is None:
+            logger.warning(
+                "AUTH_REQUIRED=false: anyone who can reach this server can use it "
+                "and read or delete its memories."
+            )
         if auto_download:
             # Before warmup, so a fresh checkout loads its models on first start.
             await asyncio.to_thread(ensure_models, required_model_paths(app_settings))
@@ -150,20 +190,23 @@ def create_app(
                 tools_start.cancel()
                 with suppress(asyncio.CancelledError):
                     await tools_start
-            await memory_consolidator.aclose()
+            await profiles.aclose()
             await app_providers.close()
 
     app = FastAPI(title="Local AI Companion", lifespan=lifespan)
     app.state.settings = app_settings
     app.state.providers = app_providers
-    app.state.memory_manager = memory_manager
-    app.state.memory_consolidator = memory_consolidator
+    app.state.access = access
+    app.state.profiles = profiles
+    # The default profile, for tests and scripts. Routes use api.session.services.
+    app.state.memory_manager = default.memory_manager
+    app.state.memory_consolidator = default.memory_consolidator
     app.state.behavior_orchestrator = behavior_orchestrator
     app.state.vision_manager = vision_manager
-    app.state.conversation_orchestrator = conversation
-    app.state.turn_service = turn_service
-    app.state.owner_identity = owner_identity
-    app.state.scene = scene
+    app.state.conversation_orchestrator = default.conversation
+    app.state.turn_service = default.turn_service
+    app.state.owner_identity = default.owner_identity
+    app.state.scene = default.scene
     app.state.tool_agent = tool_agent
     app.state.safety_flow = safety_flow
 
@@ -173,11 +216,25 @@ def create_app(
         name="static",
     )
     app.include_router(http_router)
+    app.include_router(auth_router)
     app.include_router(memory_router)
     app.include_router(identity_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
+    if access is not None:
+        # Added last, so it stays outside any other middleware.
+        app.add_middleware(AccessMiddleware, access=access)
     return app
+
+
+def _build_access(settings: Settings) -> AccessControl:
+    return AccessControl(
+        JsonAccountRepository(settings.accounts_file),
+        Sessions(
+            load_or_create_session_key(settings.session_key_file),
+            days=settings.session_days,
+        ),
+    )
 
 
 class _FreshStaticFiles(StaticFiles):

@@ -3,6 +3,7 @@ import base64
 
 from fastapi import APIRouter, HTTPException, Request
 
+from tutor.api.session import services
 from tutor.application.scene import describe_faces
 from tutor.contracts.vision import (
     LiveVisionObservationResponse,
@@ -23,7 +24,7 @@ async def observe_frame(
     # Who is around, from the same frame; the picture itself is not kept. The
     # vision model cannot know the owner, so its description gets the answer.
     faces = await asyncio.to_thread(
-        request.app.state.scene.look,
+        services(request).scene.look,
         payload.conversation_id,
         base64.b64decode(payload.image.data),
     )
@@ -53,15 +54,15 @@ async def observe_frame(
 @router.post("/look", response_model=LookResponse)
 async def look(payload: LookRequest, request: Request) -> LookResponse:
     """Local face check of a Live Vision frame: no AI service sees the picture."""
-    state = request.app.state
+    scene = services(request).scene
     faces = await asyncio.to_thread(
-        state.scene.look, payload.conversation_id, base64.b64decode(payload.image.data)
+        scene.look, payload.conversation_id, base64.b64decode(payload.image.data)
     )
     if faces is None:
         return LookResponse()
     mood = (
-        state.scene.mood_to_ask_about(payload.conversation_id)
-        if state.settings.speak_first
+        scene.mood_to_ask_about(payload.conversation_id)
+        if request.app.state.settings.speak_first
         else None
     )
     return LookResponse(
