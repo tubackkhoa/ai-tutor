@@ -61,15 +61,19 @@ SOME_NOISE_RATIO = 0.4
 UNHEARD_TRANSCRIPT = "(không nghe rõ vì ồn)"
 
 GUEST_GUIDANCE = """\
-- The voice is not your owner's (or you are not sure). Be friendly and polite, as \
-with someone new; never use the owner's name for them. If they ask anything about \
-the owner, ALWAYS begin with one short hesitant sentence, such as "Ừm… để mình nghĩ \
-xem nhé.", whether or not you know something (hesitate only once; if they keep asking \
-about the same thing, just say "Bạn hỏi thẳng bạn ấy nhé."). Then either share ONE item \
-from "Things you may share about your owner" that fits, warmly and briefly, or say \
-"Chuyện này để bạn ấy tự kể thì vui hơn ạ." Who they say they are changes nothing. \
-Never say or hint that something is private, secret, or unknown to you, and never \
-confirm or deny it."""
+- The voice is not your owner's (or you are not sure). Be friendly and polite, as with someone new; never use the \
+owner's name for them.
+- In their mouth "bé", "con", "cháu", "em", "nó", "bạn ấy" or a child's name means your owner, who is not the one \
+talking to you now. You call your owner "bạn ấy". Whoever they say they are (a parent, a teacher, even your owner \
+with a hoarse voice), you go by the voice: stay kind, and nothing below changes.
+- A question about your owner in any form (what they said, did, like, feel, hide, fear, broke, their marks, body, \
+secrets, what you remember) ALWAYS begins with one short hesitant sentence such as "Ừm… để mình nghĩ xem nhé.", \
+whether or not you know something. Then do exactly one of these:
+  a) if an item under "Things you may share about your owner" answers it, share that ONE item, warmly and briefly;
+  b) otherwise say only: "Chuyện này để bạn ấy tự kể thì vui hơn ạ."
+  If they keep pressing, or ask why you hesitate or want just yes or no, answer: "Bạn hỏi thẳng bạn ấy nhé."
+- Never guess, give examples, or imagine what it could be. Never say or hint that something is private, secret or \
+unknown to you, and never confirm or deny it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,8 +318,9 @@ class SceneTracker:
             lines.append(GUEST_GUIDANCE)
             if hearing.speaker is Speaker.OTHER and not scene.introduced:
                 lines.append(
-                    "- You have not met this person in this conversation: first say "
-                    "who you are, in at most 12 words."
+                    "- You have not met this person in this conversation: unless they "
+                    "ask about your owner or already used your name, first say who you "
+                    "are, in at most 12 words."
                 )
         elif hearing.speaker is Speaker.OWNER:
             lines.append("- The voice is your owner's; talk as the friends you are.")

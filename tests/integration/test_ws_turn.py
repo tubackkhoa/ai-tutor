@@ -1254,6 +1254,7 @@ def test_calling_the_name_with_a_question_asks_for_da(tmp_path: Path) -> None:
     messages = _face_turn(app, "DORA ơi, mấy giờ rồi?", expressions=True)
     assert _events(messages)[1] == {"type": "name_called", "only_name": False}
     assert 'Start this reply with "Dạ,"' in str(providers.llm.messages)
+    assert "Local time now: " in str(providers.llm.messages)
 
 
 def test_calling_the_name_never_overrides_safety(tmp_path: Path) -> None:

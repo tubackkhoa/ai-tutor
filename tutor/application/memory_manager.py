@@ -702,8 +702,7 @@ class MemoryManager:
                 "memories. Dates in brackets say when something happens or was "
                 "said; if two memories disagree, trust the newer one. If the "
                 "user asks where something is or what happened and no memory "
-                "answers it, say you do not remember instead of guessing. "
-                f"Now: {datetime.now(self._timezone):%A %Y-%m-%d %H:%M}."
+                "answers it, say you do not remember instead of guessing."
             )
         ]
         if summary:

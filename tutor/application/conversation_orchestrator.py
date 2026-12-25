@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 
 from tutor.application.memory_consolidator import MemoryConsolidator
@@ -91,7 +91,10 @@ class ConversationOrchestrator:
         memory_context = await asyncio.to_thread(
             partial(self._memory.context_for_prompt, user_text, scope=memory_scope)
         )
-        context_messages: list[dict[str, object]] = []
+        now = datetime.now(self._memory.timezone)
+        context_messages: list[dict[str, object]] = [
+            {"role": "system", "content": f"Local time now: {now:%A %Y-%m-%d %H:%M}."}
+        ]
         if behavior_guidance:
             context_messages.append({"role": "system", "content": behavior_guidance})
         if images:
