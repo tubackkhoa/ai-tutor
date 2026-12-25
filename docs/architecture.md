@@ -96,6 +96,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   ├── memory_manager.py
 │   │   ├── text_stream.py
 │   │   ├── turn_service.py
+│   │   ├── voice_style.py
 │   │   └── vision_orchestrator.py
 │   ├── orchestration/
 │   │   ├── agent.py
@@ -126,7 +127,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   ├── adapters/
 │   │   ├── audio/pyav.py
 │   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
-│   │   ├── tts/{chotu_onnx,chotu_g2p,pipecat_piper,vieneu_clone,routed}.py
+│   │   ├── tts/{chotu_onnx,chotu_g2p,chotu_styles,pipecat_piper,vieneu_clone,routed}.py
 │   │   ├── openai_compatible/{chat,vision,common}.py
 │   │   ├── mcp/{client,config}.py
 │   │   └── memory/{hashing,sqlite}.py
@@ -150,6 +151,12 @@ class StreamingTextToSpeech(Protocol):
     sample_rate: int
     def warmup(self) -> None: ...
     def stream_pcm16(self, text: str) -> AsyncIterator[bytes]: ...
+
+class StyledTextToSpeech(StreamingTextToSpeech, Protocol):  # optional
+    speaks_styles: bool
+    def stream_pcm16(
+        self, text: str, *, style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> AsyncIterator[bytes]: ...
 ```
 
 STT and TTS are asynchronous at the port boundary. `TurnService` no longer
@@ -240,6 +247,39 @@ sentences (2026-12-24). English is the weak side: the voice was fine-tuned on
 Vietnamese conversation. `TTS_CHOTU_LANGUAGES=vi` keeps English on Piper.
 Missing files log a warning and keep Piper, which stays downloaded as the
 fallback.
+
+### Voice Styles
+
+`TTS_STYLES=true` (the default) lets the voice carry the feeling the face shows.
+`application/voice_style.py` maps the expression of a sentence to one of six
+styles; sentences without a tag go on in the last one, as the prompt tells the
+model. There is no tired, bored, pained or sad style: caring faces are spoken
+gently, and safety turns can only be normal, gentle or serious. Fixed sentences
+(`CannedSpeech`) and browsers without a face always get the normal voice.
+
+`speak()` in `ports/tts.py` passes `style` only to engines with
+`speaks_styles`; Piper and the cloned voice speak as before. In Chotu,
+`adapters/tts/chotu_styles.py` turns three constants of the graph (mean and
+spread of log f0, bias of log duration) into inputs when the file is loaded;
+the file on disk is not changed. The vocoder renders the new pitch itself, so
+there is no time stretching, extra delay or seam, and the normal style is
+identical to the unstyled voice to the last bit. Loudness is a gain with a soft
+knee. An export without these constants logs a warning and keeps one style.
+
+| Style | Pitch | Pitch range | Length | Loudness | WER vi | Speaker cosine |
+|-------|-------|-------------|--------|----------|--------|----------------|
+| normal | 115 Hz | x1.00 | x1.00 | 0 dB | 1.9% | 0.77 |
+| happy | +1.5 st | x1.14 | x0.96 | +1.3 dB | 1.9% | 0.75 |
+| excited | +2.5 st | x1.19 | x0.91 | +2.4 dB | 1.9% | 0.72 |
+| curious | +1.0 st | x1.26 | x1.03 | +0.2 dB | 0.8% | 0.76 |
+| gentle | +0.3 st | x1.02 | x1.10 | -2.5 dB | 2.7% | 0.77 |
+| serious | -1.2 st | x0.95 | x1.06 | +0.3 dB | 2.3% | 0.76 |
+
+Measured 2026-12-25 on 30 Vietnamese sentences (263 words) with Gipformer and
+CAM++; the cosine compares different sentences with the normal voice (Piper's
+Vietnamese voice: 0.24). First audio changes by at most 1.5 ms (median, 120
+sentences) and CPU stays near 8 ms per second of audio. Whether listeners
+recognise the styles has not been tested.
 
 ### Optional Cloned Voice
 

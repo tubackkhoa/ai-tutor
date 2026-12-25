@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator, Iterable
 
 from tutor.domain.speech_text import clean_for_tts
-from tutor.ports.tts import StreamingTextToSpeech
+from tutor.ports.tts import StreamingTextToSpeech, VoiceStyle, speak
 
 logger = logging.getLogger(__name__)
 
@@ -30,11 +30,14 @@ class CannedSpeech:
             if any(chunks):
                 self._pcm[text] = tuple(chunks)
 
-    async def stream_pcm16(self, text: str) -> AsyncIterator[bytes]:
+    async def stream_pcm16(
+        self, text: str, style: VoiceStyle = VoiceStyle.NORMAL
+    ) -> AsyncIterator[bytes]:
+        """The fixed sentences are always said calmly, whatever ``style`` is."""
         ready = self._pcm.get(text)
         if ready is not None:
             for chunk in ready:
                 yield chunk
             return
-        async for chunk in self._tts.stream_pcm16(text):
+        async for chunk in speak(self._tts, text, style):
             yield chunk
