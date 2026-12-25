@@ -450,6 +450,27 @@ In the browser `state/session.js` reads `GET /api/auth/me` before the page start
 adds the profile to the `localStorage` keys, and opens `/login` when a request or a
 socket fails because the session ended.
 
+## Test Page
+
+`/admin` (`static/admin.html`, `static/js/admin/`) exists only with
+`TEST_CONTROLS=true`; its files and `/api/admin/*` are 404 otherwise.
+
+- It opens in its own window and never touches the microphone. Both pages talk over
+  `BroadcastChannel('dora-test:<profile>')`; `state/test_protocol.js` lists what each
+  side accepts.
+- `state/test_link.js` is the only part the conversation page always loads. With test
+  controls it loads `state/test_bench.js`, which obeys the test page, runs
+  `audio/sim_mixer.js` and reports each turn. Simulations stop 5 s after the test page
+  goes away.
+- Changed voices (`audio/pitch_worklet.js`, 5 semitones up or down) and household sounds
+  join the microphone's `inputBus` in `audio/capture.js`, never the loudspeaker. Such
+  turns carry `simulated`, are marked "GIẢ LẬP" and are not remembered unless allowed.
+- The memory panel and the system prompt move to the test page while it is available
+  and stay on the conversation page otherwise, so memories can always be managed.
+- The server keeps the last 200 `turn_info` entries of a profile in memory, without
+  words. Words shown beside them come from the open conversation page.
+- A changed voice played over the owner's own voice can still be taken for the owner.
+
 ## General Behavior Orchestration
 
 `BehaviorOrchestrator` remains the only application-level behavior authority.

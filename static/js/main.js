@@ -105,6 +105,7 @@ const camera = new CameraManager({
 export const face = createFace({ playback, camera });
 
 const testLink = openTestLink({
+  enabled: session.testControls,
   profile: session.profile,
   capture,
   playback,

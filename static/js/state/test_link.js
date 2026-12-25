@@ -1,21 +1,19 @@
 // The conversation page's side of the test page. Without TEST_CONTROLS on the
 // server nothing else is loaded, shown or sent.
 
-const STATUS_URL = '/api/admin/status';
 const WATCHED = ['onTranscript', 'onTextDone', 'onAudio', 'onTurnInfo'];
 
 /**
- * options: profile, capture, playback, face, view, prompts, promptKey,
+ * options: enabled, profile, capture, playback, face, view, prompts, promptKey,
  * state() -> { active, paused, enrolling }, activeTurn() -> the request behind
  * the events that are arriving now.
  */
-export function openTestLink(options, { fetchImpl = (...request) => fetch(...request) } = {}) {
+export function openTestLink({ enabled, ...options }) {
   let bench = null;
 
   const ready = (async () => {
+    if (!enabled) return false;
     try {
-      const response = await fetchImpl(STATUS_URL, { cache: 'no-store' });
-      if (!response.ok) return false;
       const { TestBench } = await import('./test_bench.js');
       bench = new TestBench(options);
       return true;

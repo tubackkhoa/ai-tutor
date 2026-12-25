@@ -155,7 +155,7 @@ test('a system prompt saved in the other window is used at once', () => {
 
 test('without test controls the page behaves as if the link were not there', async () => {
   const seen = [];
-  const link = openTestLink({}, { fetchImpl: async () => ({ ok: false, status: 404 }) });
+  const link = openTestLink({ enabled: false });
   assert.equal(await link.ready, false);
   const request = { audio: null };
   assert.equal(link.prepare(request), request);

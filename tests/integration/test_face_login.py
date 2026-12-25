@@ -125,7 +125,12 @@ def test_the_owner_gets_in_on_a_trusted_device(home: _Home, caplog) -> None:
     assert response.status_code == 204 and response.content == b""
     assert "dora_session" in response.headers["set-cookie"]
     me = client.get("/api/auth/me").json()
-    assert me == {"profile": "an", "display_name": "An", "face_login": True}
+    assert me == {
+        "profile": "an",
+        "display_name": "An",
+        "face_login": True,
+        "test_controls": False,
+    }
     assert made["phrase"] not in caplog.text.casefold()
 
 

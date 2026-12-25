@@ -9,14 +9,19 @@ export function profileStorageKey(base, profile) {
   return profile === 'default' ? base : `${base}:${profile}`;
 }
 
-// { state: 'in', profile, displayName }, { state: 'out' } or { state: 'unknown' }
+// { state: 'in', profile, displayName, testControls }, { state: 'out' } or { state: 'unknown' }
 export async function askSession(fetchImpl) {
   try {
     const response = await fetchImpl('/api/auth/me', { cache: 'no-store' });
     if (response.status === 401) return { state: 'out' };
     if (!response.ok) return { state: 'unknown' };
     const me = await response.json();
-    return { state: 'in', profile: me.profile, displayName: me.display_name };
+    return {
+      state: 'in',
+      profile: me.profile,
+      displayName: me.display_name,
+      testControls: me.test_controls === true
+    };
   } catch (_) {
     return { state: 'unknown' };
   }
@@ -86,6 +91,7 @@ export async function openSession({
 
   return {
     profile,
+    testControls: Boolean(answer.testControls),
     check,
     storageKey: (base) => profileStorageKey(base, profile)
   };

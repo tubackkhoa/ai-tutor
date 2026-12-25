@@ -139,6 +139,7 @@ async def me(request: Request) -> SessionResponse:
         profile=profile,
         display_name=account.name if account else DEFAULT_PROFILE,
         face_login=_face_login(request) is not None,
+        test_controls=request.app.state.settings.test_controls,
     )
 
 

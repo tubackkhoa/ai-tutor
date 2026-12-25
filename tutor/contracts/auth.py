@@ -16,6 +16,7 @@ class SessionResponse(BaseModel):
     profile: str
     display_name: str
     face_login: bool
+    test_controls: bool
 
 
 class ChallengeResponse(BaseModel):

@@ -205,6 +205,7 @@ def test_login_sets_a_protected_cookie_and_opens_the_page(app) -> None:
         "profile": "an",
         "display_name": "An",
         "face_login": False,
+        "test_controls": False,
     }
     assert client.get("/").status_code == 200
     assert "default_system_prompt" in client.get("/api/health").json()
@@ -326,6 +327,7 @@ def test_without_auth_nothing_asks_for_a_login(tmp_path: Path, caplog) -> None:
             "profile": "default",
             "display_name": "default",
             "face_login": False,
+            "test_controls": False,
         }
         assert _login(client, "an").status_code == 404
         headers = {"Origin": "https://elsewhere.test"}
