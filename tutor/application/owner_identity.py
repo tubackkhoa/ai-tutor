@@ -71,6 +71,14 @@ class FacesSeen:
     mood: Mood | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class LoginFace:
+    count: int
+    owner: bool
+    # See FaceReading.turn; of the largest face.
+    turn: float = 0.0
+
+
 class OwnerIdentity:
     def __init__(
         self,
@@ -168,6 +176,18 @@ class OwnerIdentity:
         if owner is None or _best(known, owner.embedding) < FACE_OWNER_MIN:
             return FacesSeen(count=len(faces), owner=False)
         return FacesSeen(count=len(faces), owner=True, mood=_mood(owner.expressions))
+
+    def face_at_login(self, image: bytes) -> LoginFace:
+        """Judges only a face that is alone in the picture."""
+        known = self.profile.faces
+        faces = self._faces.read_faces(image) if known else ()
+        if len(faces) != 1:
+            return LoginFace(count=len(faces), owner=False)
+        return LoginFace(
+            count=1,
+            owner=_best(known, faces[0].embedding) >= FACE_OWNER_MIN,
+            turn=faces[0].turn,
+        )
 
     def _save(self, profile: OwnerProfile) -> OwnerProfile:
         self._repository.save(profile)

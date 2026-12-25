@@ -58,8 +58,9 @@ class OpenCvFaceEmbedder:
                         float(value) for value in recognizer.feature(crop).reshape(-1)
                     ),
                     expressions=_expressions(expression, crop),
+                    turn=_turn(face),
                 )
-                for crop in crops
+                for face, crop in zip(faces, crops)  # crops may be fewer
             ]
 
     def _load(self) -> tuple[Any, Any, Any]:
@@ -86,6 +87,14 @@ class OpenCvFaceEmbedder:
                 ),
             )
         return self._models
+
+
+def _turn(face: np.ndarray) -> float:
+    """From YuNet's landmarks: the person's right eye, left eye, then nose."""
+    right_eye, left_eye, nose = face[4:10].reshape(3, 2).astype(float)
+    eyes = left_eye - right_eye
+    # Measured along the line of the eyes, so tilting the head changes nothing.
+    return float(np.dot(nose - (left_eye + right_eye) / 2, eyes) / np.dot(eyes, eyes))
 
 
 def _expressions(network: Any, crop: np.ndarray) -> dict[str, float]:
