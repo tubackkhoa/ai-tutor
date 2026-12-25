@@ -2003,3 +2003,27 @@ a {
 .message.unanswered {
   opacity: 0.5;
 }
+
+/* Shown only while the test page simulates a voice or a sound. */
+.face-sign.simulated {
+  padding: 3px 7px;
+  color: var(--magenta);
+  font-size: 10px;
+}
+
+.message-heading .sim-mark {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  padding: 2px 6px;
+  color: var(--magenta);
+}
+
+/* The test page holds these while it is available. Without it they stay here:
+   memories must always be open to view, change and delete. */
+.has-test-page #memoryPanel,
+.has-test-page #memoryBtn,
+.has-test-page #promptPanel,
+.has-test-page #togglePromptBtn {
+  display: none;
+}

@@ -1,0 +1,130 @@
+{
+  "sounds": [
+    {
+      "id": "dog",
+      "file": "dog_1.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "dog",
+      "file": "dog_2.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "dog",
+      "file": "dog_3.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "cat",
+      "file": "cat_1.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "cat",
+      "file": "cat_2.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "cat",
+      "file": "cat_3.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "bird",
+      "file": "bird_1.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "bird",
+      "file": "bird_2.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "bird",
+      "file": "bird_3.mp3",
+      "kind": "short",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated"
+    },
+    {
+      "id": "tv",
+      "file": "tv_1.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    },
+    {
+      "id": "tv",
+      "file": "tv_2.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    },
+    {
+      "id": "tv",
+      "file": "tv_3.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    },
+    {
+      "id": "fan",
+      "file": "fan_1.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    },
+    {
+      "id": "fan",
+      "file": "fan_2.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    },
+    {
+      "id": "fan",
+      "file": "fan_3.mp3",
+      "kind": "background",
+      "source_url": "",
+      "author": "scripts/make_sim_sounds.py",
+      "license": "generated",
+      "loop_seconds": 20
+    }
+  ]
+}

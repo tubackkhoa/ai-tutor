@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2f0eb" />
+    <title>DORA · Quản trị</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/css/app.css" />
+    <link rel="stylesheet" href="/static/css/admin.css" />
+  </head>
+
+  <body class="admin">
+    <main class="page-frame">
+      <header class="admin-head">
+        <div>
+          <div class="layer-label">DORA / THỬ NGHIỆM</div>
+          <h1>Quản trị</h1>
+        </div>
+        <button class="text-control" id="logoutBtn" hidden>ĐĂNG XUẤT</button>
+      </header>
+
+      <div class="chat-bar" id="chatBar">
+        <span id="chatNote" role="status">Đang tìm trang trò chuyện...</span>
+        <button class="primary-sm" id="openChat" hidden>MỞ TRANG TRÒ CHUYỆN</button>
+      </div>
+      <p class="note error server-note" id="serverStatus" role="status"></p>
+
+      <details class="cluster" id="clusterProfile" open>
+        <summary><h2><span>01</span> Phiên và hồ sơ</h2></summary>
+        <dl class="facts">
+          <div><dt>Hồ sơ đang mở</dt><dd id="profileName"></dd></div>
+          <div><dt>Mẫu giọng</dt><dd id="voiceSamples">chưa biết</dd></div>
+          <div><dt>Mẫu khuôn mặt</dt><dd id="faceSamples">chưa biết</dd></div>
+        </dl>
+        <p class="note" id="noLoginNote" hidden>Máy chủ này không bật đăng nhập, nên chỉ có một hồ sơ chung.</p>
+        <div class="actions">
+          <button class="secondary" id="enrollBtn">ĐĂNG KÝ Ở TRANG TRÒ CHUYỆN</button>
+          <button class="secondary danger-text" id="forgetBtn" disabled>QUÊN GIỌNG VÀ MẶT</button>
+        </div>
+        <p class="note" id="profileStatus" role="status"></p>
+      </details>
+
+      <details class="cluster" id="clusterSpeaker" open>
+        <summary><h2><span>02</span> Ai đang nói</h2></summary>
+        <div class="choices" role="group" aria-label="DORA trả lời ai" data-needs-chat>
+          <button class="secondary" id="respondOwner">CHỈ TRẢ LỜI CHỦ NHÂN</button>
+          <button class="secondary" id="respondEveryone">TRẢ LỜI MỌI NGƯỜI</button>
+        </div>
+        <h3>Lượt nói gần nhất <span class="sim-label" id="lastSimulated" hidden>GIẢ LẬP</span></h3>
+        <dl class="facts">
+          <div><dt>Người nói</dt><dd id="lastSpeaker">chưa có lượt nói</dd></div>
+          <div><dt>Điểm giống chủ nhân</dt><dd id="lastScore">không có</dd></div>
+          <div><dt>Mức ồn</dt><dd id="lastNoise">không có</dd></div>
+        </dl>
+        <div class="score" aria-hidden="true">
+          <div class="score-fill" id="scoreFill"></div>
+          <span class="score-mark" style="left: 40%">0,40</span>
+          <span class="score-mark" style="left: 60%">0,60</span>
+        </div>
+        <p class="note">Từ 0,60: chủ nhân. Dưới 0,40: người khác. Ở giữa: người khác nếu câu rõ, chưa chắc nếu câu ngắn hoặc ồn.</p>
+        <p class="note" id="realVoiceCount"></p>
+        <label class="switch">
+          <input type="checkbox" disabled />
+          <span>Dùng khuôn mặt để nhận chủ nhân: máy chủ chưa có công tắc này. Khi đo bằng giọng, hãy tắt camera ở trang trò chuyện.</span>
+        </label>
+      </details>
+
+      <details class="cluster" id="clusterSimulation" open data-needs-chat>
+        <summary><h2><span>03</span> Giả lập giọng và âm thanh</h2></summary>
+        <p class="note warning-note" id="micNote" hidden></p>
+        <p class="note">Âm giả lập đi thẳng vào tai DORA, không phát ra loa.</p>
+
+        <h3>Giọng đang nói vào micro</h3>
+        <div class="choices" role="group" aria-label="Giọng đang nói">
+          <button class="secondary" id="voiceReal">GIỌNG THẬT <kbd>1</kbd></button>
+          <button class="secondary" id="voiceHigh">MẸ <kbd>2</kbd></button>
+          <button class="secondary" id="voiceLow">BA <kbd>3</kbd></button>
+        </div>
+
+        <h3>Phát chen</h3>
+        <div class="actions">
+          <button class="secondary" id="recordBtn">THU MỘT CÂU</button>
+          <button class="secondary" id="interjectHigh" disabled>PHÁT CHEN: MẸ</button>
+          <button class="secondary" id="interjectLow" disabled>PHÁT CHEN: BA</button>
+        </div>
+        <p class="note">Phím <kbd>Space</kbd> phát chen bằng giọng chọn gần nhất. Mỗi câu dài tối đa 8 giây.</p>
+
+        <h3>Âm trong nhà</h3>
+        <div class="row">
+          <span class="row-label">Độ to</span>
+          <div class="choices" id="levelChoices" role="group" aria-label="Độ to"></div>
+          <label class="switch"><input type="checkbox" id="loopSounds" /><span>Lặp chó, mèo, chim</span></label>
+        </div>
+        <div class="sound-grid" id="soundButtons"></div>
+        <p class="note">Phím <kbd>Q</kbd> chó, <kbd>W</kbd> mèo, <kbd>E</kbd> chim. "Tạm" là âm do mã tạo ra, chưa phải ghi âm thật.</p>
+        <div class="actions">
+          <button class="secondary danger-text" id="stopSounds">DỪNG MỌI ÂM <kbd>Esc</kbd></button>
+        </div>
+
+        <label class="switch"><input type="checkbox" id="rememberSimulated" /><span>Cho phép lưu ký ức khi giả lập</span></label>
+        <p class="note" id="simStatus" role="status">Chưa thu câu nào.</p>
+      </details>
+
+      <details class="cluster" id="clusterFaces" data-needs-chat>
+        <summary><h2><span>04</span> Khuôn mặt</h2></summary>
+        <div class="row">
+          <span class="row-label">Cường độ</span>
+          <div class="choices" id="intensityChoices" role="group" aria-label="Cường độ"></div>
+          <button class="secondary" id="tourBtn">CHẠY LẦN LƯỢT</button>
+          <span class="note" id="tourLabel" role="status"></span>
+        </div>
+        <p class="note" id="faceStatus" role="status"></p>
+        <div class="face-grid" id="faceGrid"></div>
+        <h3>Đố vui</h3>
+        <p class="note" id="quizAsk" role="status">DORA tỏ một nét mặt ở trang trò chuyện, người xem chọn tên.</p>
+        <div class="choices" id="quizChoices"><button class="primary-sm" id="quizBtn">BẮT ĐẦU</button></div>
+        <div class="actions">
+          <button class="secondary" id="quizAgain" hidden>XEM LẠI</button>
+          <span class="note" id="quizScore"></span>
+          <button class="text-control danger-text" id="quizClear">XÓA KẾT QUẢ</button>
+        </div>
+      </details>
+
+      <details class="cluster" id="clusterTurns" data-needs-chat>
+        <summary><h2><span>05</span> Lượt lời</h2></summary>
+        <label class="switch"><input type="checkbox" id="bargeIn" /><span>Cho phép ngắt lời DORA: <strong id="bargeInState"></strong></span></label>
+        <label class="slider"><span>Im bao lâu thì dứt lời</span><input type="range" id="silence" min="600" max="2000" step="100" /><strong id="silenceValue"></strong></label>
+        <label class="slider"><span>Độ nhạy micro</span><input type="range" id="sensitivity" min="1" max="10" step="1" /><strong id="sensitivityValue"></strong></label>
+        <dl class="facts">
+          <div><dt>Số lần tạm dừng</dt><dd id="pauseCount">chưa ghi nhận</dd></div>
+          <div><dt>Số lần nói tiếp</dt><dd id="resumeCount">chưa ghi nhận</dd></div>
+        </dl>
+        <p class="note">Đếm từ lúc mở trang trò chuyện.</p>
+      </details>
+
+      <details class="cluster" id="clusterMemory">
+        <summary><h2><span>06</span> Ký ức</h2></summary>
+        <div class="actions">
+          <span class="note" id="memoryCount"></span>
+          <button class="secondary" id="refreshMemories">TẢI LẠI</button>
+          <button class="secondary" id="compactMemories">GỘP</button>
+          <button class="secondary" id="reflectMemories">TÓM TẮT</button>
+          <button class="secondary danger-text" id="clearMemories" disabled>XÓA TẤT CẢ</button>
+        </div>
+        <p class="note" id="memoryStatus" role="status"></p>
+        <form class="stack" id="memoryForm">
+          <label class="field"><span>Nội dung</span><input id="newMemoryText" maxlength="1000" required placeholder="Điều cần ghi nhớ" /></label>
+          <label class="field"><span>Tên hoặc nhóm</span><input id="newMemoryName" maxlength="80" placeholder="Ví dụ: sở thích, toán học" /></label>
+          <div class="inline-actions" id="newMemoryShare">
+            <select id="newMemoryKind" aria-label="Loại ký ức">
+              <option value="fact">sự thật</option>
+              <option value="preference">sở thích</option>
+              <option value="profile">hồ sơ</option>
+              <option value="object">đồ vật</option>
+              <option value="event">sự kiện</option>
+              <option value="episode">chuyện đã qua</option>
+            </select>
+          </div>
+          <button class="primary-sm" type="submit">THÊM KÝ ỨC</button>
+        </form>
+        <div id="memoryRows"></div>
+      </details>
+
+      <details class="cluster" id="clusterLog" open>
+        <summary><h2><span>07</span> Nhật ký lượt</h2></summary>
+        <div class="filters">
+          <label class="field"><span>Người nói</span><select id="filterSpeaker"><option value="">tất cả</option></select></label>
+          <label class="field"><span>Quyết định</span><select id="filterDecision"><option value="">tất cả</option></select></label>
+          <label class="field"><span>Giả lập</span><select id="filterSimulated"><option value="">tất cả</option><option value="yes">có</option><option value="no">không</option></select></label>
+        </div>
+        <div class="actions">
+          <span class="note" id="logCount"></span>
+          <button class="secondary" id="exportCsv" disabled>XUẤT CSV</button>
+          <label class="switch"><input type="checkbox" id="csvWords" /><span>kèm lời nói</span></label>
+          <button class="text-control danger-text" id="clearLog" disabled>XÓA NHẬT KÝ</button>
+        </div>
+        <p class="note" id="logStatus" role="status"></p>
+        <p class="note">Máy chủ giữ 200 lượt trong bộ nhớ và không ghi lời nói. Lời hiện ở đây lấy từ trang trò chuyện đang mở, mất khi tải lại trang này.</p>
+        <div id="turnRows"></div>
+      </details>
+
+      <details class="cluster" id="clusterHealth">
+        <summary><h2><span>08</span> Độ trễ và sức khỏe</h2></summary>
+        <table class="latency">
+          <caption>50 lượt gần nhất, mili giây</caption>
+          <thead><tr><th>Bước</th><th>Trung vị</th><th>p95</th><th>Số lượt</th></tr></thead>
+          <tbody id="latencyRows"></tbody>
+        </table>
+        <p class="note" id="latencyEmpty">Chưa có lượt nào để tính.</p>
+        <dl class="facts" id="healthParts"></dl>
+        <dl class="facts"><div><dt>Trang trò chuyện</dt><dd id="chatConnection"></dd></div></dl>
+        <div class="actions">
+          <button class="secondary" id="checkHealth">KIỂM TRA LẠI</button>
+          <span class="note" id="healthStatus" role="status"></span>
+        </div>
+      </details>
+
+      <details class="cluster" id="clusterPrompt">
+        <summary><h2><span>09</span> Lời dặn hệ thống</h2></summary>
+        <p class="note">Lời dặn (system prompt): <strong id="promptKind"></strong>. Lưu trong trình duyệt này.</p>
+        <textarea class="prompt-textarea" id="systemPrompt" aria-label="Lời dặn hệ thống" disabled></textarea>
+        <div class="actions">
+          <button class="primary-sm" id="savePrompt" disabled>LƯU</button>
+          <button class="secondary" id="resetPrompt" disabled>DÙNG LẠI BẢN MẶC ĐỊNH</button>
+          <span class="note" id="promptStatus" role="status"></span>
+        </div>
+      </details>
+    </main>
+
+    <script type="module" src="/static/js/admin/main.js"></script>
+  </body>
+</html>

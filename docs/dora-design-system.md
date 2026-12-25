@@ -69,6 +69,18 @@ numbering and technical hierarchy.
 - Presentation mode fills the screen with the face, one subtitle line, and the
   signs.
 
+## Test Page
+
+- `/admin` (`static/admin.html`, `static/js/admin/`, `static/css/admin.css`)
+  exists only with `TEST_CONTROLS=true`. It opens in its own window beside the
+  conversation, one narrow column of folding clusters, usable at 480 px.
+- The two windows talk over a `BroadcastChannel` (`static/js/state/`
+  `test_protocol.js`). Sound and microphone stay in the conversation page; the
+  test page only sends orders and never opens a microphone or a camera.
+- Simulated sound (`static/js/audio/sim_mixer.js`) enters the microphone's input
+  bus, not the speakers. While it is on, the face shows a small "giả lập" sign.
+- `scripts/make_sim_sounds.py` makes the placeholder sounds.
+
 ## Differentiation Anchor
 
 The interface is recognizable without its product name because every screen

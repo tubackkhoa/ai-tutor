@@ -19,6 +19,7 @@ import {
   PromptStore,
   UNANSWERED_MARK
 } from './state/store.js';
+import { openTestLink } from './state/test_link.js';
 import {
   microphoneGate,
   shouldAbortForSpeechStart
@@ -102,6 +103,22 @@ const camera = new CameraManager({
 });
 
 export const face = createFace({ playback, camera });
+
+const testLink = openTestLink({
+  profile: session.profile,
+  capture,
+  playback,
+  face,
+  view,
+  prompts,
+  promptKey: session.storageKey('tutor_system_prompt_v1'),
+  state: () => ({
+    active: sessionActive,
+    paused: micPaused,
+    enrolling: voiceSamplesLeft > 0
+  }),
+  activeTurn: () => turnSocket.active.turn
+});
 
 // Someone speaking over DORA: the reply pauses first and is dropped only once
 // the server heard words. See state/barge_in.js.
@@ -289,7 +306,7 @@ const turnHandlers = {
   }
 };
 
-const turnSocket = new TurnSocketPair(turnHandlers, {
+const turnSocket = new TurnSocketPair(testLink.watch(turnHandlers), {
   onSpoke: onInterruptionHeard,
   onPromoted: () => showTurnInProgress('AI đang suy nghĩ & trả lời...'),
   onUndecided: onInterruptionUndecided
@@ -876,6 +893,7 @@ async function toggleVoiceEnrollment() {
   }
   endReply();
   resetVad();
+  testLink.stopSimulation();
   voiceSamplesLeft = VOICE_SAMPLES;
   view.setVoiceEnrolling(true);
   promptVoiceSample('Ở chỗ yên tĩnh. ');
@@ -1130,7 +1148,7 @@ function turnRequest({
   history = conversation.history
 }) {
   const currentLiveContext = freshLiveVisualContext();
-  return {
+  return testLink.prepare({
     inputMode,
     text,
     history,
@@ -1147,7 +1165,7 @@ function turnRequest({
     recentVisualAgeMs: recentVisualAgeMs(),
     awaitCommit,
     initiative
-  };
+  });
 }
 
 function recentVisualAgeMs() {
@@ -1206,12 +1224,14 @@ function showNothingToAnswer(reason = null) {
 
 // Someone started to speak over DORA.
 function pauseReply() {
+  testLink.replyPaused();
   playback.pause();
   if (isAISpeaking) view.setTtsState('Tạm dừng để nghe bạn nói');
 }
 
 // It held no words: the reply goes on from the same place.
 function resumeReply() {
+  testLink.replyResumed();
   playback.resumeFromPause().catch((error) => {
     console.warn('Could not resume the paused reply:', error);
   });

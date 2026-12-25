@@ -9,11 +9,11 @@ export class MemoryClient {
     return (await response.json()).items;
   }
 
-  async create({ name = null, text, kind = 'fact', importance = 0.7 }) {
+  async create({ name = null, text, kind = 'fact', importance = 0.7, share = undefined }) {
     const response = await this.fetchImpl('/api/memories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, text, kind, importance })
+      body: JSON.stringify({ name, text, kind, importance, share })
     });
     if (!response.ok) throw new Error('Không lưu được bộ nhớ.');
     return response.json();
