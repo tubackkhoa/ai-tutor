@@ -66,6 +66,7 @@ from tutor.domain.expression import (
 )
 from tutor.domain.language import SupportedLanguage
 from tutor.domain.name_call import (
+    GUEST_NAME_CALL_GUIDANCE,
     NAME_CALL_GUIDANCE,
     NAME_REPLIES,
     NameCall,
@@ -383,6 +384,9 @@ class TurnService:
                     can_ask = False
 
                 faces_note = await self._recognize_faces(config, images)
+                closing_guidance = ADDRESSED_GUIDANCE if may_ignore else None
+                if call.called and scope is MemoryScope.OPEN:
+                    closing_guidance = GUEST_NAME_CALL_GUIDANCE
                 prepared = await self._conversation.prepare(
                     user_text,
                     config,
@@ -404,7 +408,7 @@ class TurnService:
                     allow_visual_request=can_ask,
                     allow_tools=not turn_behavior.decision.safety_flagged,
                     language=turn_behavior.decision.response_language,
-                    closing_guidance=ADDRESSED_GUIDANCE if may_ignore else None,
+                    closing_guidance=closing_guidance,
                 )
                 timing.mark("llm_start")
                 llm_stream = _DeltaStream(
