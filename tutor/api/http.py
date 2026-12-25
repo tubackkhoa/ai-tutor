@@ -2,8 +2,9 @@ import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
+from tutor.api.session import current_profile, services
 from tutor.contracts.ws_turn import HealthResponse
 from tutor.domain.prompts import SYSTEM_PROMPT
 
@@ -19,7 +20,10 @@ def home(request: Request) -> FileResponse:
 
 
 @router.get("/api/health", response_model=HealthResponse)
-async def health(request: Request) -> HealthResponse:
+async def health(request: Request) -> HealthResponse | JSONResponse:
+    if current_profile(request) is None:
+        # The full answer names the models and holds the system prompt.
+        return JSONResponse({"status": "ok"})
     settings = request.app.state.settings
     providers = request.app.state.providers
     # Probe both remote endpoints concurrently; the page waits on this call.
@@ -64,7 +68,7 @@ async def health(request: Request) -> HealthResponse:
         live_vision_interval_seconds=settings.live_vision_interval_seconds,
         visual_context_ttl_seconds=settings.visual_context_ttl_seconds,
         memory_reasoning=(
-            "llm" if request.app.state.memory_consolidator.enabled else "rules"
+            "llm" if services(request).memory_consolidator.enabled else "rules"
         ),
         tools=list(
             getattr(request.app.state, "tool_agent", None)

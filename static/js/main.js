@@ -9,6 +9,7 @@ import {
 } from './camera/upload.js';
 import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
+import { openSession } from './state/session.js';
 import { ConversationStore, PromptStore } from './state/store.js';
 import {
   microphoneGate,
@@ -19,8 +20,17 @@ import { lookAtFaces, observeLiveFrame } from './transport/vision_api.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
-const conversation = new ConversationStore({ storage: window.localStorage });
-const prompts = new PromptStore();
+// Who is using the page; leaves for /login when the server wants a password.
+const session = await openSession({
+  logoutButton: document.getElementById('logoutBtn')
+});
+const conversation = new ConversationStore({
+  storage: window.localStorage,
+  key: session.storageKey('companion_conversation_id')
+});
+const prompts = new PromptStore({
+  key: session.storageKey('tutor_system_prompt_v1')
+});
 const vad = new VadDetector();
 const memoryClient = new MemoryClient();
 const identityClient = new IdentityClient();
@@ -193,6 +203,8 @@ const turnSocket = new TurnSocketClient({
   },
   onVisionRequest: handleVisionRequest,
   onSocketError: () => {
+    // A refused login looks like any other connection error on a WebSocket.
+    session.check();
     if (provisionalTurn) return;
     isProcessingTurn = false;
     retryAllowed = false;

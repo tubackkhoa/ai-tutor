@@ -8,6 +8,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from tutor.api.session import services
 from tutor.application.events import (
     AudioChunk,
     EmptyTranscript,
@@ -69,7 +70,7 @@ async def websocket_turn(websocket: WebSocket) -> None:
         audio_bytes = (
             await websocket.receive_bytes() if config.input_mode == "audio" else None
         )
-        turn_service = websocket.app.state.turn_service
+        turn_service = services(websocket).turn_service
         commit_task = (
             asyncio.create_task(_receive_commit(websocket))
             if config.await_commit

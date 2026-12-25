@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
+from tutor.api.session import services
 from tutor.application.owner_identity import OwnerIdentity
 from tutor.application.scene import read_levels
 from tutor.contracts.identity import FaceEnrollRequest, IdentityStatusResponse
@@ -68,7 +69,7 @@ async def _run(action) -> None:
 
 
 def _identity(request: Request) -> OwnerIdentity:
-    identity = request.app.state.owner_identity
+    identity = services(request).owner_identity
     if identity is None:
         raise HTTPException(status_code=409, detail="Nhận diện chủ nhân đang tắt.")
     return identity
