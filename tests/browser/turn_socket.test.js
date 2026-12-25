@@ -163,3 +163,41 @@ test('ordinary turns do not ask the server to wait for a commit', () => {
     assert.equal(JSON.parse(sent[0]).await_commit, false);
   });
 });
+
+test('the client asks for expressions and passes them on in order', async () => {
+  const originalWindowLocation = globalThis.location;
+  const originalWebSocket = globalThis.WebSocket;
+  globalThis.location = { protocol: 'http:', host: 'test.local' };
+  globalThis.WebSocket = FakeWebSocket;
+
+  try {
+    const events = [];
+    const client = new TurnSocketClient({
+      onTranscript: () => events.push('transcript'),
+      onNameCalled: (message) => events.push(`called ${message.only_name}`),
+      onExpression: (message) =>
+        events.push(`${message.id} ${message.intensity} ${message.sentence}`),
+      onTtsStart: () => events.push('tts_start')
+    });
+    client.start({ inputMode: 'text' });
+    const socket = FakeWebSocket.instance;
+    let config = null;
+    socket.send = (data) => (config = JSON.parse(data));
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.onopen();
+    assert.equal(config.expressions, true);
+    for (const message of [
+      { type: 'transcript', text: 'DORA ơi' },
+      { type: 'name_called', only_name: true },
+      { type: 'expression', id: 'obedient', intensity: 2, sentence: 0 },
+      { type: 'tts_start', sample_rate: 24000 }
+    ]) {
+      socket.onmessage({ data: JSON.stringify(message) });
+    }
+    await client.messageChain;
+    assert.deepEqual(events, ['transcript', 'called true', 'obedient 2 0', 'tts_start']);
+  } finally {
+    globalThis.location = originalWindowLocation;
+    globalThis.WebSocket = originalWebSocket;
+  }
+});

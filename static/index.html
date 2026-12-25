@@ -35,16 +35,10 @@
           </div>
 
           <aside class="system-summary" aria-label="Trạng thái hệ thống">
-            <div class="statusbar">
-              <div class="status-left">
-                <span class="dot" id="statusDot"></span>
-                <span id="status">Đang kiểm tra backend...</span>
-              </div>
-            </div>
             <div class="system-flags">
               <span class="mic-badge off" id="micBadge">MIC OFF</span>
               <span class="vad-badge" id="vadBadge">Chưa bật</span>
-              <span class="behavior-badge" id="behaviorBadge">
+              <span class="behavior-badge" id="behaviorBadge" hidden>
                 CONVERSATION / WARM
               </span>
             </div>
@@ -58,6 +52,7 @@
         </div>
 
         <nav class="section-index" aria-label="Điều hướng giao diện">
+          <a href="#faceSection">00 / DORA</a>
           <a href="#conversationSection">01 / HỘI THOẠI</a>
           <a href="#perceptionSection">02 / NHẬN THỨC</a>
           <a href="#presenceSection">03 / HIỆN DIỆN</a>
@@ -65,13 +60,6 @@
             SYSTEM PROMPT
           </button>
         </nav>
-
-        <div class="constitution-note">
-          <strong>NGUYÊN TẮC VẬN HÀNH:</strong>
-          camera và microphone chỉ hoạt động từ lựa chọn rõ ràng của người
-          dùng. Hình ảnh không được lưu dài hạn; ký ức phải có thể xem, sửa và
-          xóa.
-        </div>
       </header>
 
       <section class="vision-prompt" id="visionPrompt" hidden>
@@ -116,6 +104,84 @@
       </section>
 
       <main class="workspace">
+        <section class="panel face-panel" id="faceSection">
+          <div class="panel-heading">
+            <div>
+              <div class="layer-label">HIỆN THÂN</div>
+              <h2><span>00</span> DORA</h2>
+            </div>
+            <button class="secondary" id="presentBtn">TRÌNH DIỄN</button>
+          </div>
+
+          <div class="face-stage" id="faceStage" data-state="sleeping">
+            <canvas
+              class="face-canvas"
+              id="faceCanvas"
+              role="img"
+              aria-label="DORA đang ngủ"
+            ></canvas>
+            <div class="face-subtitle" id="faceSubtitle" aria-hidden="true"></div>
+            <div class="face-signs" role="status">
+              <span class="face-sign camera" id="faceSignCamera" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+                CAMERA ĐANG MỞ
+              </span>
+              <span class="face-sign offline" id="faceSignOffline" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2 9a15 15 0 0 1 20 0M6 13a9 9 0 0 1 12 0M9.5 17a4 4 0 0 1 5 0M4 3l16 18" />
+                </svg>
+                MẤT KẾT NỐI
+              </span>
+              <span class="face-sign noise" id="faceSignNoise" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4" />
+                </svg>
+                ỒN, KHÓ NGHE
+              </span>
+            </div>
+          </div>
+
+          <div class="face-controls">
+            <div class="statusbar">
+              <div class="status-left">
+                <span class="dot" id="statusDot"></span>
+                <span id="status">Đang kiểm tra backend...</span>
+              </div>
+            </div>
+            <div class="recorder">
+              <button
+                class="mic-button"
+                id="sessionBtn"
+                aria-label="Bắt đầu phiên nói chuyện"
+              >
+                MIC
+              </button>
+              <div class="record-copy">
+                <div class="record-label" id="recordLabel">
+                  Nhấn để bắt đầu phiên nói chuyện
+                </div>
+                <div class="record-hint" id="recordHint">
+                  DORA tự nhận diện khi bạn nói và gửi khi bạn ngừng nói.
+                </div>
+              </div>
+            </div>
+            <div class="actions">
+              <button class="secondary" id="pauseMicBtn" disabled>
+                TẠM DỪNG MIC
+              </button>
+              <button class="secondary" id="sendNowBtn" disabled>
+                GỬI NGAY
+              </button>
+              <button class="secondary" id="stopAudioBtn" disabled>
+                DỪNG PHÁT
+              </button>
+            </div>
+          </div>
+        </section>
+
         <section class="panel conversation-panel" id="conversationSection">
           <div class="panel-heading">
             <div>
@@ -254,42 +320,12 @@
               <span class="panel-code">VOX-03</span>
             </div>
 
-            <div class="recorder">
-              <button
-                class="mic-button"
-                id="sessionBtn"
-                aria-label="Bắt đầu phiên nói chuyện"
-              >
-                MIC
-              </button>
-              <div class="record-copy">
-                <div class="record-label" id="recordLabel">
-                  Nhấn để bắt đầu phiên nói chuyện
-                </div>
-                <div class="record-hint" id="recordHint">
-                  DORA tự nhận diện khi bạn nói và gửi khi bạn ngừng nói.
-                </div>
-              </div>
-            </div>
-
             <div class="meter-label">
               <span>INPUT SIGNAL</span>
               <span>0 — 100</span>
             </div>
             <div class="meter-wrap">
               <div class="meter-bar" id="meterBar"></div>
-            </div>
-
-            <div class="actions">
-              <button class="secondary" id="pauseMicBtn" disabled>
-                TẠM DỪNG MIC
-              </button>
-              <button class="secondary" id="sendNowBtn" disabled>
-                GỬI NGAY
-              </button>
-              <button class="secondary" id="stopAudioBtn" disabled>
-                DỪNG PHÁT
-              </button>
             </div>
 
             <div class="settings-bar">
@@ -413,6 +449,13 @@
           </section>
         </aside>
       </main>
+
+      <div class="constitution-note">
+        <strong>NGUYÊN TẮC VẬN HÀNH:</strong>
+        camera và microphone chỉ hoạt động từ lựa chọn rõ ràng của người
+        dùng. Hình ảnh không được lưu dài hạn; ký ức phải có thể xem, sửa và
+        xóa.
+      </div>
 
       <footer class="document-footer">
         <span>DORA · PRODUCT GENESIS / COMPANION SURFACE</span>

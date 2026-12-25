@@ -17,6 +17,7 @@ import {
 } from './state/turn_control.js';
 import { TurnSocketClient } from './transport/turn_socket.js';
 import { lookAtFaces, observeLiveFrame } from './transport/vision_api.js';
+import { createFace } from './ui/face_frame.js';
 import { TutorView } from './ui/view.js';
 
 const view = new TutorView();
@@ -80,6 +81,7 @@ const camera = new CameraManager({
     view.setCameraState(camera.mode, cameraErrorMessage(error));
   }
 });
+export const face = createFace({ playback, camera });
 
 const turnSocket = new TurnSocketClient({
   shouldRetry: () => retryAllowed,
@@ -88,6 +90,7 @@ const turnSocket = new TurnSocketClient({
     refreshSessionUI();
   },
   onEmptyTranscript: ({ reason } = {}) => {
+    face.emptied(reason);
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -103,7 +106,10 @@ const turnSocket = new TurnSocketClient({
     }
     refreshSessionUI();
   },
+  onNameCalled: () => face.nameCalled(),
+  onExpression: (cue) => face.expression(cue),
   onTranscript: (text) => {
+    face.heard(text);
     currentUserTranscript = text;
     currentUserBubble = view.appendMessage('user', currentUserTranscript);
     currentAiBubble = view.appendMessage('ai', '', { pending: true });
@@ -113,10 +119,12 @@ const turnSocket = new TurnSocketClient({
     // DORA speaking first has no user message to open the exchange.
     currentAiBubble ||= view.appendMessage('ai', '', { pending: true });
     currentStreamedText += delta;
+    face.replyText(currentStreamedText);
     scheduleReplyRender();
   },
   onTextDone: (message) => {
     const finalReply = message.reply || currentStreamedText;
+    face.replyText(finalReply);
     view.setActiveModel(message.model_used);
     view.setBehaviorState(
       message.behavior_mode,
@@ -138,6 +146,7 @@ const turnSocket = new TurnSocketClient({
       await playback.start(sampleRate);
       currentTtsInitialized = true;
       isAISpeaking = true;
+      face.ttsStarted();
       view.setStatus('AI đang trả lời bằng giọng nói...', 'busy');
       view.setTtsState('Đang phát giọng AI...');
       view.stopAudioBtn.disabled = false;
@@ -205,6 +214,7 @@ const turnSocket = new TurnSocketClient({
   onSocketError: () => {
     // A refused login looks like any other connection error on a WebSocket.
     session.check();
+    face.connectionLost();
     if (provisionalTurn) return;
     isProcessingTurn = false;
     retryAllowed = false;
@@ -222,6 +232,7 @@ const turnSocket = new TurnSocketClient({
       provisionalTurn = null;
       return;
     }
+    face.turnEnded();
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -634,6 +645,7 @@ async function startSession() {
     await capture.start();
     sessionActive = true;
     micPaused = false;
+    face.sessionOpened();
     vad.noiseFloor = 0.006;
     vad.smoothedRms = 0;
     resetVad();
@@ -663,6 +675,7 @@ function stopSession() {
   playback.stop(true);
   capture.stop();
   resetVad();
+  face.sessionClosed();
   view.setStatus('Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
   refreshSessionUI();
 }
@@ -696,6 +709,11 @@ function processMicFrame(rawFrame, sampleRate) {
   });
 
   view.setMeter(result.level, vad.state === 'speaking');
+  face.micFrame({
+    level: result.level,
+    noiseFloor: vad.noiseFloor,
+    speaking: vad.state === 'speaking'
+  });
   if (result.ignored) return;
 
   if (
@@ -964,6 +982,7 @@ function showTurnInProgress(status) {
   currentTtsFinished = false;
   isProcessingTurn = true;
   retryAllowed = true;
+  face.turnSent();
 
   view.setTextBusy(true);
   view.setStatus(status, 'busy');
@@ -1024,6 +1043,7 @@ function freshLiveVisualContext() {
 function abortActiveTurn() {
   provisionalTurn = null;
   turnSocket.abort();
+  face.turnEnded();
   isProcessingTurn = false;
   retryAllowed = false;
   view.setTextBusy(false);
@@ -1031,6 +1051,7 @@ function abortActiveTurn() {
 }
 
 function onTTSFullyEnded() {
+  face.quiet();
   isAISpeaking = false;
   quietSince = Date.now();
   echoGuardUntil = Date.now() + 180;
@@ -1044,6 +1065,7 @@ function onTTSFullyEnded() {
 // which made the session stop listening after the first exchange.
 function interruptPlayback() {
   playback.stop(false);
+  face.quiet();
   if (isAISpeaking) {
     isAISpeaking = false;
     view.stopAudioBtn.disabled = true;
