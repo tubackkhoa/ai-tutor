@@ -32,27 +32,32 @@ test('pending visual request is interruptible by new microphone speech', () => {
   );
 });
 
-test('ordinary processing still blocks microphone input', () => {
-  const gate = microphoneGate({
-    ...defaults,
-    isProcessingTurn: true
-  });
-
-  assert.equal(gate.blocked, true);
-  assert.equal(gate.visualWaitCanBeInterrupted, false);
+test('without barge-in a turn in progress blocks the microphone', () => {
+  for (const busy of [{ isProcessingTurn: true }, { isAISpeaking: true }]) {
+    const gate = microphoneGate({ ...defaults, ...busy });
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.visualWaitCanBeInterrupted, false);
+  }
 });
 
-test('echo guard and disabled AI barge-in still block input', () => {
+test('the echo guard only applies when barge-in is off', () => {
   assert.equal(
     microphoneGate({ ...defaults, echoBlocked: true }).blocked,
     true
   );
   assert.equal(
-    microphoneGate({
-      ...defaults,
-      isAISpeaking: true,
-      bargeInEnabled: false
-    }).blocked,
-    true
+    microphoneGate({ ...defaults, echoBlocked: true, bargeInEnabled: true })
+      .blocked,
+    false
   );
+});
+
+test('with barge-in the microphone is open while DORA thinks and speaks', () => {
+  const gate = microphoneGate({
+    ...defaults,
+    isProcessingTurn: true,
+    isAISpeaking: true,
+    bargeInEnabled: true
+  });
+  assert.equal(gate.blocked, false);
 });

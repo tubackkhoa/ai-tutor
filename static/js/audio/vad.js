@@ -7,8 +7,9 @@ import {
 export const VAD_DEFAULTS = Object.freeze({
   preRollMs: 350,
   minSpeechStartMs: 160,
-  // A cough or speaker echo must not cut the companion off mid-reply.
-  bargeInMinSpeechMs: 320,
+  // Interrupting only pauses the reply, which a cough gets back, so it can
+  // start as early as a normal turn.
+  bargeInMinSpeechMs: 160,
   minUtteranceMs: 350,
   maxUtteranceMs: 45000,
   // After this much silence the utterance so far is sent for early speech
@@ -34,7 +35,6 @@ export class VadDetector {
     this.state = 'listening';
     this.preRollChunks = [];
     this.preRollMs = 0;
-    this.candidateChunks = [];
     this.speechCandidateMs = 0;
     this.utteranceChunks = [];
     this.speechDurationMs = 0;
@@ -103,10 +103,11 @@ export class VadDetector {
   }
 
   _processListening(chunk, chunkMs, startThreshold, options) {
+    // Holds the quiet before the onset and the onset itself, each sample once.
     this.preRollChunks.push(chunk);
     this.preRollMs += chunkMs;
     while (
-      this.preRollMs > this.options.preRollMs &&
+      this.preRollMs > this.options.preRollMs + this.speechCandidateMs &&
       this.preRollChunks.length > 1
     ) {
       const removed = this.preRollChunks.shift();
@@ -115,7 +116,6 @@ export class VadDetector {
 
     if (this.smoothedRms > startThreshold) {
       this.speechCandidateMs += chunkMs;
-      this.candidateChunks.push(chunk);
 
       const bargingIn = Boolean(options.isAISpeaking && options.allowBargeIn);
       const minStartMs = bargingIn
@@ -123,16 +123,12 @@ export class VadDetector {
         : this.options.minSpeechStartMs;
       if (this.speechCandidateMs >= minStartMs) {
         this.state = 'speaking';
-        this.utteranceChunks = [
-          ...this.preRollChunks,
-          ...this.candidateChunks
-        ];
+        this.utteranceChunks = this.preRollChunks;
         this.speechDurationMs = this.speechCandidateMs;
-        this.totalUtteranceMs = this.preRollMs + this.speechCandidateMs;
+        this.totalUtteranceMs = this.preRollMs;
         this.silenceDurationMs = 0;
         this.preRollChunks = [];
         this.preRollMs = 0;
-        this.candidateChunks = [];
 
         return {
           level: this._level(),
@@ -147,7 +143,6 @@ export class VadDetector {
         0,
         this.speechCandidateMs - chunkMs * 1.5
       );
-      if (this.speechCandidateMs === 0) this.candidateChunks = [];
     }
 
     return { level: this._level(), speaking: false };

@@ -71,3 +71,21 @@ export function encodeWav16k(samples) {
   return buffer;
 }
 
+
+const WAV_HEADER_BYTES = 44;
+
+// Joins two recordings made by encodeWav16k into one utterance.
+export function joinWav16k(first, second) {
+  const samples = [first, second].map(
+    (wav) => new Uint8Array(wav, WAV_HEADER_BYTES)
+  );
+  const dataBytes = samples[0].length + samples[1].length;
+  const joined = new Uint8Array(WAV_HEADER_BYTES + dataBytes);
+  joined.set(new Uint8Array(first, 0, WAV_HEADER_BYTES));
+  joined.set(samples[0], WAV_HEADER_BYTES);
+  joined.set(samples[1], WAV_HEADER_BYTES + samples[0].length);
+  const header = new DataView(joined.buffer);
+  header.setUint32(4, 36 + dataBytes, true);
+  header.setUint32(40, dataBytes, true);
+  return joined.buffer;
+}

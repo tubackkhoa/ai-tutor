@@ -39,7 +39,6 @@ test('VAD reports barge-in when enabled during AI speech', () => {
   const vad = new VadDetector();
   let bargeIn = false;
 
-  // 400 ms of speech: past the longer barge-in onset (bargeInMinSpeechMs).
   for (let i = 0; i < 40; i++) {
     const result = vad.processFrame(frame(0.2), 16000, {
       ...options,
@@ -73,24 +72,17 @@ test('VAD reports a discarded utterance when speech is too short', () => {
   assert.equal(vad.state, 'listening');
 });
 
-test('VAD needs a longer onset before barging in on AI speech', () => {
+test('VAD reports an interruption within 200 ms of speech, not after a click', () => {
   const bargeOptions = { ...options, isAISpeaking: true, allowBargeIn: true };
-  const vad = new VadDetector();
-  let started = false;
-
-  // ~200 ms of loud sound would start a normal turn, but not a barge-in.
-  for (let i = 0; i < 20; i++) {
-    const result = vad.processFrame(frame(0.2), 16000, bargeOptions);
-    started = started || Boolean(result.speechStarted);
-  }
-  assert.equal(started, false);
-
-  const normal = new VadDetector();
-  for (let i = 0; i < 20; i++) {
-    const result = normal.processFrame(frame(0.2), 16000, options);
-    started = started || Boolean(result.speechStarted);
-  }
-  assert.equal(started, true);
+  const startsWithin = (frames) => {
+    const vad = new VadDetector();
+    for (let i = 0; i < frames; i++) {
+      if (vad.processFrame(frame(0.2), 16000, bargeOptions).bargeIn) return true;
+    }
+    return false;
+  };
+  assert.equal(startsWithin(10), false);
+  assert.equal(startsWithin(20), true);
 });
 
 function speakThenPause(vad, { speechFrames = 50, silenceFrames = 0, opts = options }) {
@@ -188,4 +180,23 @@ test('a voice over loud steady noise still starts and ends a turn', () => {
   }
 
   assert.ok(started && ready);
+});
+
+test('the onset of an utterance is sent once, after the quiet before it', () => {
+  const vad = new VadDetector();
+  const quiet = (index) => frame(0).map(() => 0.001 + index * 1e-5);
+  const loud = (index) => frame(0).map(() => 0.2 + index * 1e-3);
+  for (let i = 0; i < 100; i++) vad.processFrame(quiet(i), 16000, options);
+  for (let i = 0; i < 50; i++) vad.processFrame(loud(i), 16000, options);
+  const samples = new Int16Array(vad.commit(true), 44);
+
+  let last = 0;
+  for (const sample of samples) {
+    assert.ok(sample >= last, `${sample} after ${last}`);
+    last = sample;
+  }
+  const spoken = samples.filter((sample) => sample > 1000).length / 16;
+  assert.equal(spoken, 500);
+  const before = samples.length / 16 - spoken;
+  assert.ok(before >= 300 && before <= 350, `${before} ms of quiet`);
 });

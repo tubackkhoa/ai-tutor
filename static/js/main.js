@@ -1,6 +1,7 @@
 import { MicrophoneCapture, microphoneErrorMessage } from './audio/capture.js';
 import { PcmPlayback } from './audio/playback.js';
 import { VadDetector } from './audio/vad.js';
+import { joinWav16k } from './audio/wav.js';
 import { CameraManager, cameraErrorMessage } from './camera/manager.js';
 import { VisualContextCache } from './camera/context.js';
 import {
@@ -10,12 +11,18 @@ import {
 import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { openSession } from './state/session.js';
-import { ConversationStore, PromptStore } from './state/store.js';
+import { BargeIn, heardPart } from './state/barge_in.js';
+import { isStopRequest } from './state/stop_request.js';
+import {
+  ConversationStore,
+  PromptStore,
+  UNANSWERED_MARK
+} from './state/store.js';
 import {
   microphoneGate,
   shouldAbortForSpeechStart
 } from './state/turn_control.js';
-import { TurnSocketClient } from './transport/turn_socket.js';
+import { TurnSocketPair } from './transport/turn_pair.js';
 import { lookAtFaces, observeLiveFrame } from './transport/vision_api.js';
 import { createFace } from './ui/face_frame.js';
 import { TutorView } from './ui/view.js';
@@ -52,9 +59,19 @@ let currentUserBubble = null;
 let currentAiBubble = null;
 let currentTtsInitialized = false;
 let currentTtsFinished = false;
+// Grows with every turn shown, so slow work can tell its turn is over.
+let currentTurnId = 0;
+// The stored history already holds the current turn with its whole reply.
+let currentTurnRecorded = false;
+// The spoken utterance behind the active turn until its transcript arrives.
+let unheardUtterance = null;
+// The utterance sent on the candidate socket, over DORA's reply, that the
+// server has not decided on yet.
+let candidateUtterance = null;
 let pendingAttachment = null;
 let pendingVision = null;
-// An early (awaitCommit) speech turn waiting for the end of the pause.
+// An early (awaitCommit) speech turn waiting for the end of the pause:
+// { supplementalText, attachments, wav, onCandidate }.
 let provisionalTurn = null;
 // Voice samples still to record; the next utterances enroll instead of chatting.
 let voiceSamplesLeft = 0;
@@ -81,39 +98,41 @@ const camera = new CameraManager({
     view.setCameraState(camera.mode, cameraErrorMessage(error));
   }
 });
+
 export const face = createFace({ playback, camera });
 
-const turnSocket = new TurnSocketClient({
+// Someone speaking over DORA: the reply pauses first and is dropped only once
+// the server heard words. See state/barge_in.js.
+const bargeIn = new BargeIn({
+  pause: pauseReply,
+  resume: resumeReply,
+  drop: dropReply
+});
+
+const turnHandlers = {
   shouldRetry: () => retryAllowed,
   onRetry: () => {
-    view.setStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
+    setTurnStatus('Mất kết nối lúc bắt đầu. Đang thử kết nối lại...', 'busy');
     refreshSessionUI();
   },
   onEmptyTranscript: ({ reason } = {}) => {
     face.emptied(reason);
+    leaveUnanswered();
     isProcessingTurn = false;
     retryAllowed = false;
+    unheardUtterance = null;
     view.setTextBusy(false);
-    if (sessionActive) {
-      view.setStatus(
-        reason === 'not_owner'
-          ? 'Đã bỏ qua: không phải giọng chủ nhân.'
-          : 'Phiên đang bật. Mời bạn nói.',
-        'listening'
-      );
-    } else {
-      view.setStatus('Không nhận diện được lời nói.');
-    }
-    refreshSessionUI();
+    showNothingToAnswer(reason);
   },
   onNameCalled: () => face.nameCalled(),
   onExpression: (cue) => face.expression(cue),
   onTranscript: (text) => {
     face.heard(text);
+    unheardUtterance = null;
     currentUserTranscript = text;
     currentUserBubble = view.appendMessage('user', currentUserTranscript);
     currentAiBubble = view.appendMessage('ai', '', { pending: true });
-    view.setStatus('AI đang suy nghĩ & trả lời...', 'busy');
+    setTurnStatus('AI đang suy nghĩ & trả lời...', 'busy');
   },
   onTextDelta: (delta) => {
     // DORA speaking first has no user message to open the exchange.
@@ -134,6 +153,8 @@ const turnSocket = new TurnSocketClient({
     cancelReplyRender();
     view.setMessageText(currentAiBubble, finalReply);
 
+    currentStreamedText = finalReply;
+    currentTurnRecorded = Boolean(currentUserTranscript && finalReply);
     conversation.appendTurn(currentUserTranscript, finalReply);
     scheduleMemoryRefresh();
     isProcessingTurn = false;
@@ -143,11 +164,12 @@ const turnSocket = new TurnSocketClient({
   },
   onTtsStart: async (sampleRate) => {
     try {
-      await playback.start(sampleRate);
+      // Someone may be speaking: the audio then queues up behind the pause.
+      if (!(await playback.start(sampleRate))) return;
       currentTtsInitialized = true;
       isAISpeaking = true;
       face.ttsStarted();
-      view.setStatus('AI đang trả lời bằng giọng nói...', 'busy');
+      setTurnStatus('AI đang trả lời bằng giọng nói...', 'busy');
       view.setTtsState('Đang phát giọng AI...');
       view.stopAudioBtn.disabled = false;
       refreshSessionUI();
@@ -183,12 +205,14 @@ const turnSocket = new TurnSocketClient({
   onError: (type, message) => {
     if (type === 'tts_error') {
       view.setTtsState(`TTS gặp lỗi: ${message}`);
-      onTTSFullyEnded();
+      // Audio already received still plays; tts_done follows and ends it.
+      if (!playback.isPlaying) onTTSFullyEnded();
       return;
     }
 
     isProcessingTurn = false;
     retryAllowed = false;
+    unheardUtterance = null;
     view.setTextBusy(false);
     view.hideVisionPrompt();
     cancelReplyRender();
@@ -215,7 +239,7 @@ const turnSocket = new TurnSocketClient({
     // A refused login looks like any other connection error on a WebSocket.
     session.check();
     face.connectionLost();
-    if (provisionalTurn) return;
+    if (provisionalTurn && !provisionalTurn.onCandidate) return;
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -226,7 +250,7 @@ const turnSocket = new TurnSocketClient({
     refreshSessionUI();
   },
   onClose: ({ wasClean, opened, turnHadStarted }) => {
-    if (provisionalTurn) {
+    if (provisionalTurn && !provisionalTurn.onCandidate) {
       // An uncommitted early turn ended (server timeout or network): the
       // speaker is still talking, so the full utterance is sent as usual.
       provisionalTurn = null;
@@ -235,6 +259,7 @@ const turnSocket = new TurnSocketClient({
     face.turnEnded();
     isProcessingTurn = false;
     retryAllowed = false;
+    unheardUtterance = null;
     view.setTextBusy(false);
     clearPendingVisionRequest();
     if (
@@ -243,6 +268,9 @@ const turnSocket = new TurnSocketClient({
     ) {
       playback.stop(false);
       onTTSFullyEnded();
+    } else if (isAISpeaking && !currentTtsFinished) {
+      // No tts_done will come: the reply ends with the audio received.
+      playback.markStreamFinished();
     }
     if (
       !wasClean &&
@@ -257,6 +285,12 @@ const turnSocket = new TurnSocketClient({
     }
     refreshSessionUI();
   }
+};
+
+const turnSocket = new TurnSocketPair(turnHandlers, {
+  onSpoke: onInterruptionHeard,
+  onPromoted: () => showTurnInProgress('AI đang suy nghĩ & trả lời...'),
+  onUndecided: onInterruptionUndecided
 });
 
 // Streamed tokens can arrive faster than the display refreshes; render the
@@ -421,6 +455,8 @@ function canSpeakFirst() {
     !isAISpeaking &&
     !pendingVision &&
     !provisionalTurn &&
+    !candidateUtterance &&
+    !bargeIn.holding &&
     !voiceSamplesLeft &&
     !micPaused &&
     vad.state === 'listening' &&
@@ -456,6 +492,7 @@ async function captureForVisionRequest(request) {
 }
 
 async function handleVisionRequest(request) {
+  const turnId = currentTurnId;
   const cached = visualContext.select({
     preferRecent: request.prefer_recent,
     maxAgeMs: request.max_age_ms,
@@ -469,12 +506,15 @@ async function handleVisionRequest(request) {
   if (camera.mode !== 'off') {
     try {
       const images = await captureForVisionRequest(request);
+      if (turnId !== currentTurnId) return;
       turnSocket.respondToVision(request.request_id, { images });
       return;
     } catch (error) {
       view.setStatus(cameraErrorMessage(error), 'error');
     }
   }
+  // Interrupted meanwhile: the socket now belongs to the next turn.
+  if (turnId !== currentTurnId) return;
 
   view.showVisionPrompt(
     `${request.message} ${request.reason || ''}`.trim()
@@ -670,8 +710,7 @@ function stopSession() {
   sessionActive = false;
   micPaused = false;
   if (voiceSamplesLeft) stopVoiceEnrollment();
-  abortActiveTurn();
-  interruptPlayback();
+  endReply();
   playback.stop(true);
   capture.stop();
   resetVad();
@@ -703,7 +742,7 @@ function processMicFrame(rawFrame, sampleRate) {
   const result = vad.processFrame(rawFrame, sampleRate, {
     sensitivity: view.sensitivitySlider.value,
     silenceMs: Number(view.silenceSlider.value),
-    isAISpeaking,
+    isAISpeaking: replyInProgress(),
     allowBargeIn: view.bargeInToggle.checked,
     blocked: gate.blocked
   });
@@ -717,7 +756,6 @@ function processMicFrame(rawFrame, sampleRate) {
   if (result.ignored) return;
 
   if (
-    result.bargeIn ||
     shouldAbortForSpeechStart({
       visualWaitCanBeInterrupted: gate.visualWaitCanBeInterrupted,
       speechStarted: result.speechStarted
@@ -725,6 +763,12 @@ function processMicFrame(rawFrame, sampleRate) {
   ) {
     abortActiveTurn();
     interruptPlayback();
+  }
+
+  // Checked on every frame, not only the first: a reply can also begin while
+  // someone is already speaking, and must wait for them too.
+  if (vad.state === 'speaking' && (result.speechStarted || !bargeIn.holding)) {
+    bargeIn.speechStarted(replyInProgress() && !pendingVision);
   }
 
   if (result.speechStarted) {
@@ -737,6 +781,7 @@ function processMicFrame(rawFrame, sampleRate) {
   if (result.prefetch && !voiceSamplesLeft) startProvisionalTurn(result.prefetch);
 
   if (result.utteranceReady && voiceSamplesLeft) {
+    bargeIn.nothingHeard();
     enrollVoiceSample(result.utteranceReady);
   } else if (result.utteranceReady) {
     if (!(result.prefetchValid && commitProvisionalTurn())) {
@@ -746,6 +791,7 @@ function processMicFrame(rawFrame, sampleRate) {
     cancelProvisionalTurn();
     // Too short to be speech (cough, click, echo tail): go back to listening
     // visibly instead of showing "listening to you" forever.
+    settleHold();
     showIdleStatus();
   }
 }
@@ -753,6 +799,7 @@ function processMicFrame(rawFrame, sampleRate) {
 function commitUtterance(force = false) {
   const wavBuffer = vad.commit(force);
   if (!wavBuffer) {
+    settleHold();
     if (sessionActive) {
       view.setStatus(
         'Phiên đang bật. Mời bạn nói.',
@@ -763,8 +810,10 @@ function commitUtterance(force = false) {
     return;
   }
 
-  if (voiceSamplesLeft) enrollVoiceSample(wavBuffer);
-  else sendTurnStreaming(wavBuffer);
+  if (voiceSamplesLeft) {
+    bargeIn.nothingHeard();
+    enrollVoiceSample(wavBuffer);
+  } else sendTurnStreaming(wavBuffer);
 }
 
 const VOICE_SAMPLES = 3;
@@ -810,8 +859,7 @@ async function toggleVoiceEnrollment() {
     view.setOwnerStatus('Hãy bật micro trước khi đăng ký giọng.', { error: true });
     return;
   }
-  abortActiveTurn();
-  interruptPlayback();
+  endReply();
   resetVad();
   voiceSamplesLeft = VOICE_SAMPLES;
   view.setVoiceEnrolling(true);
@@ -872,6 +920,11 @@ function sendTurnStreaming(wavBuffer) {
   const attachments = consumePendingAttachment();
   const supplementalText = view.messageInput.value.trim();
   if (supplementalText) view.messageInput.value = '';
+  const utterance = { wav: wavBuffer, text: supplementalText, attachments };
+  if (replyInProgress() || candidateUtterance) {
+    sendInterruption(utterance);
+    return;
+  }
   beginTurn({
     inputMode: 'audio',
     text: supplementalText || null,
@@ -880,6 +933,38 @@ function sendTurnStreaming(wavBuffer) {
     attachments,
     status: 'Đang nhận diện giọng nói...'
   });
+  unheardUtterance = utterance;
+}
+
+// Speech over DORA's reply travels on the candidate socket, so the reply can
+// still go on if it holds no words.
+function sendInterruption(utterance) {
+  cancelProvisionalTurn();
+  // The sentence before this one is still being recognized. Its answer could
+  // be lost to this one, so both are sent again as one utterance.
+  const earlier = candidateUtterance || unheardUtterance;
+  candidateUtterance = {
+    wav: earlier ? joinWav16k(earlier.wav, utterance.wav) : utterance.wav,
+    text: [earlier?.text, utterance.text].filter(Boolean).join('\n'),
+    attachments: [...(earlier?.attachments || []), ...utterance.attachments],
+    includesActiveTurn: Boolean(
+      unheardUtterance || candidateUtterance?.includesActiveTurn
+    ),
+    overReply: replyInProgress() || Boolean(candidateUtterance?.overReply)
+  };
+  bargeIn.speechStarted(replyInProgress());
+  turnSocket.startCandidate(
+    turnRequest({
+      inputMode: 'audio',
+      text: candidateUtterance.text || null,
+      audio: candidateUtterance.wav,
+      filename: 'vad.wav',
+      attachments: candidateUtterance.attachments,
+      history: historyIfInterrupted()
+    })
+  );
+  bargeIn.utteranceSent();
+  view.setStatus('Đang nhận diện giọng nói...', 'busy');
 }
 
 function sendTextTurn() {
@@ -915,8 +1000,7 @@ function beginTurn({
   status,
   initiative = null
 }) {
-  abortActiveTurn();
-  interruptPlayback();
+  endReply();
   showTurnInProgress(status);
   turnSocket.start(
     turnRequest({ inputMode, text, audio, filename, attachments, initiative })
@@ -929,37 +1013,54 @@ function beginTurn({
 // speaker goes on. Nothing on screen changes until the commit.
 
 function startProvisionalTurn(wavBuffer) {
-  if (isProcessingTurn || pendingVision || isAISpeaking) return;
+  if (pendingVision) return;
+  const onCandidate = replyInProgress();
+  // An earlier sentence is still being recognized: see sendInterruption().
+  if (candidateUtterance || (onCandidate && unheardUtterance)) return;
   const supplementalText = view.messageInput.value.trim();
-  provisionalTurn = { supplementalText };
-  turnSocket.start(
-    turnRequest({
-      inputMode: 'audio',
-      text: supplementalText || null,
-      audio: wavBuffer,
-      filename: 'vad.wav',
-      attachments: pendingAttachment ? [pendingAttachment] : [],
-      awaitCommit: true
-    })
-  );
+  const attachments = pendingAttachment ? [pendingAttachment] : [];
+  provisionalTurn = { supplementalText, attachments, wav: wavBuffer, onCandidate };
+  const request = turnRequest({
+    inputMode: 'audio',
+    text: supplementalText || null,
+    audio: wavBuffer,
+    filename: 'vad.wav',
+    attachments,
+    awaitCommit: true,
+    history: onCandidate ? historyIfInterrupted() : undefined
+  });
+  if (onCandidate) turnSocket.startCandidate(request);
+  else turnSocket.start(request);
 }
 
 function resetVad() {
   cancelProvisionalTurn();
   vad.reset();
+  settleHold();
 }
 
 function cancelProvisionalTurn() {
   if (!provisionalTurn) return;
+  const { onCandidate } = provisionalTurn;
   provisionalTurn = null;
-  turnSocket.abort();
+  if (onCandidate) turnSocket.abortCandidate();
+  else turnSocket.abort();
 }
 
 // True when the early turn was confirmed; false means send the turn again.
 function commitProvisionalTurn() {
   const turn = provisionalTurn;
   provisionalTurn = null;
-  if (!turn || !turnSocket.commit()) return false;
+  if (!turn) return false;
+  const committed = turn.onCandidate
+    ? turnSocket.commitCandidate()
+    : turnSocket.commit();
+  if (!committed) return false;
+  const utterance = {
+    wav: turn.wav,
+    text: turn.supplementalText,
+    attachments: turn.attachments
+  };
   consumePendingAttachment();
   if (
     turn.supplementalText &&
@@ -967,8 +1068,19 @@ function commitProvisionalTurn() {
   ) {
     view.messageInput.value = '';
   }
+  if (turn.onCandidate) {
+    candidateUtterance = {
+      ...utterance,
+      includesActiveTurn: false,
+      overReply: true
+    };
+    bargeIn.utteranceSent();
+    view.setStatus('Đang nhận diện giọng nói...', 'busy');
+    return true;
+  }
   interruptPlayback();
   showTurnInProgress('Đang nhận diện giọng nói...');
+  unheardUtterance = utterance;
   return true;
 }
 
@@ -980,6 +1092,9 @@ function showTurnInProgress(status) {
   currentAiBubble = null;
   currentTtsInitialized = false;
   currentTtsFinished = false;
+  currentTurnId++;
+  currentTurnRecorded = false;
+  unheardUtterance = null;
   isProcessingTurn = true;
   retryAllowed = true;
   face.turnSent();
@@ -996,13 +1111,14 @@ function turnRequest({
   filename = null,
   attachments,
   awaitCommit = false,
-  initiative = null
+  initiative = null,
+  history = conversation.history
 }) {
   const currentLiveContext = freshLiveVisualContext();
   return {
     inputMode,
     text,
-    history: conversation.history,
+    history,
     systemPrompt: prompts.requestPrompt,
     audio,
     filename,
@@ -1040,8 +1156,150 @@ function freshLiveVisualContext() {
   };
 }
 
+// --- Interrupting DORA ---------------------------------------------------
+
+function replyInProgress() {
+  return isProcessingTurn || isAISpeaking;
+}
+
+// Progress of a paused reply must not hide "Đang nghe bạn nói...".
+function setTurnStatus(text, type) {
+  if (!bargeIn.holding) view.setStatus(text, type);
+}
+
+// The words were heard but DORA stays silent: people talk to each other, or
+// only call her name again and again. The line stays, faded, without a reply.
+function leaveUnanswered() {
+  if (!currentAiBubble || currentStreamedText) return;
+  currentAiBubble.parentElement?.remove();
+  currentAiBubble = null;
+  currentUserBubble?.parentElement?.classList.add('unanswered');
+}
+
+function showNothingToAnswer(reason = null) {
+  if (reason === 'not_owner' && sessionActive) {
+    setTurnStatus('Đã bỏ qua: không phải giọng chủ nhân.', 'listening');
+  } else if (reason === 'not_addressed' && sessionActive) {
+    setTurnStatus('Mọi người đang nói với nhau, DORA im lặng.', 'listening');
+  } else if (sessionActive) {
+    setTurnStatus('Phiên đang bật. Mời bạn nói.', 'listening');
+  } else {
+    view.setStatus('Không nhận diện được lời nói.');
+  }
+  refreshSessionUI();
+}
+
+// Someone started to speak over DORA.
+function pauseReply() {
+  playback.pause();
+  if (isAISpeaking) view.setTtsState('Tạm dừng để nghe bạn nói');
+}
+
+// It held no words: the reply goes on from the same place.
+function resumeReply() {
+  playback.resumeFromPause().catch((error) => {
+    console.warn('Could not resume the paused reply:', error);
+  });
+  if (isAISpeaking) view.setTtsState('Đang phát giọng AI...');
+  if (vad.state !== 'speaking') showIdleStatus();
+}
+
+// The reply ends here, and history keeps what was heard of it. Harmless when
+// no reply is in progress.
+function dropReply() {
+  if (replyInProgress()) {
+    if (candidateUtterance?.includesActiveTurn) {
+      // Its words come back as part of the utterance that interrupts it.
+      currentAiBubble?.parentElement?.remove();
+      currentUserBubble?.parentElement?.remove();
+      currentAiBubble = null;
+    }
+    conversation.appendInterrupted(...interruptedTurn());
+    cancelReplyRender();
+    view.setMessageText(currentAiBubble, currentStreamedText || UNANSWERED_MARK);
+  }
+  abortActiveTurn();
+  interruptPlayback();
+}
+
+// The interruption is sent before the reply is dropped, yet its answer must
+// already know that the reply was cut and how far it got.
+function historyIfInterrupted() {
+  return replyInProgress()
+    ? conversation.interruptedHistory(...interruptedTurn())
+    : conversation.history;
+}
+
+function interruptedTurn() {
+  return [
+    candidateUtterance?.includesActiveTurn ? '' : currentUserTranscript,
+    heardPart({
+      text: currentStreamedText,
+      playedSeconds: playback.playedSeconds,
+      totalSeconds: playback.totalDuration,
+      audioComplete: currentTtsFinished
+    }),
+    { replaceLast: currentTurnRecorded }
+  ];
+}
+
+// The microphone produced nothing to send. A sentence sent before that may
+// still be waiting for its transcript.
+function settleHold() {
+  if (candidateUtterance) bargeIn.utteranceSent();
+  else bargeIn.nothingHeard();
+}
+
+// Words arrived over DORA's reply. False: they only asked for silence.
+function onInterruptionHeard(text) {
+  const { overReply } = candidateUtterance || {};
+  bargeIn.someoneSpoke();
+  candidateUtterance = null;
+  if (!overReply || !isStopRequest(text)) return true;
+  view.appendMessage('user', text);
+  onTTSFullyEnded();
+  return false;
+}
+
+// The server answered the interruption without a transcript, or not at all.
+function onInterruptionUndecided({ type, reason, message }) {
+  if (provisionalTurn?.onCandidate) {
+    // Not committed yet: the speaker goes on and the whole utterance is sent.
+    provisionalTurn = null;
+    return;
+  }
+  if (type === 'empty' && reason) {
+    // Someone did speak, but not to DORA: she stays silent.
+    bargeIn.someoneSpoke();
+    candidateUtterance = null;
+    face.emptied(reason);
+    showNothingToAnswer(reason);
+    return;
+  }
+  if (type === 'error') console.warn('Interruption failed:', message);
+  candidateUtterance = null;
+  // Still speaking: the next utterance decides.
+  if (vad.state !== 'speaking') {
+    bargeIn.nothingHeard();
+    if (vad.state !== 'speaking') showIdleStatus();
+  }
+}
+
+// Ends the reply and any interruption of it for another reason: a typed
+// message, the stop button, the end of the session.
+function endReply() {
+  cancelProvisionalTurn();
+  candidateUtterance = null;
+  turnSocket.abortCandidate();
+  bargeIn.cancel();
+  dropReply();
+}
+
+// -------------------------------------------------------------------------
+
 function abortActiveTurn() {
-  provisionalTurn = null;
+  if (!provisionalTurn?.onCandidate) provisionalTurn = null;
+  unheardUtterance = null;
   turnSocket.abort();
   face.turnEnded();
   isProcessingTurn = false;
@@ -1089,8 +1347,7 @@ function showIdleStatus(listeningText = 'Phiên đang bật. Mời bạn nói.')
 }
 
 function stopAudio() {
-  abortActiveTurn();
-  interruptPlayback();
+  endReply();
   onTTSFullyEnded();
 }
 
@@ -1127,7 +1384,16 @@ view.sensitivitySlider.addEventListener('input', () => {
   view.sensitivityValue.textContent = view.sensitivitySlider.value;
 });
 
-view.bargeInToggle.addEventListener('change', refreshSessionUI);
+const BARGE_IN_KEY = 'dora_barge_in';
+view.bargeInToggle.checked = localStorage.getItem(BARGE_IN_KEY) !== 'off';
+view.bargeInToggle.addEventListener('change', () => {
+  const enabled = view.bargeInToggle.checked;
+  localStorage.setItem(BARGE_IN_KEY, enabled ? 'on' : 'off');
+  // The microphone closes during a reply: whoever interrupts it now would
+  // never finish.
+  if (!enabled && bargeIn.holding) resetVad();
+  refreshSessionUI();
+});
 
 view.cameraReadyBtn.addEventListener('click', enableCameraReady);
 view.cameraLiveBtn.addEventListener('click', enableLiveVision);
@@ -1243,15 +1509,14 @@ view.pauseMicBtn.addEventListener('click', () => {
 });
 
 view.sendNowBtn.addEventListener('click', () => {
-  if (!sessionActive || isProcessingTurn) return;
+  if (!sessionActive || (isProcessingTurn && !bargeIn.holding)) return;
   commitUtterance(true);
 });
 
 view.stopAudioBtn.addEventListener('click', stopAudio);
 
 view.clearBtn.addEventListener('click', () => {
-  abortActiveTurn();
-  interruptPlayback();
+  endReply();
   conversation.clear();
   visualContext.clear();
   liveVisualContext = null;

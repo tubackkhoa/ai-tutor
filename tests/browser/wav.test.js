@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  joinWav16k,
   downsampleTo16k,
   encodeWav16k,
   mergeFloat32Chunks
@@ -37,3 +38,14 @@ test('merging chunks preserves order and length', () => {
   assert.deepEqual([...merged], [1, 2, 3]);
 });
 
+
+test('two recordings join into one valid WAV', () => {
+  const joined = joinWav16k(
+    encodeWav16k(new Float32Array([0.5, 0.5])),
+    encodeWav16k(new Float32Array([-1]))
+  );
+  assert.deepEqual(
+    new Uint8Array(joined),
+    new Uint8Array(encodeWav16k(new Float32Array([0.5, 0.5, -1])))
+  );
+});

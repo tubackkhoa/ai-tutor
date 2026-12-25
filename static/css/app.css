@@ -1998,3 +1998,8 @@ a {
     flex: 1 1 0;
   }
 }
+
+/* Heard, but not meant for DORA. */
+.message.unanswered {
+  opacity: 0.5;
+}
