@@ -13,6 +13,11 @@ from tutor.domain.name_call import detect_name_call
         "Dora ơi, Dora ơi",
         "DORA có đây không",
         "Chào DORA",
+        "Nora ơi",
+        "Ora ơi",
+        "Lo gia ơi",
+        "Nô na ơi",
+        "Đô già ơi",
     ],
 )
 def test_only_the_name(text: str) -> None:
@@ -27,6 +32,8 @@ def test_only_the_name(text: str) -> None:
         "DORA ơi, mấy giờ rồi?",
         "Kể chuyện đi DORA ơi",
         "DORA kể chuyện đi",
+        "Nora ơi mấy giờ rồi",
+        "Nó ra ơi mấy giờ rồi",
         "DORA ơi, bật bếp ga lên cho con",
     ],
 )
@@ -45,6 +52,11 @@ def test_the_name_with_a_request(text: str) -> None:
         "Đỗ ra ngoài",
         "đồ ra đây",
         "Con thích DORA",
+        "Nó ra ngoài chơi rồi",
+        "Bố già ơi",
+        "Bố ơi",
+        "Lo ra ngoài đi",
+        "Hoa ơi",
         "Bạn DORA hôm qua kể",
         "",
     ],
