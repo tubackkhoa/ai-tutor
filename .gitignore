@@ -19,4 +19,5 @@ data/identity/
 # Password hashes, the session key and each account's voice, face and memories.
 data/accounts.json*
 data/session.key*
+data/devices.json*
 data/profiles/

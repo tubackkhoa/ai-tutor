@@ -411,6 +411,15 @@ class Settings:
     def session_key_file(self) -> Path:
         return self.data_dir / "session.key"
 
+    @property
+    def trusted_devices_file(self) -> Path:
+        return self.data_dir / "devices.json"
+
+    @property
+    def face_login_active(self) -> bool:
+        """It opens accounts and compares samples, so it needs both."""
+        return self.face_login and self.auth_required and self.owner_recognition
+
     def profile_files(self, account_id: str) -> tuple[Path, Path]:
         """Owner samples and memory database of an account's private folder."""
         folder = self.profiles_dir / account_id

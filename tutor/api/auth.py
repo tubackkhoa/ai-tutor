@@ -4,10 +4,15 @@ import logging
 import math
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
-from tutor.api.access import SESSION_COOKIE, session_token
+from tutor.api.access import (
+    DEVICE_COOKIE,
+    SESSION_COOKIE,
+    cookie_value,
+    session_token,
+)
 from tutor.api.session import current_profile
 from tutor.application.access import (
     DEFAULT_PROFILE,
@@ -15,6 +20,7 @@ from tutor.application.access import (
     TooManyAttemptsError,
     WrongLoginError,
 )
+from tutor.application.face_login import DEVICE_DAYS, FaceLogin
 from tutor.contracts.auth import LoginRequest, SessionResponse
 
 router = APIRouter()
@@ -32,8 +38,16 @@ def login_page(request: Request) -> Response:
         return RedirectResponse("/", status_code=303)
     # A signed-in visitor also gets the page: its script checks the session. After
     # a link from another site the Strict cookie is missing on the first request.
-    return FileResponse(
-        settings.static_dir / "login" / "index.html",
+    folder = settings.static_dir / "login"
+    page = (folder / "index.html").read_text(encoding="utf-8")
+    face_login = _face_login(request)
+    if face_login is not None:
+        trusted = face_login.trusts(cookie_value(request.headers, DEVICE_COOKIE))
+        panel = (folder / "face" / "panel.html").read_text(encoding="utf-8")
+        panel = panel.replace("{{trusted}}", str(trusted).lower())
+        page = page.replace("</form>", f"</form>\n{panel}")
+    return HTMLResponse(
+        page,
         headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
     )
 
@@ -60,7 +74,7 @@ async def login(request: Request) -> Response:
         token = await access.login(
             payload.profile.strip().lower(),
             payload.password,
-            client=request.client.host if request.client else "",
+            client=client_address(request),
         )
     except TooManyAttemptsError as exc:
         logger.warning("Login refused: too many failed attempts")
@@ -75,10 +89,33 @@ async def login(request: Request) -> Response:
         ) from None
 
     response = Response(status_code=204)
-    response.set_cookie(
-        SESSION_COOKIE, token, max_age=access.session_seconds, **_cookie(request)
-    )
+    set_session(request, response, token)
+    face_login = _face_login(request)
+    if face_login is not None:
+        _remember_device(request, response, face_login, payload)
     return response
+
+
+def _remember_device(
+    request: Request, response: Response, face_login: FaceLogin, payload: LoginRequest
+) -> None:
+    """The box on the login page decides anew each time: unticked forgets."""
+    known = cookie_value(request.headers, DEVICE_COOKIE)
+    try:
+        if payload.trust_device:
+            token = face_login.trust(payload.profile.strip().lower(), known)
+        else:
+            token = face_login.forget(known)
+    except OSError as exc:
+        # The password was right, so this must not stop the login.
+        logger.error("Cannot store the trusted devices: %s", type(exc).__name__)
+        return
+    if token:
+        response.set_cookie(
+            DEVICE_COOKIE, token, max_age=DEVICE_DAYS * 86_400, **_cookie(request)
+        )
+    elif known:
+        response.delete_cookie(DEVICE_COOKIE, **_cookie(request))
 
 
 @router.post("/api/auth/logout", status_code=204)
@@ -101,12 +138,25 @@ async def me(request: Request) -> SessionResponse:
     return SessionResponse(
         profile=profile,
         display_name=account.name if account else DEFAULT_PROFILE,
-        face_login=request.app.state.settings.face_login,
+        face_login=_face_login(request) is not None,
     )
 
 
 def _access(request: Request) -> AccessControl | None:
     return request.app.state.access
+
+
+def _face_login(request: Request) -> FaceLogin | None:
+    return request.app.state.face_login
+
+
+def client_address(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def set_session(request: Request, response: Response, token: str) -> None:
+    seconds = request.app.state.access.session_seconds
+    response.set_cookie(SESSION_COOKIE, token, max_age=seconds, **_cookie(request))
 
 
 def _cookie(request: Request) -> dict[str, object]:

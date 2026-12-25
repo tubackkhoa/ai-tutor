@@ -17,6 +17,7 @@ from tutor.adapters.access.json_accounts import (
     load_or_create_session_key,
     make_private_dir,
 )
+from tutor.adapters.access.json_devices import JsonTrustedDeviceRepository
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
@@ -25,6 +26,7 @@ from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.api.access import AccessMiddleware
 from tutor.api.admin import router as admin_router
 from tutor.api.auth import router as auth_router
+from tutor.api.face_login import router as face_login_router
 from tutor.api.http import router as http_router
 from tutor.api.identity import router as identity_router
 from tutor.api.memory import router as memory_router
@@ -39,6 +41,7 @@ from tutor.application.access import (
 from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.canned_speech import CannedSpeech
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
+from tutor.application.face_login import FaceLogin
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
@@ -63,6 +66,7 @@ logger = logging.getLogger(__name__)
 
 # Static files of the test page, which a family build must not serve.
 TEST_ONLY_FILES = ("admin.html", "js/admin", "audio/sim")
+FACE_LOGIN_FILES = ("login/face",)
 
 
 def create_app(
@@ -178,6 +182,16 @@ def create_app(
     profiles = ProfileRegistry(build_profile)
     default = profiles.get(DEFAULT_PROFILE)
     access = _build_access(app_settings) if app_settings.auth_required else None
+    face_login = (
+        FaceLogin(
+            access,
+            JsonTrustedDeviceRepository(app_settings.trusted_devices_file),
+            lambda profile_id: profiles.get(profile_id).owner_identity,
+            app_providers.stt,
+        )
+        if access is not None and app_settings.face_login_active
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -211,6 +225,7 @@ def create_app(
     app.state.settings = app_settings
     app.state.providers = app_providers
     app.state.access = access
+    app.state.face_login = face_login
     app.state.profiles = profiles
     # The default profile, for tests and scripts. Routes use api.session.services.
     app.state.memory_manager = default.memory_manager
@@ -228,12 +243,15 @@ def create_app(
         "/static",
         _FreshStaticFiles(
             directory=app_settings.static_dir,
-            hidden=() if app_settings.test_controls else TEST_ONLY_FILES,
+            hidden=(() if app_settings.test_controls else TEST_ONLY_FILES)
+            + (() if face_login is not None else FACE_LOGIN_FILES),
         ),
         name="static",
     )
     app.include_router(http_router)
     app.include_router(auth_router)
+    if face_login is not None:
+        app.include_router(face_login_router)
     app.include_router(memory_router)
     app.include_router(identity_router)
     app.include_router(vision_router)

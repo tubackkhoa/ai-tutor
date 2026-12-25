@@ -11,6 +11,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from tutor.application.access import AccessControl
 
 SESSION_COOKIE = "dora_session"
+DEVICE_COOKIE = "dora_device"
 # Reachable without a session. Everything else is closed, including routes added
 # later, FastAPI's /docs and unknown paths.
 OPEN_PATHS = frozenset(
@@ -61,9 +62,13 @@ class AccessMiddleware:
 
 
 def session_token(headers: Headers) -> str | None:
+    return cookie_value(headers, SESSION_COOKIE)
+
+
+def cookie_value(headers: Headers, wanted: str) -> str | None:
     for part in headers.get("cookie", "").split(";"):
         name, _, value = part.strip().partition("=")
-        if name == SESSION_COOKIE:
+        if name == wanted:
             return value
     return None
 
