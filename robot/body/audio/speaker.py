@@ -8,18 +8,22 @@ from typing import Any
 
 import numpy as np
 
+from body.audio.echo import PlayedSound
 from body.errors import DeviceError
 
 # RMS of clear speech; louder counts as a fully open mouth.
 FULL_LEVEL_RMS = 0.18
 BLOCK_SECONDS = 0.01
+# How loud DORA goes on while somebody may be starting to speak.
+SOFT = 0.2
 
 
 class Speaker:
     """Plays the 16-bit mono sound of one reply at a time.
 
     The clock counts what the sound card has taken, silence included, so it runs
-    on between replies. ``fill`` is called on the sound card's thread.
+    on between replies; it stands still while a reply is held. ``fill`` is called on
+    the sound card's thread.
     """
 
     def __init__(self) -> None:
@@ -34,7 +38,11 @@ class Speaker:
         self._level = 0.0
         self._volume = 1.0
         self._total = 0
+        self._gain = 1.0
+        self._held = False
+        self.soft = False
         self.finished = True
+        self.played = PlayedSound()
 
     @property
     def volume(self) -> float:
@@ -68,6 +76,15 @@ class Speaker:
         with self._lock:
             self._waiting = self._waiting[:0]
             self._level = 0.0
+            self._held = False
+        self.soft = False
+
+    def hold(self) -> None:
+        """Fall silent in the middle of a word, to go on from there or be stopped."""
+        self._held = True
+
+    def go_on(self) -> None:
+        self._held = self.soft = False
 
     def close(self) -> None:
         stream, self._stream = self._stream, None
@@ -85,6 +102,15 @@ class Speaker:
     @property
     def total_seconds(self) -> float:
         return self._total / (self._rate or 1)
+
+    @property
+    def heard_seconds(self) -> float:
+        """How much of this reply has left the loudspeaker."""
+        with self._lock:
+            waiting = len(self._waiting) / (self._rate or 1)
+            since = (self._taken - self._last_sound) / (self._rate or 1)
+        late = max(0.0, self._latency - (0.0 if waiting else since))
+        return max(0.0, self.total_seconds - waiting - late)
 
     @property
     def is_playing(self) -> bool:
@@ -106,9 +132,21 @@ class Speaker:
         while self.is_playing:
             await asyncio.sleep(0.02)
 
-    def fill(self, output: np.ndarray) -> None:
-        """Next samples for the sound card, quiet where there are none."""
+    def fill(self, output: np.ndarray, at: float | None = None) -> None:
+        """Next samples for the sound card, quiet where there are none.
+
+        ``at`` is when the first of them will be heard, on the sound card's clock.
+        """
+        self._fill(output)
+        if at is not None:
+            self.played.write(output, at)
+
+    def _fill(self, output: np.ndarray) -> None:
         with self._lock:
+            if self._held and self._gain == 0.0:
+                output[:] = 0
+                self._level = 0.0
+                return
             count = min(len(output), len(self._waiting))
             output[:count] = self._waiting[:count]
             output[count:] = 0
@@ -119,12 +157,17 @@ class Speaker:
         # The mouth follows the voice, not the volume.
         loud = output[:count].astype(np.float32) / 32768
         self._level = float(np.sqrt(np.mean(loud * loud))) if count else 0.0
-        if self._volume < 1.0:
-            output[:] = (output * self._volume).astype(np.int16)
+        wanted = 0.0 if self._held else self._volume * (SOFT if self.soft else 1.0)
+        if self._gain != 1.0 or wanted != 1.0:
+            # Within this block, so that no change is heard as a click.
+            gains = np.linspace(self._gain, wanted, len(output), dtype=np.float32)
+            output[:] = (output * gains).astype(np.int16)
+            self._gain = wanted
 
     def _open(self, sample_rate: int) -> None:
         self._rate = sample_rate
         self._taken = self._last_sound = 0
+        self.played.restart(sample_rate)
         try:
             import sounddevice
 
@@ -134,7 +177,9 @@ class Speaker:
                 dtype="int16",
                 blocksize=int(sample_rate * BLOCK_SECONDS),
                 latency="low",
-                callback=lambda data, frames, when, status: self.fill(data[:, 0]),
+                callback=lambda data, frames, when, status: self.fill(
+                    data[:, 0], when.outputBufferDacTime
+                ),
             )
             stream.start()
         except Exception as exc:  # PortAudio is missing or refuses

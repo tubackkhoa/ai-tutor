@@ -2,6 +2,7 @@ import io
 import wave
 
 import numpy as np
+import pytest
 
 from body.audio.speaker import Speaker
 from body.audio.utterance import (
@@ -84,7 +85,8 @@ def test_the_speaker_plays_in_order_and_its_clock_knows_when() -> None:
     assert block[0] == 1 and block[-1] == 100 and speaker.clock() == 0.1
     speaker.volume = 0.5
     speaker.fill(block)
-    assert block[0] == 50 and block[49] == 75 and block[50] == 0
+    # The volume glides there within the block.
+    assert block[0] == 101 and block[49] == 112 and block[50] == 0
     assert not speaker.is_playing and speaker.total_seconds == 0.15
     speaker.push(np.full(100, 20_000, dtype="<i2").tobytes())
     speaker.fill(block)
@@ -94,3 +96,45 @@ def test_the_speaker_plays_in_order_and_its_clock_knows_when() -> None:
     assert speaker.level() == 0.0
     speaker.fill(block)
     assert not block.any()
+
+
+def test_over_dora_a_voice_must_be_clearer() -> None:
+    def over(cutter: UtteranceCutter, voices: list[float]) -> list[object]:
+        frame = np.full(512, 0.1, dtype=np.float32)
+        return [e for v in voices if (e := cutter.feed(frame, v, over_dora=True))]
+
+    cutter = UtteranceCutter()
+    quiet_room = cutter.noise_floor
+    assert over(cutter, [0.55] * 10 + [0.9, 0.9, 0.1, 0.1, 0.1, 0.9, 0.9]) == []
+    assert cutter.noise_floor == quiet_room
+    assert [type(e) for e in over(cutter, [0.1] * 6 + [0.9, 0.2, 0.9, 0.9, 0.9])] == [
+        Started
+    ]
+
+
+def test_a_held_reply_goes_on_where_it_stopped() -> None:
+    class Card(Speaker):
+        def _open(self, sample_rate: int) -> None:
+            self._rate = sample_rate
+
+    speaker = Card()
+    speaker.start(1000)
+    speaker.push(np.full(100, 1000, dtype="<i2").tobytes())
+    block = np.zeros(10, dtype=np.int16)
+    speaker.fill(block)
+    assert speaker.heard_seconds == pytest.approx(0.01)
+    speaker.hold()
+    speaker.fill(block)
+    # Fades out instead of clicking.
+    assert block[0] == 1000 and block[-1] == 0 and np.all(np.diff(block) <= 0)
+    stopped = speaker.clock()
+    speaker.fill(block)
+    assert not block.any() and speaker.clock() == stopped and speaker.is_playing
+    speaker.go_on()
+    speaker.fill(block)
+    speaker.soft = True
+    speaker.fill(block)
+    speaker.fill(block)
+    assert speaker.clock() > stopped and np.all(block == 200)
+    speaker.stop()
+    assert not speaker._held and not speaker.soft

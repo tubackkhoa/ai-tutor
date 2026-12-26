@@ -128,6 +128,8 @@ class Settings:
     owner_only: bool = True
     # In Live Vision, DORA may ask by herself why the owner laughs or cries.
     speak_first: bool = True
+    # Listen while DORA speaks, so that a voice can interrupt her.
+    voice_interrupt: bool = True
     # Whether other people may hear the owner's harmless ("open") memories.
     share_open_memories: bool = True
     owner_profile: Path = Path("data/identity/owner.json")
@@ -398,6 +400,9 @@ class Settings:
                 source.get("OWNER_RECOGNITION", "true"), "OWNER_RECOGNITION"
             ),
             owner_only=_normalize_bool(source.get("OWNER_ONLY", "true"), "OWNER_ONLY"),
+            voice_interrupt=_normalize_bool(
+                source.get("VOICE_INTERRUPT", "true"), "VOICE_INTERRUPT"
+            ),
             speak_first=_normalize_bool(
                 source.get("SPEAK_FIRST", "true"), "SPEAK_FIRST"
             ),

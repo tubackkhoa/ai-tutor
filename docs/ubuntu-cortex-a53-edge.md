@@ -19,7 +19,8 @@ since the browser was removed (2026-12-26).
 Local:
 
 - one Python process: face, microphone, loudspeaker, and FastAPI for the phone;
-- Silero VAD;
+- Silero VAD and echo cancelling (measure its time per 32 ms frame first; if it is more
+  than about 15 ms, set `VOICE_INTERRUPT=false`);
 - Whisper Tiny language identification and English Faster Whisper Base, only with
   `SPOKEN_LANGUAGES=en,vi` (the default is `vi`);
 - owner recognition: ReDimNet2-B3 voice, YuNet/SFace faces, loaded once enrolled;

@@ -5,6 +5,7 @@ import stat
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -12,8 +13,13 @@ from starlette.websockets import WebSocketDisconnect
 from body import phones as phones_module
 from body.phones import Phones, WrongCodeError
 from body.robot import Robot
-from body.talk import NO_REPLY
-from tests.body.fakes import FakeMicrophone, FakeSpeaker, LoudIsVoice
+from body.talk import FADED_S, NO_REPLY
+from tests.body.fakes import (
+    FakeMicrophone,
+    FakeSpeaker,
+    LoudIsVoice,
+    PerfectCanceller,
+)
 from tests.fakes import FakeProviders
 from tutor.config import Settings
 
@@ -21,7 +27,9 @@ from tutor.config import Settings
 class Home:
     """A robot with a fake sound card, and a paired phone."""
 
-    def __init__(self, tmp_path: Path, providers: FakeProviders, **env: str) -> None:
+    def __init__(
+        self, tmp_path: Path, providers: FakeProviders, echo=None, **env: str
+    ) -> None:
         self.providers = providers
         self.speaker = FakeSpeaker()
         self.microphone = FakeMicrophone()
@@ -39,6 +47,7 @@ class Home:
             speaker=self.speaker,
             microphone=self.microphone,
             load_voice_model=LoudIsVoice,
+            echo=echo,
         )
         self.client = TestClient(self.robot.app)
 
@@ -189,7 +198,7 @@ def test_the_robot_does_not_hear_itself(home: Home) -> None:
         phone = Phone(home, socket)
         phone.do("listen", on=True)
         phone.until(lambda state: state["microphone"])
-        home.speaker.hold = True
+        home.speaker.waits = True
         phone.do("say", text="Hát đi")
         phone.until(lambda state: state["speaking"])
         home.microphone.hear(2, 0.3)
@@ -199,6 +208,88 @@ def test_the_robot_does_not_hear_itself(home: Home) -> None:
         phone.do("hush")
         phone.until(lambda state: not state["speaking"])
         assert not home.speaker.is_playing or home.speaker._waiting.size == 0
+
+
+LONG_REPLY = ("Ngày xưa có một chú mèo ", "rất thích ngắm trăng trên mái nhà.")
+SECOND = b"\x00\x10" * 24_000
+
+
+@pytest.fixture
+def telling(tmp_path: Path):
+    """DORA is in the middle of a sentence of two seconds, one of them heard."""
+    providers = FakeProviders(deltas=LONG_REPLY)
+    providers.tts.chunks = (SECOND, SECOND)
+    home = Home(tmp_path, providers, echo=PerfectCanceller())
+    home.speaker.waits = True
+    with home.client:
+        home.pair()
+        with home.client.websocket_connect("/ws/control") as socket:
+            phone = Phone(home, socket)
+            phone.do("listen", on=True)
+            phone.until(lambda state: state["microphone"])
+            phone.do("say", text="Kể chuyện đi")
+            phone.until(lambda state: state["speaking"])
+            wait_until(lambda: home.speaker.finished and home.speaker._total == 48_000)
+            home.speaker.fill(np.zeros(24_000, dtype=np.int16))
+            yield phone
+
+
+def wait_until(wanted, seconds: float = 5.0) -> None:
+    end = time.monotonic() + seconds
+    while not wanted():
+        assert time.monotonic() < end, "never happened"
+        time.sleep(0.005)
+
+
+def interrupt(phone: Phone, words: str, *, goes_on: bool = True) -> None:
+    phone.home.providers.stt.transcript = words
+    phone.home.microphone.hear(0.35, 0.3)
+    wait_until(lambda: phone.home.speaker._held)
+    time.sleep(FADED_S + 0.02)
+    phone.home.microphone.hear(0.35, 0.3 if goes_on else 0.001)
+    phone.home.microphone.hear(1, 0.001)
+
+
+def test_words_over_dora_end_her_reply_and_are_answered(telling: Phone) -> None:
+    interrupt(telling, "Chú mèo tên là gì")
+    telling.until(lambda state: len(state["messages"]) >= 3)
+    telling.home.speaker.waits = False
+    telling.until(answered(4))
+    said = telling.said()
+    assert said[1][1].startswith("Ngày xưa") and said[1][1].endswith("(bị ngắt lời)")
+    assert "mái nhà" not in said[1][1]
+    assert said[2] == ("user", "Chú mèo tên là gì")
+    assert said[3][1] == "".join(LONG_REPLY)
+    asked = json.dumps(telling.home.providers.llm.messages, ensure_ascii=False)
+    assert "(bị ngắt lời)" in asked and "mái nhà" not in asked
+
+
+@pytest.mark.parametrize(
+    ("words", "goes_on"),
+    [("", True), ("có một chú mèo rất thích ngắm", True), ("Ừ hay đấy", False)],
+)
+def test_noise_echo_and_a_hm_only_make_her_pause(
+    telling: Phone, words: str, goes_on: bool
+) -> None:
+    speaker = telling.home.speaker
+    left = speaker._waiting.size
+    interrupt(telling, words, goes_on=goes_on)
+    wait_until(lambda: not speaker._held)
+    # Nothing was lost but the block in which she fell silent.
+    assert left - speaker._waiting.size <= 240 and telling.home.providers.stt.calls == 1
+    speaker.waits = False
+    telling.until(answered(2))
+    assert [who for who, _ in telling.said()] == ["user", "dora"]
+    assert telling.said()[1][1] == "".join(LONG_REPLY)
+
+
+@pytest.mark.parametrize("goes_on", [True, False])
+def test_a_plea_for_silence_is_not_answered(telling: Phone, goes_on: bool) -> None:
+    interrupt(telling, "Thôi, dừng lại đi", goes_on=goes_on)
+    telling.until(lambda state: len(state["messages"]) >= 3 and not state["speaking"])
+    time.sleep(0.1)
+    assert [who for who, _ in telling.said()] == ["user", "dora", "user"]
+    assert not telling.home.speaker.is_playing
 
 
 def test_a_reply_that_fails_is_told_aloud(tmp_path: Path) -> None:

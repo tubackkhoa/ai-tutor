@@ -99,15 +99,58 @@ only the HTTP and WebSocket messages, so it can become a repository of its own.
   reports its position minus the latency of the sound card.
 - **Hearing.** Silero VAD finds the voice. At a 0.35 s pause transcription starts
   provisionally; at 0.8 s of silence the turn is committed, otherwise dropped.
-- **Half duplex.** Nothing cancels the loudspeaker's echo, so the robot does not listen
-  while it speaks and 0.4 s after. Interrupting by voice needs echo cancellation (or a
-  microphone array that does it) and is the next big step for the body.
+- **Interrupting.** See [below](#interrupting-dora).
 - **No camera.** `Robot` turns `model_visual_requests` off; a turn that needs a picture
   ends with a spoken sentence saying there is no camera.
 
 Measured on a Mac, 2026-12-26: 17.9 ms between frames (median, 21 ms at most) at
 2048 x 1200; speech starts 0.7-1.0 s after the last word of a synthetic voice. Not
 measured: an ARM board, real speakers in a room.
+
+### Interrupting DORA
+
+`body/audio/echo.py` takes her voice out of the microphone in two steps:
+
+1. `EchoFilter`, a frequency-domain Kalman filter in numpy, subtracts what it has learned
+   of loudspeaker and room (about 20 dB). It leaves people unharmed, so this is the
+   sound that is transcribed.
+2. WebRTC's AEC3 (`pywebrtc-audio`) mutes the rest, and people with it. It is used only
+   to decide whether anybody speaks. Alone it missed 18 of 31 people when the
+   loudspeaker was 8 dB louder than they were, and doubled the word errors.
+
+Both need the sound played at the moment of each recorded frame. `PlayedSound` finds it
+by the sound card's own times and follows the drift between two devices.
+
+What happens then, in `body/talk.py`:
+
+- One frame that could be a voice makes DORA speak softly (20%) for 0.8 s, which makes
+  the next frames clearer. Four clear frames out of six hold her in the middle of the
+  word. They count only if more is left than her own voice usually leaves here.
+- The utterance becomes a second turn beside the held one. Its first `Transcript` ends
+  the held reply. Without words, from somebody who is not the owner, or after 6 s
+  without a decision, she goes on from the same sample.
+- Her echo ends when she falls silent and a person goes on speaking. An utterance that
+  does not is ignored unless it asks her to stop: it is an echo, or a "hm".
+- An interruption that only asks for silence ends the reply without a new one
+  (`body/interruption.py`).
+- History keeps only the part of a reply that was heard, marked as interrupted.
+- Until 3 s of her voice have been learned she does not listen while speaking.
+  `VOICE_INTERRUPT=false`, or a missing package, keeps it that way.
+
+Simulated, 2026-12-26: 31 Common Voice speakers in echoing rooms, a distorting
+loudspeaker, one sentence each, spoken over DORA:
+
+| Echo louder than the person by | Falls silent after (median / 80%) | Missed | Word errors (alone: 15%) |
+|---|---|---|---|
+| 0 dB | 0.19 / 0.23 s | 0 | 17% |
+| 8 dB | 0.20 / 0.25 s | 1 | 20% |
+| 14 dB | 0.22 / 0.38 s | 1 | 29% |
+
+Speaking alone for 23 minutes she paused by mistake 4 times, all in one loud run within
+its first 10 s; with a badly distorting loudspeaker, 7 times in 8 minutes. The owner's
+voice is recognized almost as well as alone (84% against 87% at 8 dB). Both steps cost
+under 2 ms for each 32 ms of sound on a Mac. Not measured: a real room, real
+loudspeakers, a Cortex-A53, where this may be too slow.
 
 ## The Phone
 
@@ -334,8 +377,8 @@ a voice transcript is worth answering; a rejected voice turn ends with
   (32 of 40 still answered); that needs speaker or direction detection.
 - No server-side denoiser: GTCRN before STT raised Gipformer WER on every
   noisy condition (household 5 dB 8.9% -> 10.5%, babble 10 dB 9.5% -> 12.6%)
-  and did not help clean speech. The robot's own
-  microphone is not processed at all.
+  and did not help clean speech. The robot
+  removes only DORA's own voice.
 
 ## DeepSeek Boundary
 

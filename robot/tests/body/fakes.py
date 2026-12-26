@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from body.audio.echo import Heard
 from body.audio.speaker import Speaker
 
 
@@ -11,7 +12,7 @@ class FakeSpeaker(Speaker):
     def __init__(self) -> None:
         super().__init__()
         self.heard = 0
-        self.hold = False
+        self.waits = False
 
     def _open(self, sample_rate: int) -> None:
         self._rate = sample_rate
@@ -21,7 +22,7 @@ class FakeSpeaker(Speaker):
         import asyncio
 
         while self.is_playing:
-            if not self.hold:
+            if not self.waits:
                 block = np.zeros(240, dtype=np.int16)
                 self.fill(block)
                 self.heard += 240
@@ -43,7 +44,7 @@ class FakeMicrophone:
     def hear(self, seconds: float, level: float) -> None:
         for _ in range(round(seconds / 0.032)):
             if self.on_frame is not None:
-                self.on_frame(np.full(512, level, dtype=np.float32))
+                self.on_frame(np.full(512, level, dtype=np.float32), 0.0)
 
 
 class LoudIsVoice:
@@ -52,3 +53,10 @@ class LoudIsVoice:
 
     def reset(self) -> None:
         pass
+
+
+class PerfectCanceller:
+    is_ready = True
+
+    def clean(self, frame: np.ndarray, at: float) -> Heard:
+        return Heard(frame, frame, True)

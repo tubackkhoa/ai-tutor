@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import tempfile
 from collections import deque
 from collections.abc import AsyncIterator, Callable
@@ -22,6 +23,7 @@ from body.api import (
     page_route,
     router,
 )
+from body.audio.echo import EchoCanceller
 from body.audio.microphone import Microphone
 from body.audio.speaker import Speaker
 from body.audio.voice_model import VoiceModel
@@ -29,12 +31,14 @@ from body.face.director import Director
 from body.face.pose import ExpressionLibrary, Face
 from body.phones import Phones
 from body.state import RobotState
-from body.talk import Ear, Talk, VoiceLikeness
+from body.talk import Canceller, Ear, Talk, VoiceLikeness
 from tutor.application.scene import read_levels
 from tutor.config import PROJECT_ROOT, Settings
 from tutor.main import create_app
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.providers import ProviderSet
+
+logger = logging.getLogger(__name__)
 
 MOBILE_DIR = PROJECT_ROOT / "mobile"
 
@@ -50,6 +54,7 @@ class Robot:
         speaker: Speaker | None = None,
         microphone: Ear | None = None,
         load_voice_model: Callable[[], VoiceLikeness] = VoiceModel,
+        echo: Canceller | None = None,
     ) -> None:
         # Without a camera the model must not ask for a picture.
         settings = replace(settings or Settings.from_env(), model_visual_requests=False)
@@ -58,6 +63,8 @@ class Robot:
         self._audio = self.app.state.providers.audio
         self.library = ExpressionLibrary.load()
         self.speaker = speaker or Speaker()
+        if echo is None and settings.voice_interrupt:
+            echo = _echo_canceller(self.speaker)
         self.state = RobotState()
         self.phones = Phones(settings.data_dir / "robot" / "phones.json")
         self.ready = False
@@ -76,6 +83,7 @@ class Robot:
             speaker=self.speaker,
             microphone=microphone or Microphone(),
             load_voice_model=load_voice_model,
+            echo=echo,
             face=self._face_orders.append,
             state=self.state,
             enroll=self._enroll,
@@ -223,3 +231,13 @@ class Robot:
         # The event loop alone would let a running task be collected.
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+
+def _echo_canceller(speaker: Speaker) -> Canceller | None:
+    try:
+        return EchoCanceller(speaker.played)
+    except ImportError:
+        logger.warning(
+            "No echo canceller (pywebrtc-audio): the robot cannot be interrupted."
+        )
+        return None

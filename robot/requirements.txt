@@ -16,6 +16,8 @@ langgraph>=1.3,<2
 pygame-ce>=2.5.5,<3
 # Microphone and loudspeaker. On Linux: apt install libportaudio2.
 sounddevice>=0.5,<1
+# WebRTC's echo canceller, to hear people while DORA speaks.
+pywebrtc-audio>=0.2,<0.3
 # Voice detection, the Chotu voice and speaker recognition.
 onnxruntime>=1.20
 # Draws the face; also owner face recognition (YuNet + SFace).

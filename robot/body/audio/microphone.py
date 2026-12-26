@@ -18,8 +18,11 @@ class Microphone:
     def __init__(self) -> None:
         self._stream: Any = None
 
-    def open(self, on_frame: Callable[[np.ndarray], None]) -> None:
-        """``on_frame`` gets float samples on the sound card's thread."""
+    def open(self, on_frame: Callable[[np.ndarray, float], None]) -> None:
+        """``on_frame`` gets float samples and when the first of them was heard.
+
+        It runs on the sound card's thread.
+        """
         self.close()
         try:
             import sounddevice
@@ -29,7 +32,10 @@ class Microphone:
                 channels=1,
                 dtype="float32",
                 blocksize=FRAME_SAMPLES,
-                callback=lambda data, frames, when, status: on_frame(data[:, 0].copy()),
+                latency="low",
+                callback=lambda data, frames, when, status: on_frame(
+                    data[:, 0].copy(), when.inputBufferAdcTime
+                ),
             )
             stream.start()
         except Exception as exc:  # PortAudio is missing or refuses

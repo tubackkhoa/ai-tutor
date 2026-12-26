@@ -143,7 +143,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Without pairing every route but the page itself is refused, WebSockets included;
   a wrong code is counted, and forgetting phones ends their open connections.
 - The microphone opens only on an order, and closes at once.
-- Nothing said while the robot speaks becomes a turn.
+- Without a ready echo canceller nothing said while the robot speaks becomes a turn.
+- Words over DORA end her reply; a noise, her echo and a "hm" only pause it, and the
+  reply goes on where it stopped. A plea for silence gets no answer.
+- History holds only what was heard.
 - Lips, subtitle and faces follow the sound played, not the sound queued.
 
 ### History And Configuration

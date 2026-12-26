@@ -50,13 +50,18 @@ Missing speech models are also downloaded at the first start
 | `F`, `Esc` | full screen, leave it |
 | `Cmd+Q`, `Ctrl+Q` | quit |
 
+Speak over DORA to interrupt her: she lowers her voice, then stops and listens. "Thôi"
+or "dừng lại" just stops her. After a noise or a short "ừ" she goes on where she was.
+
 On the phone: microphone, stop, volume, typed messages, faces, the owner's voice
 samples, memories (add, edit, delete), and paired phones.
 
 ## Known Limits
 
-- DORA does not listen while she speaks: nothing removes her own voice from the
-  microphone yet. Use Stop or `Space` to interrupt her.
+- Interrupting DORA by voice works from her fourth second of speech on: until then she
+  is learning how her own voice sounds in the room. It has been tested in simulated
+  rooms only. If she keeps interrupting herself, turn the volume down or set
+  `VOICE_INTERRUPT=false`.
 - There is no camera yet. Asked to look at something, she says so.
 - After changing headphones or loudspeakers, restart the program.
 - The phone talks to the robot over plain HTTP, so use a Wi-Fi network you trust.

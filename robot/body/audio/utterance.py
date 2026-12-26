@@ -15,12 +15,20 @@ VOICE_STARTS = 0.5
 VOICE_GOES_ON = 0.35
 # Background kept before the first word; the noise measurement needs it too.
 PRE_ROLL_S = 0.4
+# Over DORA a voice is noticed later, sometimes only at its second or third word.
+PRE_ROLL_OVER_DORA_S = 0.9
 MIN_START_S = 0.09
 MIN_VOICED_S = 0.25
 # After this much silence the words so far are worth understanding already.
 PAUSE_S = 0.35
 END_SILENCE_S = 0.8
 MAX_UTTERANCE_S = 45.0
+# While DORA speaks, some of her voice may be left. One frame like this could be a
+# person; so many of the last ones are.
+MAYBE_VOICE = 0.5
+CLEAR_VOICE = 0.7
+CLEAR_FRAMES = 4
+CLEAR_OUT_OF = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,11 +77,15 @@ class UtteranceCutter:
         self._voiced_s = 0.0
         self._silence_s = 0.0
         self._paused = False
+        self._recent: deque[float] = deque(maxlen=CLEAR_OUT_OF)
 
-    def feed(self, frame: np.ndarray, voice: float) -> UtteranceEvent | None:
+    def feed(
+        self, frame: np.ndarray, voice: float, *, over_dora: bool = False
+    ) -> UtteranceEvent | None:
+        """``over_dora``: she is speaking too, so a voice may be her own."""
         seconds = len(frame) / SAMPLE_RATE
         if not self.speaking:
-            return self._wait_for_voice(frame, voice, seconds)
+            return self._wait_for_voice(frame, voice, seconds, over_dora)
         self._chunks.append(frame)
         self._length_s += seconds
         if voice >= VOICE_GOES_ON:
@@ -96,20 +108,29 @@ class UtteranceCutter:
         return None
 
     def _wait_for_voice(
-        self, frame: np.ndarray, voice: float, seconds: float
+        self, frame: np.ndarray, voice: float, seconds: float, over_dora: bool
     ) -> Started | None:
         self._before.append(frame)
+        self._recent.append(voice)
         if voice >= VOICE_STARTS:
             self._voiced_s += seconds
         else:
             self._voiced_s = 0.0
+        if voice < VOICE_STARTS and not over_dora:
             self.noise_floor = self.noise_floor * 0.97 + rms(frame) * 0.03
-        kept = math.ceil((PRE_ROLL_S + self._voiced_s) / seconds)
+        before_s = PRE_ROLL_OVER_DORA_S if over_dora else PRE_ROLL_S
+        kept = math.ceil((before_s + self._voiced_s) / seconds)
         while len(self._before) > kept:
             self._before.popleft()
-        if self._voiced_s < MIN_START_S:
+        if over_dora:
+            clear = sum(likely >= CLEAR_VOICE for likely in self._recent)
+            if clear < CLEAR_FRAMES:
+                return None
+            self._voiced_s = clear * seconds
+        elif self._voiced_s < MIN_START_S:
             return None
         self.speaking = True
+        self._recent.clear()
         self._chunks = list(self._before)
         self._length_s = len(self._chunks) * seconds
         self._before.clear()
