@@ -2,6 +2,7 @@
 // connection checks and the full-screen presentation.
 import { DoraFace } from './dora_face.js';
 import { FaceDirector } from './face_director.js';
+import { onCornerHold } from './hold.js';
 
 const LIBRARY_URL = '/static/data/expressions.json';
 const LIBRARY_RETRY_MS = 3000;
@@ -11,7 +12,7 @@ const CONNECTED_CHECK_MS = 20000;
 const DISCONNECTED_CHECK_MS = 3000;
 const CHECK_TIMEOUT_MS = 4000;
 
-export function createFace({ playback, camera }) {
+export function createFace({ playback, camera, gate = null }) {
   const stage = document.querySelector('#faceStage');
   const canvas = document.querySelector('#faceCanvas');
   const subtitle = document.querySelector('#faceSubtitle');
@@ -21,7 +22,7 @@ export function createFace({ playback, camera }) {
     hardToHear: document.querySelector('#faceSignNoise')
   };
   const connection = new ConnectionCheck((down) => director.setServerDown(down));
-  const presentation = new Presentation(stage, document.querySelector('#presentBtn'));
+  const presentation = new Presentation(stage, document.querySelector('#presentBtn'), gate);
   const director = new FaceDirector({
     playback,
     cameraIsLive: () =>
@@ -163,19 +164,42 @@ async function serverAnswers() {
 
 /** Only the stage fills the screen: the face, one line of words, the signs. */
 class Presentation {
-  constructor(stage, button) {
+  constructor(stage, button, gate) {
+    this.gate = gate;
     this.stage = stage;
     this.button = button;
     this.filling = false;
     this.hintUntil = 0;
     button.addEventListener('click', () => this.enter());
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.filling) this.leave();
+      if (event.key === 'Escape' && this.filling && !this._kept()) this.leave();
+    });
+    // The way for grown-ups while only the face is shown.
+    onCornerHold(stage, async () => {
+      if (!this._shown() || !(await this.gate?.open())) return;
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      this.leave();
     });
     // Without real full screen (iPhone) there is no Esc and no system gesture.
     stage.addEventListener('click', () => {
-      if (this.filling) this.leave();
+      if (!this.filling) return;
+      if (this._kept()) this._hint();
+      else this.leave();
     });
+  }
+
+  _shown() {
+    return this.filling || document.fullscreenElement === this.stage;
+  }
+
+  // With a PIN set, a tap does not bring a child to the buttons. Real full screen
+  // always has the browser's own way out.
+  _kept() {
+    return Boolean(this.gate?.pinSet);
+  }
+
+  _hint() {
+    this.hintUntil = performance.now() + 2500;
   }
 
   async enter() {
@@ -194,7 +218,10 @@ class Presentation {
   }
 
   hint() {
-    return performance.now() < this.hintUntil ? 'Chạm vào màn hình để thoát' : '';
+    if (performance.now() >= this.hintUntil) return '';
+    return this._kept()
+      ? 'Người lớn giữ góc trên bên trái 5 giây để thoát'
+      : 'Chạm vào màn hình để thoát';
   }
 
   _fill(on) {

@@ -12,6 +12,7 @@ from tutor.application.access import AccessControl
 
 SESSION_COOKIE = "dora_session"
 DEVICE_COOKIE = "dora_device"
+GROWN_UP_COOKIE = "dora_grown_up"
 # Reachable without a session. Everything else is closed, including routes added
 # later, FastAPI's /docs and unknown paths.
 OPEN_PATHS = frozenset(

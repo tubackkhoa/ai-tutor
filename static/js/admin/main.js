@@ -10,6 +10,8 @@ import { TurnLog } from './turn_log.js';
 import { healthCluster, logCluster, turnTakingCluster } from './turns.js';
 
 const REFRESH_MS = 5000;
+// The grown-ups' PIN is needed again; the conversation page asks for it.
+const LOCKED = 423;
 
 const session = await openSession({ logoutButton: $('logoutBtn') });
 const status = await readStatus();
@@ -38,10 +40,19 @@ showConnection();
 setInterval(() => !document.hidden && refreshLog(), REFRESH_MS);
 refreshLog();
 
+function leaveLocked() {
+  // Usually a window of its own, next to a conversation page that is still open.
+  window.close();
+  window.location.replace('/');
+  // The rest of the page must not start or go on.
+  return new Promise(() => {});
+}
+
 async function readStatus() {
   try {
     const response = await fetch('/api/admin/status');
     if (response.ok) return await response.json();
+    if (response.status === LOCKED) return leaveLocked();
   } catch {
     // The log below reports a server that does not answer.
   }
@@ -53,6 +64,7 @@ async function refreshLog() {
   const say = reporter($('serverStatus'));
   try {
     const response = await fetch('/api/admin/turns');
+    if (response.status === LOCKED) return leaveLocked();
     if (!response.ok) throw new Error();
     log.replace((await response.json()).items);
     say('');

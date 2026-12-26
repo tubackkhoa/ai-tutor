@@ -5,8 +5,9 @@ import base64
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from tutor.api.grown_up import grown_up_only
 from tutor.api.session import services
 from tutor.application.owner_identity import OwnerIdentity
 from tutor.application.scene import read_levels
@@ -14,6 +15,8 @@ from tutor.contracts.identity import FaceEnrollRequest, IdentityStatusResponse
 from tutor.ports.errors import ProviderUnavailableError
 
 router = APIRouter(prefix="/api/identity")
+# Reading how many samples there are stays open; changing whom DORA knows does not.
+_LOCKED = [Depends(grown_up_only)]
 
 MAX_VOICE_BYTES = 2_000_000
 
@@ -23,7 +26,7 @@ async def identity_status(request: Request) -> IdentityStatusResponse:
     return _status(request)
 
 
-@router.post("/voice", response_model=IdentityStatusResponse)
+@router.post("/voice", response_model=IdentityStatusResponse, dependencies=_LOCKED)
 async def enroll_voice(request: Request) -> IdentityStatusResponse:
     """Body: one WAV utterance of the owner. Only its embedding is kept."""
     body = bytearray()
@@ -44,7 +47,7 @@ async def enroll_voice(request: Request) -> IdentityStatusResponse:
     return _status(request)
 
 
-@router.post("/face", response_model=IdentityStatusResponse)
+@router.post("/face", response_model=IdentityStatusResponse, dependencies=_LOCKED)
 async def enroll_face(
     payload: FaceEnrollRequest, request: Request
 ) -> IdentityStatusResponse:
@@ -54,7 +57,7 @@ async def enroll_face(
     return _status(request)
 
 
-@router.delete("", status_code=204)
+@router.delete("", status_code=204, dependencies=_LOCKED)
 async def forget_owner(request: Request) -> None:
     await asyncio.to_thread(_identity(request).forget)
 

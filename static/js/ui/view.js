@@ -63,6 +63,11 @@ export class TutorView {
     this.ownerStatus = query('#ownerStatus');
     this.ageGroupSelect = query('#ageGroupSelect');
     this.ageGroupNote = query('#ageGroupNote');
+    this.pinState = query('#pinState');
+    this.pinUnlockBtn = query('#pinUnlockBtn');
+    this.pinLockBtn = query('#pinLockBtn');
+    this.pinSetBtn = query('#pinSetBtn');
+    this.pinRemoveBtn = query('#pinRemoveBtn');
     this.liveVisionInterval = query('#liveVisionInterval');
     this.imageUploadInput = query('#imageUploadInput');
     this.pendingImageWrap = query('#pendingImageWrap');
@@ -87,9 +92,27 @@ export class TutorView {
     this.statusDot.classList.add(statusClass);
   }
 
+  // state null: the server did not say.
+  setPinState(state, { error = '' } = {}) {
+    const { pinSet = false, locked = true } = state || {};
+    this.pinState.textContent =
+      error ||
+      (!pinSet
+        ? 'Chưa đặt. Ai mở trang cũng đổi được cài đặt.'
+        : locked
+          ? 'Đang khóa. Cần mã để đổi cài đặt, mẫu nhận diện và ký ức.'
+          : 'Đang mở, tự khóa lại sau 15 phút.');
+    this.pinState.classList.toggle('error', Boolean(error));
+    this.pinUnlockBtn.hidden = !(pinSet && locked);
+    this.pinLockBtn.hidden = !pinSet || locked;
+    this.pinRemoveBtn.hidden = !pinSet || locked;
+    this.pinSetBtn.hidden = !state || (pinSet && locked);
+    this.pinSetBtn.textContent = pinSet ? 'ĐỔI MÃ' : 'ĐẶT MÃ';
+  }
+
   // group null: unknown, so nothing can be chosen until the page reloads.
-  setAgeGroup(group, { saved = false, error = '' } = {}) {
-    this.ageGroupSelect.disabled = group === null;
+  setAgeGroup(group, { saved = false, error = '', locked = false } = {}) {
+    this.ageGroupSelect.disabled = locked || group === null;
     if (group !== null) this.ageGroupSelect.value = group;
     const note = AGE_GROUP_NOTES[group] || '';
     this.ageGroupNote.textContent =

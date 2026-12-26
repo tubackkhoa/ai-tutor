@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
+from tutor.application.grown_up import GrownUpLock
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
@@ -21,6 +22,7 @@ class ProfileServices:
     profile_id: str
     owner_identity: OwnerIdentity | None
     preferences: ProfilePreferences
+    grown_up: GrownUpLock
     scene: SceneTracker
     memory_manager: MemoryManager
     memory_consolidator: MemoryConsolidator

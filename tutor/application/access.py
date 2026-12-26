@@ -206,6 +206,13 @@ class AccessControl:
 
     async def login(self, profile_id: str, password: str, *, client: str) -> str:
         """A session token. Unknown profiles cost the same time as wrong passwords."""
+        return self.open_session(
+            await self.check_password(profile_id, password, client=client)
+        )
+
+    async def check_password(
+        self, profile_id: str, password: str, *, client: str
+    ) -> Account:
         key = (client, profile_id)
         self._limiter.admit(key)
         account = self.account(profile_id)
@@ -218,7 +225,7 @@ class AccessControl:
         if account is None or not matches:
             raise WrongLoginError
         self._limiter.forgive(key)
-        return self.open_session(account)
+        return account
 
     def open_session(self, account: Account) -> str:
         """Only for someone who has just proven to be this person."""

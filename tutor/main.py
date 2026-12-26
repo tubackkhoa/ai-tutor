@@ -24,11 +24,13 @@ from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.onnx_speaker import OnnxVoiceEmbedder
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.adapters.settings.json_pin import JsonPinRepository
 from tutor.adapters.settings.json_preferences import JsonPreferencesRepository
 from tutor.api.access import AccessMiddleware
 from tutor.api.admin import router as admin_router
 from tutor.api.auth import router as auth_router
 from tutor.api.face_login import router as face_login_router
+from tutor.api.grown_up import router as grown_up_router
 from tutor.api.http import router as http_router
 from tutor.api.identity import router as identity_router
 from tutor.api.memory import router as memory_router
@@ -45,6 +47,7 @@ from tutor.application.behavior_orchestrator import BehaviorOrchestrator
 from tutor.application.canned_speech import CannedSpeech
 from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.face_login import FaceLogin
+from tutor.application.grown_up import GrownUpLock
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
@@ -210,6 +213,9 @@ def create_app(
             profile_id=profile_id,
             owner_identity=owner_identity,
             preferences=preferences,
+            grown_up=GrownUpLock(
+                JsonPinRepository(owner_file.with_name("grown_up.json"))
+            ),
             scene=scene,
             memory_manager=memory_manager,
             memory_consolidator=memory_consolidator,
@@ -293,6 +299,7 @@ def create_app(
     app.include_router(memory_router)
     app.include_router(identity_router)
     app.include_router(preferences_router)
+    app.include_router(grown_up_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
     app.include_router(admin_router)

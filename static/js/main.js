@@ -9,6 +9,9 @@ import {
   attachmentDataUrl,
   imageFileToAttachment
 } from './camera/upload.js';
+import { GrownUpClient } from './grown_up/client.js';
+import { PinDialog } from './grown_up/dialog.js';
+import { GrownUpGate } from './grown_up/gate.js';
 import { IdentityClient } from './identity/client.js';
 import { MemoryClient } from './memory/client.js';
 import { openSession } from './state/session.js';
@@ -112,7 +115,16 @@ const camera = new CameraManager({
   }
 });
 
-export const face = createFace({ playback, camera });
+const grownUps = new GrownUpClient();
+const pinDialog = new PinDialog({ client: grownUps });
+const gate = new GrownUpGate({
+  client: grownUps,
+  ask: (mode, status) => pinDialog.ask(mode, status),
+  onChange: showLock,
+  onError: (error) => view.setPinState(null, { error: error.message })
+});
+
+export const face = createFace({ playback, camera, gate });
 
 const testLink = openTestLink({
   enabled: session.testControls,
@@ -1564,12 +1576,61 @@ view.enrollFaceBtn.addEventListener('click', enrollFaceSample);
 view.forgetOwnerBtn.addEventListener('click', forgetOwner);
 loadOwnerSamples();
 
+// Everything a child should not change. The server refuses it as well, except the
+// system prompt, which only this browser knows.
+for (const element of [
+  view.togglePromptBtn,
+  view.memoryBtn,
+  view.enrollVoiceBtn,
+  view.enrollFaceBtn,
+  view.forgetOwnerBtn,
+  document.getElementById('adminLink')
+]) {
+  gate.guard(element);
+}
+
+function showLock({ status, locked, pinSet }) {
+  if (status) view.setPinState({ locked, pinSet });
+  view.ageGroupSelect.disabled = locked || !preferencesLoaded;
+  if (!locked) return;
+  view.promptPanel.classList.remove('open');
+  view.memoryPanel.classList.remove('open');
+  view.memoryList.textContent = '';
+  if (voiceSamplesLeft) stopVoiceEnrollment('Đã khóa lại nên dừng đăng ký giọng.');
+}
+
+function pinAction(action) {
+  return async () => {
+    try {
+      await action();
+    } catch (error) {
+      await gate.refresh();
+      view.setPinState({ locked: gate.locked, pinSet: gate.pinSet }, { error: error.message });
+    }
+  };
+}
+
+view.pinUnlockBtn.addEventListener('click', pinAction(() => gate.open()));
+view.pinLockBtn.addEventListener('click', pinAction(() => gate.lock()));
+view.pinSetBtn.addEventListener('click', pinAction(() => gate.choose()));
+view.pinRemoveBtn.addEventListener(
+  'click',
+  pinAction(async () => {
+    if (!(await gate.open())) return;
+    if (window.confirm('Bỏ mã PIN? Ai mở trang cũng đổi được cài đặt và xem ký ức.')) {
+      await gate.remove();
+    }
+  })
+);
+
 let savedAgeGroup = view.ageGroupSelect.value;
+let preferencesLoaded = false;
 
 async function loadPreferences() {
   try {
     savedAgeGroup = (await preferencesClient.load()).age_group;
-    view.setAgeGroup(savedAgeGroup);
+    preferencesLoaded = true;
+    view.setAgeGroup(savedAgeGroup, { locked: gate.locked });
   } catch (error) {
     view.setAgeGroup(null, { error: error.message });
   }
@@ -1582,10 +1643,13 @@ view.ageGroupSelect.addEventListener('change', async () => {
     savedAgeGroup = (await preferencesClient.save({ age_group: chosen })).age_group;
     view.setAgeGroup(savedAgeGroup, { saved: true });
   } catch (error) {
-    view.setAgeGroup(savedAgeGroup, { error: error.message });
+    // It may just have locked itself again.
+    await gate.refresh();
+    view.setAgeGroup(savedAgeGroup, { error: error.message, locked: gate.locked });
   }
 });
 loadPreferences();
+gate.refresh();
 
 view.memoryBtn.addEventListener('click', async () => {
   view.memoryPanel.classList.toggle('open');

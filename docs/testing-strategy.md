@@ -249,6 +249,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Pause/resume and session teardown release media tracks and nodes.
 - The session closes after a goodbye was heard, after 5 idle minutes, and after 60 s
   with nobody in Live Vision; not when someone talks, types or stops the goodbye.
+- With a PIN set, every route that changes a profile answers 423 until this browser
+  gave the PIN; it locks again after 15 minutes, a logout or a restart.
 - The age group is per account, survives a restart, and cannot be changed by words.
 
 ## Test Design

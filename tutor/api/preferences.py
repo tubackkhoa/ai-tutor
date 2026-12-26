@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from tutor.api.grown_up import grown_up_only
 from tutor.api.session import services
 from tutor.contracts.preferences import PreferencesPayload
 
@@ -19,7 +20,9 @@ async def read_preferences(request: Request) -> PreferencesPayload:
     return PreferencesPayload(age_group=age_group)
 
 
-@router.put("", response_model=PreferencesPayload)
+@router.put(
+    "", response_model=PreferencesPayload, dependencies=[Depends(grown_up_only)]
+)
 async def save_preferences(
     payload: PreferencesPayload, request: Request
 ) -> PreferencesPayload:

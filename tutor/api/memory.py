@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from tutor.api.grown_up import grown_up_only
 from tutor.api.session import services
 from tutor.contracts.memory import (
     MemoryCompactResponse,
@@ -17,7 +18,7 @@ from tutor.contracts.memory import (
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.memory import MemoryRecord
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(grown_up_only)])
 
 
 @router.get("/memories", response_model=MemoryListResponse)

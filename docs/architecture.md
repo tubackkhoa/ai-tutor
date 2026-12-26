@@ -494,12 +494,33 @@ from `app.state`, whose attributes are the default profile's.
 data/accounts.json, data/session.key
 data/identity/owner.json, data/companion_memory.db   profile "default"
 data/profiles/<id>/owner.json, memory.db             one folder per account
-.../preferences.json                                 next to each owner.json
+.../preferences.json, grown_up.json                  next to each owner.json
 ```
 
 Data collected before accounts existed stays in `default`, which no account can
 open. `create_account.py --id NAME --import-existing` copies it into an account that
 has no data yet.
+
+### Grown-ups' PIN
+
+`application/grown_up.py`, `api/grown_up.py`. Optional, one per profile, four digits.
+Without one nothing is locked. With one, the `grown_up_only` dependency answers 423
+to every route that changes settings, samples or memories, reads memories, or backs
+the test page, until this browser gives the PIN. A new route of that kind must use
+it; `tests/integration/test_grown_up_api.py` walks all routes.
+
+- The PIN opens one browser for 15 minutes: a random key in the HttpOnly cookie
+  `dora_grown_up`, kept hashed and in memory only, so a restart or a logout locks.
+- Setting a PIN, or replacing a forgotten one, needs the account's password.
+  Without accounts the first PIN is free, and a forgotten one is removed by deleting
+  `grown_up.json` next to `owner.json` and restarting.
+- Five wrong tries close it for up to five minutes, for that profile only; a new PIN
+  set with the password ends the wait. 1111, 1234 and the like are refused.
+- A damaged file stays locked.
+- The browser part is in `static/js/grown_up/`. While only the face is shown,
+  holding the top left corner for 5 s asks for the PIN and leads back.
+- It keeps a child out, not an attacker. The system prompt lives in the browser, so
+  only the page guards it. The camera, talking and logging out stay open.
 
 ### Login by voice and face
 

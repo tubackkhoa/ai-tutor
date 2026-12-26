@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
+from tutor.api.access import NO_STORE
+from tutor.api.grown_up import grown_up_only, is_unlocked
 from tutor.api.session import current_profile, services
 from tutor.contracts.admin import AdminStatusResponse, TurnLogResponse
 from tutor.contracts.ws_turn import TurnInfoEvent
@@ -18,10 +20,14 @@ def _test_controls(request: Request) -> None:
 
 
 router = APIRouter(dependencies=[Depends(_test_controls)])
+_LOCKED = [Depends(grown_up_only)]
 
 
 @router.get("/admin")
-def admin_page(request: Request) -> FileResponse:
+async def admin_page(request: Request) -> Response:
+    if not is_unlocked(request):
+        # The conversation page asks for the PIN.
+        return RedirectResponse("/", status_code=303, headers=NO_STORE)
     settings = request.app.state.settings
     return FileResponse(
         settings.static_dir / "admin.html",
@@ -29,7 +35,7 @@ def admin_page(request: Request) -> FileResponse:
     )
 
 
-@router.get("/api/admin/turns", response_model=TurnLogResponse)
+@router.get("/api/admin/turns", response_model=TurnLogResponse, dependencies=_LOCKED)
 async def turns(request: Request) -> TurnLogResponse:
     """The caller's own turns, newest first. No words are kept."""
     log = services(request).turn_service.turn_log
@@ -38,12 +44,14 @@ async def turns(request: Request) -> TurnLogResponse:
     )
 
 
-@router.delete("/api/admin/turns", status_code=204)
+@router.delete("/api/admin/turns", status_code=204, dependencies=_LOCKED)
 async def clear_turns(request: Request) -> None:
     services(request).turn_service.turn_log.clear()
 
 
-@router.get("/api/admin/status", response_model=AdminStatusResponse)
+@router.get(
+    "/api/admin/status", response_model=AdminStatusResponse, dependencies=_LOCKED
+)
 async def status(request: Request) -> AdminStatusResponse:
     settings = request.app.state.settings
     return AdminStatusResponse(

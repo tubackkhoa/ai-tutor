@@ -9,11 +9,12 @@ from pydantic import ValidationError
 
 from tutor.api.access import (
     DEVICE_COOKIE,
+    GROWN_UP_COOKIE,
     SESSION_COOKIE,
     cookie_value,
     session_token,
 )
-from tutor.api.session import current_profile
+from tutor.api.session import current_profile, services
 from tutor.application.access import (
     DEFAULT_PROFILE,
     AccessControl,
@@ -112,10 +113,13 @@ def _remember_device(
         return
     if token:
         response.set_cookie(
-            DEVICE_COOKIE, token, max_age=DEVICE_DAYS * 86_400, **_cookie(request)
+            DEVICE_COOKIE,
+            token,
+            max_age=DEVICE_DAYS * 86_400,
+            **cookie_options(request),
         )
     elif known:
-        response.delete_cookie(DEVICE_COOKIE, **_cookie(request))
+        response.delete_cookie(DEVICE_COOKIE, **cookie_options(request))
 
 
 @router.post("/api/auth/logout", status_code=204)
@@ -123,8 +127,11 @@ async def logout(request: Request) -> Response:
     access = _access(request)
     if access is not None:
         access.logout(session_token(request.headers))
+    if current_profile(request) is not None:
+        services(request).grown_up.lock(cookie_value(request.headers, GROWN_UP_COOKIE))
     response = Response(status_code=204)
-    response.delete_cookie(SESSION_COOKIE, **_cookie(request))
+    for name in (SESSION_COOKIE, GROWN_UP_COOKIE):
+        response.delete_cookie(name, **cookie_options(request))
     return response
 
 
@@ -157,9 +164,11 @@ def client_address(request: Request) -> str:
 
 def set_session(request: Request, response: Response, token: str) -> None:
     seconds = request.app.state.access.session_seconds
-    response.set_cookie(SESSION_COOKIE, token, max_age=seconds, **_cookie(request))
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=seconds, **cookie_options(request)
+    )
 
 
-def _cookie(request: Request) -> dict[str, object]:
+def cookie_options(request: Request) -> dict[str, object]:
     local = request.url.scheme == "http" and request.url.hostname in LOCAL_HOSTS
     return {"path": "/", "httponly": True, "samesite": "strict", "secure": not local}
