@@ -20,6 +20,7 @@ import numpy as np
 
 from tutor.application.owner_identity import (
     MIN_VOICED_SECONDS,
+    VOICE_MAYBE_MIN,
     FacesSeen,
     Mood,
     OwnerIdentity,
@@ -40,8 +41,8 @@ VOICES_SECONDS = 180.0
 # every 60 s.
 FACES_SECONDS = 90.0
 MAX_CONVERSATIONS = 64
-# "Thế á?" is too short to judge. Right after the owner, with nobody else heard
-# lately, it is still the owner.
+# "Thế á?" is too short to judge, and a cold or a turned head lowers the score.
+# Right after the owner, with nobody else heard lately, it is still the owner.
 SHORT_AFTER_OWNER_SECONDS = 20.0
 NOBODY_ELSE_SECONDS = 60.0
 # Someone DORA just answered is still talking to DORA.
@@ -194,16 +195,18 @@ class SceneTracker:
             return MemoryScope.NONE
         if hearing.speaker in (None, Speaker.OWNER):
             return MemoryScope.ALL
-        if hearing.speaker is Speaker.UNSURE and self._short_word_of_owner(
+        if hearing.speaker is Speaker.UNSURE and self._owner_goes_on(
             self._scene(conversation_id), hearing
         ):
             return MemoryScope.ALL
         return MemoryScope.OPEN
 
-    def _short_word_of_owner(self, scene: _Scene, hearing: Hearing) -> bool:
-        if hearing.voiced_seconds is None or (
-            hearing.voiced_seconds >= MIN_VOICED_SECONDS
-        ):
+    def _owner_goes_on(self, scene: _Scene, hearing: Hearing) -> bool:
+        if hearing.voiced_seconds is None:
+            return False
+        too_short = hearing.voiced_seconds < MIN_VOICED_SECONDS
+        likely = (hearing.speaker_score or 0.0) >= VOICE_MAYBE_MIN
+        if not too_short and not likely:
             return False
         now = self._clock()
 

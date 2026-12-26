@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
+from tutor.adapters.identity.onnx_speaker import OnnxVoiceEmbedder, loudest_part
 from tutor.application import scene as scene_module
 from tutor.application.owner_identity import Mood, OwnerIdentity, Speaker
 from tutor.application.scene import Hearing, SceneTracker, read_levels
+from tutor.config import Settings
 from tutor.domain.name_call import GUEST_NAME_CALL_GUIDANCE
 from tutor.domain.sharing import MemoryScope
 from tutor.ports.identity import FaceReading
@@ -36,6 +38,8 @@ def _clip(
 
 
 class _Voices:
+    model_id = "fake"
+
     def __init__(self) -> None:
         self.vector = (1.0, 0.0)
         self.calls = 0
@@ -112,7 +116,7 @@ def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
     assert identity.enroll_voice(clip, voiced_seconds=2.0) == 1
 
     assert scene.listen(clip).speaker is Speaker.OWNER
-    voices.vector = (0.55, 0.835)
+    voices.vector = (0.27, 0.963)
     # Similar is not enough in a clear clip; a short or noisy one proves little.
     assert scene.listen(clip).speaker is Speaker.OTHER
     for voiced, noise in ((1.0, 0.0), (2.0, 0.6)):
@@ -214,3 +218,60 @@ def test_guest_guidance_holds_no_whole_sentence_to_repeat() -> None:
     for sentence in ("để mình nghĩ xem nhé", "để bạn ấy tự kể thì vui hơn"):
         assert sentence not in scene_module.GUEST_GUIDANCE
         assert sentence not in GUEST_NAME_CALL_GUIDANCE
+
+
+def test_samples_of_an_earlier_voice_model_prove_nothing(tmp_path: Path) -> None:
+    identity, voices, _ = _identity(tmp_path)
+    clip = _clip(tmp_path / "a.wav", 0.005)
+    identity.enroll_voice(clip, voiced_seconds=2.0)
+    identity.enroll_face(b"jpeg")
+    voices.model_id = "newer"
+    voices.vector = (0.0, 1.0)
+    scene = SceneTracker(identity)
+
+    hearing = scene.listen(clip)
+
+    # Not "nobody enrolled": that would open the owner's memories to everyone.
+    assert identity.voice_outdated and hearing.speaker is Speaker.UNSURE
+    assert scene.memory_scope("c", hearing) is MemoryScope.OPEN
+    # The first new sample replaces the old ones; the face stays.
+    assert identity.enroll_voice(clip, voiced_seconds=2.0) == 1
+    assert not identity.voice_outdated and len(identity.profile.faces) == 1
+    assert scene.listen(clip).speaker is Speaker.OWNER
+
+
+def test_a_likely_owner_counts_only_right_after_the_owner(tmp_path: Path) -> None:
+    identity, voices, _ = _identity(tmp_path)
+    clip = _clip(tmp_path / "a.wav", 0.005)
+    identity.enroll_voice(clip, voiced_seconds=2.0)
+    now = 0.0
+    scene = SceneTracker(identity, clock=lambda: now)
+    voices.vector = (0.35, 0.937)
+    likely = scene.listen(clip)
+
+    assert likely.speaker is Speaker.UNSURE
+    assert scene.memory_scope("c", likely) is MemoryScope.OPEN
+    scene.heard("c", Hearing(speaker=Speaker.OWNER))
+    assert scene.memory_scope("c", likely) is MemoryScope.ALL
+    now = 21.0
+    assert scene.memory_scope("c", likely) is MemoryScope.OPEN
+    scene.heard("c", Hearing(speaker=Speaker.OTHER))
+    scene.heard("c", Hearing(speaker=Speaker.OWNER))
+    assert scene.memory_scope("c", likely) is MemoryScope.OPEN
+
+
+def test_the_voice_model_judges_the_loudest_part() -> None:
+    samples = np.zeros(16_000 * 8, dtype=np.float32)
+    samples[16_000 * 5 : 16_000 * 7] = 0.3
+
+    part = loudest_part(samples)
+
+    assert len(part) == 16_000 * 3 and np.count_nonzero(part) == 16_000 * 2
+
+
+def test_the_shipped_voice_model_runs(tmp_path: Path) -> None:
+    embedder = OnnxVoiceEmbedder(Settings.from_env(env={}).speaker_model)
+
+    vector = np.array(embedder.embed(_clip(tmp_path / "a.wav", 0.005)))
+
+    assert vector.shape == (192,) and np.linalg.norm(vector) == pytest.approx(1.0)

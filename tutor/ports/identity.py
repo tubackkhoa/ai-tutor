@@ -18,6 +18,8 @@ Embedding = tuple[float, ...]
 class OwnerProfile:
     voices: tuple[Embedding, ...] = ()
     faces: tuple[Embedding, ...] = ()
+    # The model that made ``voices``; other models cannot read them.
+    voice_model: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,8 @@ class FaceReading:
 
 
 class VoiceEmbedder(Protocol):
+    model_id: str
+
     def embed(self, wav_path: Path) -> Embedding: ...
 
 

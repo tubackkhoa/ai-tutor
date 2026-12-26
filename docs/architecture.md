@@ -385,11 +385,34 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   From 75%, or from 40% when Gipformer's own confidence is low, the reply
   suggests a way to reduce noise, at most every 3 minutes. A noisy turn with no
   recognizable word is answered at most every 30 seconds.
-- Voice: `application/owner_identity.py` compares a CAM++ embedding (sherpa-onnx)
-  with the enrolled samples: owner, other, or unsure. With `OWNER_ONLY=true` (the
-  default) another speaker's turn ends as `empty_transcript` with
-  `reason: not_owner`, before any LLM call. With `false`, another speaker's turn
-  neither reads nor writes the owner's memories. Unsure is treated as the owner.
+- Voice: `application/owner_identity.py` compares a ReDimNet2-B3 embedding
+  (`assets/speaker/`) with the enrolled samples: owner, other, or unsure. With
+  `OWNER_ONLY=true` (the default) another speaker's turn ends as
+  `empty_transcript` with `reason: not_owner`, before any LLM call. With `false`,
+  another speaker's turn neither reads nor writes the owner's memories. Unsure
+  gets the open memories only, except right after the owner spoke with nobody
+  else around: then a short word or a likely voice still counts as the owner.
+- Samples belong to the model that made them. After a change of model they count
+  as unsure and the page asks the owner to record again.
+
+  Measured 2026-12-26 on 133 Vietnamese speakers of Common Voice (5 enrolled
+  clips, 1,261 other clips; median 2.4 s). Miss: the owner's clips refused when 1%
+  of other people's pass:
+
+  | Model | EER | Miss, whole clip / 1.2 s / voices behind (10 dB) | 3 s clip on a 1-vCPU server |
+  |---|---|---|---|
+  | CAM++ zh-en (before) | 7.0% | 15.7 / 18.1 / 24.0% | 93 ms |
+  | ReDimNet2-B2 | 8.7% | 17.7 / 25.5 / 33.5% | - |
+  | **ReDimNet2-B3** | 4.6% | 7.5 / 11.8 / 10.7% | 524 ms |
+  | ReDimNet2-B6 | 4.4% | 7.1 / 8.8 / 8.4% | - |
+  | ERes2NetV2 | 6.2% | 13.2 / 17.8 / 24.3% | - |
+  | WeSpeaker ResNet34 | 7.0% | 16.0 / 24.2 / 30.1% | - |
+  | TitaNet-L | 9.6% | 31.6 / 43.1 / 49.6% | - |
+
+  The former rule (0.60) refused 23% / 39% / 45% of the owner's clips. Some
+  accounts are shared by several people, so real misses are fewer. Five samples
+  beat one: 17% instead of 30% missed at 1.2 s with CAM++, 13% instead of 17%
+  with B3. Cutting silence did not help. Not tested: children, siblings.
 - Faces: YuNet + SFace (OpenCV) count faces and look for the owner, only in
   Live Vision frames and in pictures a turn already uses. The result is added to
   the live description and the prompt, since the vision model cannot know who

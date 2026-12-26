@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import asdict
 from pathlib import Path
 
 from tutor.ports.identity import OwnerProfile
@@ -20,6 +21,7 @@ class JsonOwnerProfileRepository:
         return OwnerProfile(
             voices=tuple(tuple(map(float, item)) for item in data.get("voices", [])),
             faces=tuple(tuple(map(float, item)) for item in data.get("faces", [])),
+            voice_model=str(data.get("voice_model", "")),
         )
 
     def save(self, profile: OwnerProfile) -> None:
@@ -28,7 +30,7 @@ class JsonOwnerProfileRepository:
         partial.unlink(missing_ok=True)
         descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump({"voices": profile.voices, "faces": profile.faces}, file)
+            json.dump(asdict(profile), file)
         os.replace(partial, self._path)
 
     def delete(self) -> None:

@@ -20,8 +20,8 @@ from tutor.adapters.access.json_accounts import (
 )
 from tutor.adapters.access.json_devices import JsonTrustedDeviceRepository
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
+from tutor.adapters.identity.onnx_speaker import OnnxVoiceEmbedder
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
-from tutor.adapters.identity.sherpa_speaker import SherpaVoiceEmbedder
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
 from tutor.api.access import AccessMiddleware
 from tutor.api.admin import router as admin_router
@@ -111,7 +111,7 @@ def create_app(
     )
     tool_agent = _build_tool_agent(app_settings, app_providers)
     # Built once and shared: each model would otherwise load again per profile.
-    voices = SherpaVoiceEmbedder(app_settings.speaker_model)
+    voices = OnnxVoiceEmbedder(app_settings.speaker_model)
     faces = OpenCvFaceEmbedder(
         app_settings.face_detector_model,
         app_settings.face_model,

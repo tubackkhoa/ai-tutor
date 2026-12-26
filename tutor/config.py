@@ -137,7 +137,7 @@ class Settings:
     # Whether other people may hear the owner's harmless ("open") memories.
     share_open_memories: bool = True
     owner_profile: Path = Path("data/identity/owner.json")
-    speaker_model: Path = Path("models/identity/speaker_campplus_zh_en.onnx")
+    speaker_model: Path = Path("assets/speaker/redimnet2_b3_vi.onnx")
     face_detector_model: Path = Path("models/identity/face_yunet.onnx")
     face_model: Path = Path("models/identity/face_sface.onnx")
     expression_model: Path = Path("models/identity/face_expression.onnx")
@@ -428,7 +428,7 @@ class Settings:
             ),
             face_login=_normalize_bool(source.get("FACE_LOGIN", "false"), "FACE_LOGIN"),
             owner_profile=data_dir / "identity" / "owner.json",
-            speaker_model=models_dir / "identity" / "speaker_campplus_zh_en.onnx",
+            speaker_model=root / "assets" / "speaker" / "redimnet2_b3_vi.onnx",
             face_detector_model=models_dir / "identity" / "face_yunet.onnx",
             face_model=models_dir / "identity" / "face_sface.onnx",
             expression_model=models_dir / "identity" / "face_expression.onnx",

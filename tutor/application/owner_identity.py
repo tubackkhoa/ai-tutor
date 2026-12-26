@@ -17,20 +17,24 @@ from tutor.ports.identity import (
     VoiceEmbedder,
 )
 
-# Cosine to the average owner voice, measured on 22 speakers (2026-12-24): the
-# same speaker scored 0.68 or more in 95% of clips of 1.5 s and longer, another
-# speaker below 0.50 in 95%. DORA's own synthetic voice reached 0.58 against a
-# real owner, so a clear, long enough clip is the owner's from 0.60 or not at all.
-VOICE_OWNER_MIN = 0.60
+# Cosine to the average owner voice with ReDimNet2-B3, measured on 133 Vietnamese
+# speakers of Common Voice with 5 enrolled clips (2026-12-26). At 0.40 0.3% of
+# other people pass, and 9% of the owner's clips fail (17% of 1.2 s clips, 13%
+# with voices behind them); 106 of the speakers never failed.
+VOICE_OWNER_MIN = 0.40
+# From here it may well be the owner: 5% of the owner's clips are below, 2% of
+# other people's are above. Enough only right after the owner spoke.
+VOICE_MAYBE_MIN = 0.30
 CLEAR_VOICED_SECONDS = 1.2
 CLEAR_NOISE_RATIO = 0.2
 # In a short or slightly noisy clip only a low score rules the owner out.
-UNCLEAR_VOICE_OTHER_MAX = 0.40
-# A new sample this far from the others is not the same person.
+UNCLEAR_VOICE_OTHER_MAX = 0.25
+# A new sample this far from the others is not the same person: it kept 97% of
+# the right samples and none of 660 comparisons with somebody else.
 VOICE_SAMPLE_MIN = 0.40
-# Noise pulls every score down (same speaker: 5% of clips fell under 0.46).
+# Noise pulls every score down.
 NOISY_RATIO = 0.4
-NOISY_VOICE_OTHER_MAX = 0.25
+NOISY_VOICE_OTHER_MAX = 0.15
 MIN_ENROLL_SECONDS = 1.2
 # Below this a voice cannot be judged.
 MIN_VOICED_SECONDS = 0.8
@@ -104,7 +108,7 @@ class OwnerIdentity:
             raise ValueError("Câu nói hơi ngắn. Bạn nói một câu dài hơn nhé.")
         embedding = self._voices.embed(wav_path)
         with self._lock:
-            known = self.profile.voices
+            known = () if self.voice_outdated else self.profile.voices
             if known and _cosine(_mean(known), embedding) < VOICE_SAMPLE_MIN:
                 raise ValueError(
                     "Giọng này khác các mẫu trước. Hãy để một người nói ở chỗ yên "
@@ -112,7 +116,11 @@ class OwnerIdentity:
                 )
             return len(
                 self._save(
-                    replace(self.profile, voices=(*known, embedding)[-MAX_SAMPLES:])
+                    replace(
+                        self.profile,
+                        voices=(*known, embedding)[-MAX_SAMPLES:],
+                        voice_model=self._voices.model_id,
+                    )
                 ).voices
             )
 
@@ -145,6 +153,12 @@ class OwnerIdentity:
     def voice_enrolled(self) -> bool:
         return bool(self.profile.voices)
 
+    @property
+    def voice_outdated(self) -> bool:
+        """Samples of an earlier model prove nothing; the owner must record again."""
+        profile = self.profile
+        return bool(profile.voices) and profile.voice_model != self._voices.model_id
+
     def who_spoke(
         self, wav_path: Path, *, voiced_seconds: float, noise_ratio: float
     ) -> VoiceMatch | None:
@@ -152,7 +166,7 @@ class OwnerIdentity:
         known = self.profile.voices
         if not known:
             return None
-        if voiced_seconds < MIN_VOICED_SECONDS:
+        if self.voice_outdated or voiced_seconds < MIN_VOICED_SECONDS:
             return VoiceMatch(Speaker.UNSURE)
         score = _cosine(_mean(known), self._voices.embed(wav_path))
         if score >= VOICE_OWNER_MIN:
@@ -162,7 +176,7 @@ class OwnerIdentity:
         elif voiced_seconds < CLEAR_VOICED_SECONDS or noise_ratio >= CLEAR_NOISE_RATIO:
             other_max = UNCLEAR_VOICE_OTHER_MAX
         else:
-            other_max = VOICE_OWNER_MIN
+            other_max = VOICE_MAYBE_MIN
         speaker = Speaker.OTHER if score < other_max else Speaker.UNSURE
         return VoiceMatch(speaker, score)
 

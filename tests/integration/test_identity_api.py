@@ -17,7 +17,7 @@ def _client(tmp_path: Path, **env: str) -> TestClient:
 
 def test_owner_starts_unknown_and_bad_audio_is_refused(tmp_path: Path) -> None:
     with _client(tmp_path) as client:
-        empty = {"voice_samples": 0, "face_samples": 0}
+        empty = {"voice_samples": 0, "face_samples": 0, "voice_outdated": False}
         assert client.get("/api/identity").json() == empty
         assert client.post("/api/identity/voice", content=b"junk").status_code == 422
         assert client.delete("/api/identity").status_code == 204

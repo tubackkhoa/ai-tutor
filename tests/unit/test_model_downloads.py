@@ -67,7 +67,6 @@ def test_required_models_follow_settings() -> None:
         settings.stt_model_vi,
         settings.tts_voice_en,
         settings.tts_voice_vi,
-        settings.speaker_model,
         settings.face_detector_model,
         settings.face_model,
         settings.expression_model,

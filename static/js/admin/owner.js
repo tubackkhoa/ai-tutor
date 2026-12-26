@@ -9,8 +9,8 @@ export function profileCluster({ session, status, openChat }) {
   $('profileName').textContent = status.profile || session.profile;
   $('noLoginNote').hidden = session.profile !== 'default';
 
-  const show = ({ voice_samples: voices, face_samples: faces }) => {
-    $('voiceSamples').textContent = voices;
+  const show = ({ voice_samples: voices, face_samples: faces, voice_outdated: old }) => {
+    $('voiceSamples').textContent = old ? `${voices} (cũ, cần đăng ký lại)` : voices;
     $('faceSamples').textContent = faces;
     $('forgetBtn').disabled = !voices && !faces;
   };

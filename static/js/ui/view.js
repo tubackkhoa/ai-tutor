@@ -186,9 +186,11 @@ export class TutorView {
     this.togglePromptBtn.classList.toggle('active', isCustom);
   }
 
-  setOwnerSamples({ voice_samples: voice, face_samples: face }) {
+  setOwnerSamples({ voice_samples: voice, face_samples: face, voice_outdated: outdated }) {
     const label = (count) => (count ? `Đã đăng ký (${count} mẫu)` : 'Chưa đăng ký');
-    this.ownerVoiceState.textContent = label(voice);
+    this.ownerVoiceState.textContent = outdated
+      ? 'Mẫu cũ, cần đăng ký lại'
+      : label(voice);
     this.ownerFaceState.textContent = label(face);
     this.forgetOwnerBtn.hidden = !voice && !face;
   }

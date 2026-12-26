@@ -43,6 +43,8 @@ class _Clock:
 class _Models:
     """Stands in for the voice and face models."""
 
+    model_id = "fake"
+
     def __init__(self, *_: object) -> None:
         self.voice = OWNER
         self.faces: list[list[FaceReading]] = []
@@ -68,7 +70,7 @@ class _Home:
 
     def __init__(self, tmp_path: Path, monkeypatch, **env: str) -> None:
         self.models, self.clock = _Models(), _Clock()
-        for name in ("SherpaVoiceEmbedder", "OpenCvFaceEmbedder"):
+        for name in ("OnnxVoiceEmbedder", "OpenCvFaceEmbedder"):
             monkeypatch.setattr(f"{MAIN}.{name}", lambda *_: self.models)
         self.settings = _settings(tmp_path, FACE_LOGIN="true", **env)
         accounts = JsonAccountRepository(self.settings.accounts_file)
@@ -440,7 +442,7 @@ def test_the_page_offers_it_only_when_on(home: _Home) -> None:
     ],
 )
 def test_off_leaves_no_trace(tmp_path: Path, monkeypatch, env) -> None:
-    for name in ("SherpaVoiceEmbedder", "OpenCvFaceEmbedder"):
+    for name in ("OnnxVoiceEmbedder", "OpenCvFaceEmbedder"):
         monkeypatch.setattr(f"{MAIN}.{name}._load", lambda _: pytest.fail("loaded"))
     settings = _settings(tmp_path, **env)
     accounts = JsonAccountRepository(settings.accounts_file)

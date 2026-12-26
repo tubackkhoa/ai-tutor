@@ -76,7 +76,10 @@ def _identity(request: Request) -> OwnerIdentity:
 
 
 def _status(request: Request) -> IdentityStatusResponse:
-    profile = _identity(request).profile
+    identity = _identity(request)
+    profile = identity.profile
     return IdentityStatusResponse(
-        voice_samples=len(profile.voices), face_samples=len(profile.faces)
+        voice_samples=len(profile.voices),
+        face_samples=len(profile.faces),
+        voice_outdated=identity.voice_outdated,
     )

@@ -343,6 +343,7 @@ def test_without_auth_nothing_asks_for_a_login(tmp_path: Path, caplog) -> None:
 class _Embedder:
     """A's clips and pictures match A's samples; anyone else's do not."""
 
+    model_id = "fake"
     vector = (1.0, 0.0)
     loads = 0
 
@@ -375,7 +376,7 @@ def _speak(client: TestClient, *, text: str | None = None, audio: bytes = b""):
 
 
 def test_two_profiles_share_nothing(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("tutor.main.SherpaVoiceEmbedder", _Embedder)
+    monkeypatch.setattr("tutor.main.OnnxVoiceEmbedder", _Embedder)
     monkeypatch.setattr("tutor.main.OpenCvFaceEmbedder", _Embedder)
     monkeypatch.setattr(_Embedder, "loads", 0)
     settings = _settings(tmp_path)
@@ -404,7 +405,7 @@ def test_two_profiles_share_nothing(tmp_path: Path, monkeypatch) -> None:
         assert binh.delete(path).status_code == 404
         assert binh.delete("/api/memories/by-name/nhà").status_code == 404
         assert binh.post("/api/memories/compact").json()["remaining"] == 0
-        nobody = {"voice_samples": 0, "face_samples": 0}
+        nobody = {"voice_samples": 0, "face_samples": 0, "voice_outdated": False}
         assert binh.get("/api/identity").json() == nobody
         assert binh.post("/api/vision/look", json=look).json()["people"] == 0
         observed = binh.post("/api/vision/observe", json={**look, "question": "?"})
@@ -426,7 +427,11 @@ def test_two_profiles_share_nothing(tmp_path: Path, monkeypatch) -> None:
         assert [item["text"] for item in an.get("/api/memories").json()["items"]] == [
             SECRET
         ]
-        assert an.get("/api/identity").json() == {"voice_samples": 1, "face_samples": 1}
+        assert an.get("/api/identity").json() == {
+            "voice_samples": 1,
+            "face_samples": 1,
+            "voice_outdated": False,
+        }
 
     # One voice and one face model, whatever the number of profiles.
     assert _Embedder.loads == 2
