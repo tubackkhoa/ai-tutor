@@ -18,6 +18,7 @@ import { openSession } from './state/session.js';
 import { BargeIn, heardPart } from './state/barge_in.js';
 import { NoiseLevel } from './state/noise_level.js';
 import { PreferencesClient } from './settings/client.js';
+import { describeChange, describeTime } from './settings/history.js';
 import { SessionClock } from './state/session_clock.js';
 import { isStopRequest } from './state/stop_request.js';
 import {
@@ -945,6 +946,7 @@ function promptVoiceSample(note = '') {
 }
 
 function showOwnerSamples(samples) {
+  refreshHistory();
   ownerFaceSamples = samples.face_samples;
   view.setOwnerSamples(samples);
 }
@@ -1584,6 +1586,7 @@ for (const element of [
   view.enrollVoiceBtn,
   view.enrollFaceBtn,
   view.forgetOwnerBtn,
+  view.historyBtn,
   document.getElementById('adminLink')
 ]) {
   gate.guard(element);
@@ -1596,6 +1599,7 @@ function showLock({ status, locked, pinSet }) {
   view.promptPanel.classList.remove('open');
   view.memoryPanel.classList.remove('open');
   view.memoryList.textContent = '';
+  view.showHistory(null);
   if (voiceSamplesLeft) stopVoiceEnrollment('Đã khóa lại nên dừng đăng ký giọng.');
 }
 
@@ -1603,6 +1607,7 @@ function pinAction(action) {
   return async () => {
     try {
       await action();
+      refreshHistory();
     } catch (error) {
       await gate.refresh();
       view.setPinState({ locked: gate.locked, pinSet: gate.pinSet }, { error: error.message });
@@ -1623,6 +1628,28 @@ view.pinRemoveBtn.addEventListener(
   })
 );
 
+async function loadHistory() {
+  try {
+    const items = await preferencesClient.history();
+    // Locked while this was on its way: nothing to show any more.
+    if (gate.locked) return;
+    view.showHistory(
+      items.map((item) => ({ time: describeTime(item.at), text: describeChange(item) }))
+    );
+  } catch (error) {
+    if (!gate.locked) view.showHistory([], { error: error.message });
+  }
+}
+
+function refreshHistory() {
+  if (!view.historyList.hidden) loadHistory();
+}
+
+view.historyBtn.addEventListener('click', () => {
+  if (view.historyList.hidden) loadHistory();
+  else view.showHistory(null);
+});
+
 let savedAgeGroup = view.ageGroupSelect.value;
 let preferencesLoaded = false;
 
@@ -1642,6 +1669,7 @@ view.ageGroupSelect.addEventListener('change', async () => {
   try {
     savedAgeGroup = (await preferencesClient.save({ age_group: chosen })).age_group;
     view.setAgeGroup(savedAgeGroup, { saved: true });
+    refreshHistory();
   } catch (error) {
     // It may just have locked itself again.
     await gate.refresh();

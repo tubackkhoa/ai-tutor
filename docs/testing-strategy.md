@@ -251,6 +251,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
   with nobody in Live Vision; not when someone talks, types or stops the goodbye.
 - With a PIN set, every route that changes a profile answers 423 until this browser
   gave the PIN; it locks again after 15 minutes, a logout or a restart.
+- Each change of a setting is in the history once, with nothing secret; refused or
+  empty changes are not, and a history that cannot be written blocks nothing.
 - The age group is per account, survives a restart, and cannot be changed by words.
 
 ## Test Design

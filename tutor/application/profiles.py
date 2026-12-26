@@ -14,6 +14,7 @@ from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
 from tutor.application.preferences import ProfilePreferences
 from tutor.application.scene import SceneTracker
+from tutor.application.settings_history import SettingsHistory
 from tutor.application.turn_service import TurnService
 
 
@@ -23,6 +24,7 @@ class ProfileServices:
     owner_identity: OwnerIdentity | None
     preferences: ProfilePreferences
     grown_up: GrownUpLock
+    settings_history: SettingsHistory
     scene: SceneTracker
     memory_manager: MemoryManager
     memory_consolidator: MemoryConsolidator

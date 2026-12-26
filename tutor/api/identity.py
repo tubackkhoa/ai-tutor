@@ -11,6 +11,7 @@ from tutor.api.grown_up import grown_up_only
 from tutor.api.session import services
 from tutor.application.owner_identity import OwnerIdentity
 from tutor.application.scene import read_levels
+from tutor.application.settings_history import Setting
 from tutor.contracts.identity import FaceEnrollRequest, IdentityStatusResponse
 from tutor.ports.errors import ProviderUnavailableError
 
@@ -41,7 +42,11 @@ async def enroll_voice(request: Request) -> IdentityStatusResponse:
         with tempfile.TemporaryDirectory() as folder:
             wav_path = audio.prepare(bytes(body), ".wav", Path(folder))
             levels = read_levels(wav_path)
-            identity.enroll_voice(wav_path, levels.voiced_seconds if levels else 0.0)
+            before = len(identity.profile.voices)
+            after = identity.enroll_voice(
+                wav_path, levels.voiced_seconds if levels else 0.0
+            )
+        services(request).settings_history.record(Setting.VOICE_SAMPLES, before, after)
 
     await _run(enroll)
     return _status(request)
@@ -53,13 +58,28 @@ async def enroll_face(
 ) -> IdentityStatusResponse:
     """One picture with only the owner in it. Only its embedding is kept."""
     image = base64.b64decode(payload.image.data)
-    await _run(lambda: _identity(request).enroll_face(image))
+    identity = _identity(request)
+
+    def enroll() -> None:
+        before = len(identity.profile.faces)
+        after = identity.enroll_face(image)
+        services(request).settings_history.record(Setting.FACE_SAMPLES, before, after)
+
+    await _run(enroll)
     return _status(request)
 
 
 @router.delete("", status_code=204, dependencies=_LOCKED)
 async def forget_owner(request: Request) -> None:
-    await asyncio.to_thread(_identity(request).forget)
+    identity = _identity(request)
+
+    def forget() -> None:
+        had_samples = identity.voice_enrolled or identity.face_enrolled
+        identity.forget()
+        if had_samples:
+            services(request).settings_history.record(Setting.OWNER_FORGOTTEN)
+
+    await asyncio.to_thread(forget)
 
 
 async def _run(action) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 
@@ -19,6 +20,7 @@ from tutor.application.grown_up import (
     WeakPinError,
     WrongPinError,
 )
+from tutor.application.settings_history import Setting
 from tutor.contracts.grown_up import GrownUpStatus, PinRequest
 
 router = APIRouter(prefix="/api/grown-up")
@@ -75,27 +77,42 @@ async def set_pin(request: Request) -> Response:
     """With the account's password, or with the PIN just given."""
     payload = await _read(request)
     await _check_may_set(request, payload.password)
+    lock = _lock(request)
+    if not lock.pin_set:
+        change = Setting.PIN_SET
+    elif is_unlocked(request):
+        change = Setting.PIN_CHANGED
+    else:
+        change = Setting.PIN_RESET
     try:
-        key = await _lock(request).set_pin(payload.pin)
+        key = await lock.set_pin(payload.pin)
     except WeakPinError as exc:
         raise HTTPException(422, str(exc)) from None
     except OSError as exc:
         logger.error("Cannot store the PIN: %s", type(exc).__name__)
         raise HTTPException(500, "Không lưu được mã PIN.") from None
+    await _record(request, change)
     return _with_key(request, key)
 
 
 @router.delete("/pin", status_code=204)
 async def remove_pin(request: Request) -> Response:
     await grown_up_only(request)
+    had_pin = _lock(request).pin_set
     try:
         await _lock(request).remove_pin()
     except OSError as exc:
         logger.error("Cannot remove the PIN: %s", type(exc).__name__)
         raise HTTPException(500, "Không bỏ được mã PIN.") from None
+    if had_pin:
+        await _record(request, Setting.PIN_REMOVED)
     response = Response(status_code=204)
     response.delete_cookie(GROWN_UP_COOKIE, **cookie_options(request))
     return response
+
+
+async def _record(request: Request, change: Setting) -> None:
+    await asyncio.to_thread(services(request).settings_history.record, change)
 
 
 async def _check_may_set(request: Request, password: str | None) -> None:

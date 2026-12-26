@@ -25,8 +25,10 @@ class ProfilePreferences:
                     self._age_group = AgeGroup.EVERYONE
             return self._age_group
 
-    def choose_age_group(self, age_group: AgeGroup) -> None:
-        """Kept only once it is stored: a failed save changes nothing."""
+    def choose_age_group(self, age_group: AgeGroup) -> AgeGroup:
+        """The choice before. A failed save changes nothing."""
+        before = self.age_group
         with self._lock:
             self._repository.save(StoredPreferences(age_group=age_group.value))
             self._age_group = age_group
+        return before

@@ -63,6 +63,8 @@ export class TutorView {
     this.ownerStatus = query('#ownerStatus');
     this.ageGroupSelect = query('#ageGroupSelect');
     this.ageGroupNote = query('#ageGroupNote');
+    this.historyBtn = query('#historyBtn');
+    this.historyList = query('#historyList');
     this.pinState = query('#pinState');
     this.pinUnlockBtn = query('#pinUnlockBtn');
     this.pinLockBtn = query('#pinLockBtn');
@@ -90,6 +92,26 @@ export class TutorView {
       ? type
       : 'ready';
     this.statusDot.classList.add(statusClass);
+  }
+
+  // lines: { time, text }; null closes the list.
+  showHistory(lines, { error = '' } = {}) {
+    this.historyList.hidden = lines === null;
+    this.historyBtn.textContent = lines === null ? 'XEM' : 'ẨN';
+    this.historyBtn.setAttribute('aria-expanded', String(lines !== null));
+    const rows = (lines || []).map(({ time, text }) => {
+      const row = document.createElement('li');
+      const when = document.createElement('time');
+      when.textContent = time;
+      row.append(when, text);
+      return row;
+    });
+    if (lines && !rows.length) {
+      const row = document.createElement('li');
+      row.textContent = error || 'Chưa có thay đổi nào được ghi.';
+      rows.push(row);
+    }
+    this.historyList.replaceChildren(...rows);
   }
 
   // state null: the server did not say.

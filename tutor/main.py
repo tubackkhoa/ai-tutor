@@ -24,6 +24,7 @@ from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.onnx_speaker import OnnxVoiceEmbedder
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.adapters.settings.json_history import JsonSettingsHistoryRepository
 from tutor.adapters.settings.json_pin import JsonPinRepository
 from tutor.adapters.settings.json_preferences import JsonPreferencesRepository
 from tutor.api.access import AccessMiddleware
@@ -54,6 +55,7 @@ from tutor.application.owner_identity import OwnerIdentity
 from tutor.application.preferences import ProfilePreferences
 from tutor.application.profiles import ProfileRegistry, ProfileServices
 from tutor.application.scene import SceneTracker
+from tutor.application.settings_history import SettingsHistory
 from tutor.application.turn_service import TurnService
 from tutor.application.vision_orchestrator import (
     MultimodalInputOrchestrator,
@@ -213,6 +215,11 @@ def create_app(
             profile_id=profile_id,
             owner_identity=owner_identity,
             preferences=preferences,
+            settings_history=SettingsHistory(
+                JsonSettingsHistoryRepository(
+                    owner_file.with_name("settings_history.json")
+                )
+            ),
             grown_up=GrownUpLock(
                 JsonPinRepository(owner_file.with_name("grown_up.json"))
             ),

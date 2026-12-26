@@ -83,7 +83,10 @@ def test_a_broken_file_falls_back_to_the_usual_length(
         client.put(URL, json={"age_group": "7-10"})
     assert json.loads(path.read_text()) == {"age_group": "7-10"}
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert [item.name for item in path.parent.iterdir()] == ["preferences.json"]
+    assert {item.name for item in path.parent.iterdir()} == {
+        "preferences.json",
+        "settings_history.json",
+    }
 
 
 def test_a_failed_save_is_reported_and_keeps_the_old_choice(tmp_path: Path) -> None:

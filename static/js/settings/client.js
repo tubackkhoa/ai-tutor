@@ -16,15 +16,21 @@ export class PreferencesClient {
     });
   }
 
-  async _json(options = undefined) {
+  async history() {
+    return (await this._json(undefined, '/history')).items;
+  }
+
+  async _json(options = undefined, path = '') {
     // A lost connection is reported like any other failure, in words.
-    const response = await this.fetchImpl('/api/preferences', options).catch(() => null);
+    const response = await this.fetchImpl(`/api/preferences${path}`, options).catch(() => null);
     const payload = await response?.json().catch(() => null);
     if (!response?.ok || !payload) {
       throw new Error(
         typeof payload?.detail === 'string'
           ? payload.detail
-          : 'Máy chủ không trả lời, lựa chọn chưa đổi.'
+          : path
+            ? 'Không tải được lịch sử.'
+            : 'Máy chủ không trả lời, lựa chọn chưa đổi.'
       );
     }
     return payload;

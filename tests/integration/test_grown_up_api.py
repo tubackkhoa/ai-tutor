@@ -33,6 +33,7 @@ PROTECTED = [
     ("POST", "/api/identity/face"),
     ("DELETE", "/api/identity"),
     ("PUT", "/api/preferences"),
+    ("GET", "/api/preferences/history"),
     ("GET", "/api/admin/turns"),
     ("DELETE", "/api/admin/turns"),
     ("GET", "/api/admin/status"),

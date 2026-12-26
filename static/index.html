@@ -408,6 +408,14 @@
                 <button class="secondary danger-text" id="pinRemoveBtn" hidden>BỎ MÃ</button>
               </div>
             </div>
+            <div class="owner-row">
+              <div>
+                <strong>Lịch sử thay đổi</strong>
+                <span>Cài đặt nào đã đổi và lúc nào. Không ghi lời nói hay mã PIN.</span>
+              </div>
+              <button class="secondary" id="historyBtn" aria-controls="historyList" aria-expanded="false">XEM</button>
+              <ul class="history-list" id="historyList" tabindex="0" aria-label="Lịch sử thay đổi" hidden></ul>
+            </div>
             <p class="owner-status" id="ownerStatus" role="status" aria-live="polite">
               DORA chỉ lưu dãy số đặc trưng, không lưu ghi âm hay ảnh.
             </p>

@@ -495,6 +495,7 @@ data/accounts.json, data/session.key
 data/identity/owner.json, data/companion_memory.db   profile "default"
 data/profiles/<id>/owner.json, memory.db             one folder per account
 .../preferences.json, grown_up.json                  next to each owner.json
+.../settings_history.json                            next to each owner.json
 ```
 
 Data collected before accounts existed stays in `default`, which no account can
@@ -521,6 +522,20 @@ it; `tests/integration/test_grown_up_api.py` walks all routes.
   holding the top left corner for 5 s asks for the PIN and leads back.
 - It keeps a child out, not an attacker. The system prompt lives in the browser, so
   only the page guards it. The camera, talking and logging out stay open.
+
+### History of settings
+
+`application/settings_history.py`, kept per profile in `settings_history.json` and
+served newest first by `GET /api/preferences/history`, behind the PIN. The routes
+record a change after it is stored: the age group, voice and face samples, wiping the
+samples, and setting, changing, resetting or removing the PIN. A new setting must
+record itself too, with a line of words in `static/js/settings/history.js`.
+
+- An entry holds a time, a code, and the values before and after. Never a PIN, a
+  password, a sample, a memory or spoken words. Edits of memories are not in it.
+- Samples of one kind taken within 10 minutes are one entry. The last 200 are kept.
+- A failed write is logged and does not undo the change. A damaged file is put aside
+  as `settings_history.damaged` and a new history starts.
 
 ### Login by voice and face
 
