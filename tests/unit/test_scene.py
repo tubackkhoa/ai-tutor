@@ -109,6 +109,29 @@ def test_nothing_is_analyzed_before_enrollment(tmp_path: Path) -> None:
     assert scene.guidance("c", hearing) == ""
 
 
+def test_music_behind_the_owner_asks_for_less_likeness(tmp_path: Path) -> None:
+    identity, voices, _ = _identity(tmp_path)
+    clip = _clip(tmp_path / "a.wav", 0.005)
+    identity.enroll_voice(clip, voiced_seconds=2.0)
+
+    def who(score: float, *, voiced: float = 2.0, noise: float = 0.0) -> Speaker:
+        voices.vector = (score, (1 - score**2) ** 0.5)
+        match = identity.who_spoke(clip, voiced_seconds=voiced, noise_ratio=noise)
+        assert match is not None
+        return match.speaker
+
+    assert who(0.37) is Speaker.UNSURE
+    assert who(0.37, noise=0.25) is Speaker.OWNER
+    assert who(0.32, noise=0.25) is Speaker.UNSURE
+    assert who(0.32, noise=0.6) is Speaker.OWNER
+    assert who(0.10, noise=0.6) is Speaker.OTHER
+    # Loud music hides how long someone spoke: enough to know the owner by, not
+    # to rule the owner out.
+    assert who(0.50, voiced=0.3, noise=0.9) is Speaker.OWNER
+    assert who(0.10, voiced=0.3, noise=0.9) is Speaker.UNSURE
+    assert who(0.90, voiced=0.3) is Speaker.UNSURE
+
+
 def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
     identity, voices, _ = _identity(tmp_path)
     scene = SceneTracker(identity)

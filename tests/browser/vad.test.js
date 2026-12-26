@@ -280,3 +280,44 @@ test('in a quiet room the model cannot make DORA miss a soft voice', () => {
   ]);
   assert.equal(sent.length, 1);
 });
+
+test('a song behind the speaker does not hold the utterance open', () => {
+  const sent = hear(new VadDetector(), [
+    [3000, 0.02, true],
+    [2000, 0.1, true],
+    [6000, 0.02, true]
+  ]);
+  assert.ok(sent.length >= 1);
+  assert.ok(sent[0] > 5000 && sent[0] <= 5400 + options.silenceMs / 0.7, `${sent[0]}`);
+});
+
+test('a song going on does not pause the reply, a louder voice does', () => {
+  const vad = new VadDetector();
+  const starts = (ms, level) => {
+    let started = false;
+    for (let t = 0; t < ms; t += 10) {
+      const result = vad.processFrame(frame(level), 16000, {
+        ...options,
+        isAISpeaking: true,
+        allowBargeIn: true,
+        speech: true
+      });
+      started ||= Boolean(result.speechStarted);
+    }
+    return started;
+  };
+  vad.background = 0.03;
+  vad.loudness = 0.03;
+  assert.equal(starts(5000, 0.035), false);
+  assert.equal(starts(600, 0.1), true);
+});
+
+test('someone who speaks softly at the end is heard to the end', () => {
+  const steps = [[500, 0.001, false]];
+  for (let i = 0; i < 6; i++) steps.push([300, 0.1, true], [80, 0.002, true]);
+  for (let i = 0; i < 6; i++) steps.push([300, 0.035, true], [200, 0.002, true]);
+  steps.push([1500, 0.001, false]);
+  const sent = hear(new VadDetector(), steps);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0] > 5000);
+});

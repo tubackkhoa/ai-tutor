@@ -22,6 +22,12 @@ from tutor.ports.identity import (
 # other people pass, and 9% of the owner's clips fail (17% of 1.2 s clips, 13%
 # with voices behind them); 106 of the speakers never failed.
 VOICE_OWNER_MIN = 0.40
+# Music or noise lowers the owner's score but not other people's, so less is
+# enough there. Measured with 40 songs behind 133 speakers (2026-12-26): over
+# music 5-10 dB quieter than the voice 96% of the owner's clips pass at 0.30
+# (86-89% at 0.40), and 1.3-1.6% of other people's.
+SOME_NOISE_OWNER_MIN = 0.35
+NOISY_OWNER_MIN = 0.30
 # From here it may well be the owner: 5% of the owner's clips are below, 2% of
 # other people's are above. Enough only right after the owner spoke.
 VOICE_MAYBE_MIN = 0.30
@@ -36,7 +42,7 @@ VOICE_SAMPLE_MIN = 0.40
 NOISY_RATIO = 0.4
 NOISY_VOICE_OTHER_MAX = 0.15
 MIN_ENROLL_SECONDS = 1.2
-# Below this a voice cannot be judged.
+# Below this a voice cannot be judged, unless noise hides how long it was.
 MIN_VOICED_SECONDS = 0.8
 # Published SFace threshold for "same person".
 FACE_OWNER_MIN = 0.363
@@ -166,11 +172,22 @@ class OwnerIdentity:
         known = self.profile.voices
         if not known:
             return None
-        if self.voice_outdated or voiced_seconds < MIN_VOICED_SECONDS:
+        # Over music few moments stand out, however long someone spoke: such a
+        # clip can still show the owner, but never rules the owner out.
+        too_short = voiced_seconds < MIN_VOICED_SECONDS
+        if self.voice_outdated or (too_short and noise_ratio < NOISY_RATIO):
             return VoiceMatch(Speaker.UNSURE)
         score = _cosine(_mean(known), self._voices.embed(wav_path))
-        if score >= VOICE_OWNER_MIN:
+        if noise_ratio >= NOISY_RATIO:
+            owner_min = NOISY_OWNER_MIN
+        elif noise_ratio >= CLEAR_NOISE_RATIO:
+            owner_min = SOME_NOISE_OWNER_MIN
+        else:
+            owner_min = VOICE_OWNER_MIN
+        if score >= owner_min:
             return VoiceMatch(Speaker.OWNER, score)
+        if too_short:
+            return VoiceMatch(Speaker.UNSURE, score)
         if noise_ratio >= NOISY_RATIO:
             other_max = NOISY_VOICE_OTHER_MAX
         elif voiced_seconds < CLEAR_VOICED_SECONDS or noise_ratio >= CLEAR_NOISE_RATIO:

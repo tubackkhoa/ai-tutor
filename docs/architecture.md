@@ -413,6 +413,18 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   accounts are shared by several people, so real misses are fewer. Five samples
   beat one: 17% instead of 30% missed at 1.2 s with CAM++, 13% instead of 17%
   with B3. Cutting silence did not help. Not tested: children, siblings.
+
+  Background lowers the owner's score but not a stranger's, so the owner needs 0.40 in
+  a clear clip, 0.35 from a noise ratio of 0.2 and 0.30 from 0.4, where a clip is also
+  judged when little of it stands out. Same 40 songs: owner recognised / other people
+  taken for the owner, before and after:
+
+  | Voice over music | Before | After |
+  |---|---|---|
+  | 15 dB | 90% / 0.3% | 92% / 0.6% |
+  | 10 dB | 81% / 0.2% | 93% / 0.8% |
+  | 5 dB | 77% / 0.2% | 95% / 1.1% |
+  | 0 dB | 52% / 0.2% | 88% / 1.0% |
 - Faces: YuNet + SFace (OpenCV) count faces and look for the owner, only in
   Live Vision frames and in pictures a turn already uses. The result is added to
   the live description and the prompt, since the vision model cannot know who
@@ -520,6 +532,12 @@ socket fails because the session ended.
   loud one (steady noise above 0.015 RMS) the voice model decides instead, and once it
   has recognised a voice, its "no voice" ends the utterance even while a dog barks on.
   Sound without any voice is dropped after 3 s. A TV as loud as the speaker still fails.
+- Singing counts as a voice, so loudness decides there: over a background that never
+  falls silent, sound below 40% of the utterance's loudest moment is the background
+  again, and a voice must be 1.4 times the background to pause DORA's reply. Replayed
+  2026-12-26 with 40 songs behind Common Voice sentences (240 scenes with music):
+  utterances still open 8 s after the last word fell from 13 to 8, and replies paused
+  by a song from 12 to 5. In quiet, 8 of 95 long sentences were cut in two, as before.
 - `state/noise_level.js` averages the room without voices. After 20 s above index 5
   DORA speaks 3 dB louder, and returns after 20 s of calm; `audio/playback.js` ramps
   over 2 s and bends peaks instead of clipping them.
@@ -614,8 +632,9 @@ first and decides later:
 - `static/js/transport/turn_pair.js` sends the new utterance on a second
   `/ws/turn` socket. Its first `transcript` promotes that socket and drops the
   old turn. `empty_transcript` without a reason, an error, a too short sound, or
-  6 s without an answer lets the reply go on from the same sample.
-  `empty_transcript` with a reason (`not_owner`) drops the reply in silence.
+  6 s without an answer lets the reply go on from the same sample. So does
+  `not_owner`: a stranger or a singer on the radio cannot take away the reply to the
+  owner. Any other reason (`not_addressed`) drops the reply in silence.
 - History keeps only the part of a dropped reply that was heard, marked as
   interrupted; the interrupting turn is already sent with that history.
 - A second utterance sent before the first has a transcript is joined to it, so

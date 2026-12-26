@@ -29,7 +29,17 @@ export const VAD_DEFAULTS = Object.freeze({
   // The voice model still says "voice" for this long after the last one.
   speechHoldMs: 384,
   // Loud for this long without any voice: barking, birds, a machine.
-  voicelessMs: 3000
+  voicelessMs: 3000,
+  // Singing is a voice too. What tells it from the person talking to DORA is
+  // that the person is louder: a voice pauses DORA's reply only this much above
+  // the background, and one that stays below this share of the utterance's
+  // loudest moment is the background again.
+  overBackground: 1.4,
+  backAtBackground: 0.4,
+  softVoiceSilence: 0.7,
+  loudnessMs: 120,
+  backgroundMs: 2000,
+  forgetBackgroundMs: 10000
 });
 
 export class VadDetector {
@@ -38,6 +48,9 @@ export class VadDetector {
     this.noiseFloor = 0.006;
     this.smoothedRms = 0;
     this.lastRms = null;
+    // Loudness over a syllable, and that of what sings on after the speaker.
+    this.loudness = 0;
+    this.background = 0;
     this.quietMs = Infinity;
     this.reset();
   }
@@ -57,6 +70,9 @@ export class VadDetector {
     this.utteranceFloor = 0;
     this.utterancePeak = 0;
     this.voiceHeard = false;
+    this.loudestMoment = 0;
+    this.quietestMoment = Infinity;
+    this.afterVoice = { ms: 0, sum: 0 };
   }
 
   // Something to hear now or a moment ago, a voice or not.
@@ -86,6 +102,8 @@ export class VadDetector {
     const rms = this._rms(chunk);
     this.smoothedRms = this.smoothedRms * 0.65 + rms * 0.35;
     this.lastRms = rms;
+    this.loudness +=
+      (rms - this.loudness) * Math.min(1, chunkMs / this.options.loudnessMs);
     this.quietMs = rms > this.options.soundRms ? 0 : this.quietMs + chunkMs;
     const level = Math.min(
       100,
@@ -107,6 +125,10 @@ export class VadDetector {
     } else if (options.speech && this.loudRoom) {
       startThreshold = 0;
       continueThreshold = 0;
+    }
+    if (options.speech && this._isBackground(options.isAISpeaking)) {
+      if (this.state === 'listening') startThreshold = Infinity;
+      else continueThreshold = Infinity;
     }
 
     if (this.state === 'listening') {
@@ -142,6 +164,7 @@ export class VadDetector {
     // Holds the quiet before the onset and the onset itself, each sample once.
     this.preRollChunks.push(chunk);
     this.preRollMs += chunkMs;
+    this._trackBackground(chunkMs, options.speech);
     while (
       this.preRollMs > this.options.preRollMs + this.speechCandidateMs &&
       this.preRollChunks.length > 1
@@ -194,6 +217,7 @@ export class VadDetector {
     this.utteranceChunks.push(chunk);
     this.totalUtteranceMs += chunkMs;
     this._trackSteadyNoise(chunkMs);
+    this._trackLoudness(chunkMs);
     let prefetch = null;
     let prefetchCancelled = false;
 
@@ -205,10 +229,17 @@ export class VadDetector {
         prefetchCancelled = true;
       }
     } else {
-      if (this.silenceDurationMs === 0 && continueThreshold === Infinity) {
+      if (
+        this.silenceDurationMs === 0 &&
+        speech === false &&
+        continueThreshold === Infinity
+      ) {
         this.silenceDurationMs = this.options.speechHoldMs;
       }
-      this.silenceDurationMs += chunkMs;
+      // A voice that goes on softly may still be the speaker's: wait longer.
+      const softVoice = speech && continueThreshold === Infinity;
+      this.silenceDurationMs +=
+        chunkMs * (softVoice ? this.options.softVoiceSilence : 1);
       if (this._shouldPrefetch(silenceMs)) {
         this.prefetchPending = true;
         prefetch = encodeWav16k(mergeFloat32Chunks(this.utteranceChunks));
@@ -238,6 +269,9 @@ export class VadDetector {
       const onlyNoise =
         !this.voiceHeard &&
         this.utterancePeak < this.utteranceFloor * 1.35;
+      if (this.afterVoice.ms) {
+        this.background = this.afterVoice.sum / this.afterVoice.ms;
+      }
       const utteranceReady = onlyNoise ? null : this.commit();
       if (onlyNoise) this.reset();
       return {
@@ -281,6 +315,45 @@ export class VadDetector {
       this.silenceDurationMs >= prefetchSilenceMs &&
       this.speechDurationMs >= minUtteranceMs
     );
+  }
+
+  // A voice no louder than what was there all along: somebody singing in the
+  // background, not the person who talks to DORA.
+  _isBackground(interrupting) {
+    const { soundRms, overBackground, backAtBackground } = this.options;
+    if (this.state === 'listening') {
+      return (
+        interrupting &&
+        this.background > soundRms &&
+        this.loudness < this.background * overBackground
+      );
+    }
+    // Pauses of someone speaking in a quiet room are silent.
+    return (
+      this.quietestMoment > soundRms &&
+      this.loudness < this.loudestMoment * backAtBackground
+    );
+  }
+
+  // Without a voice it is slowly forgotten: a song has breaks, but a bark says
+  // nothing about how loud a voice must be.
+  _trackBackground(chunkMs, speech) {
+    const { backgroundMs, forgetBackgroundMs } = this.options;
+    const [target, ms] = speech
+      ? [this.loudness, backgroundMs]
+      : [0, forgetBackgroundMs];
+    this.background += (target - this.background) * Math.min(1, chunkMs / ms);
+  }
+
+  _trackLoudness(chunkMs) {
+    this.loudestMoment = Math.max(this.loudestMoment, this.loudness);
+    this.quietestMoment = Math.min(this.quietestMoment, this.loudness);
+    if (this.silenceDurationMs > 0) {
+      this.afterVoice.ms += chunkMs;
+      this.afterVoice.sum += this.loudness * chunkMs;
+    } else if (this.afterVoice.ms) {
+      this.afterVoice = { ms: 0, sum: 0 };
+    }
   }
 
   _trackSteadyNoise(chunkMs) {

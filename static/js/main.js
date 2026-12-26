@@ -1313,7 +1313,9 @@ function onInterruptionUndecided({ type, reason, message }) {
     provisionalTurn = null;
     return;
   }
-  if (type === 'empty' && reason) {
+  // A stranger or a singer on the radio must not take the owner's reply away:
+  // 'not_owner' goes on like a sound without words.
+  if (type === 'empty' && reason && reason !== 'not_owner') {
     // Someone did speak, but not to DORA: she stays silent.
     bargeIn.someoneSpoke();
     candidateUtterance = null;
