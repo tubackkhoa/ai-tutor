@@ -9,14 +9,14 @@ Source: `DORA General Behavior Orchestration (1).pdf`
 The [GBO] General Behavior Orchestration center is implemented as one
 provider-neutral application service:
 
-- `tutor/application/behavior_orchestrator.py` arbitrates the active behavior
+- `robot/tutor/application/behavior_orchestrator.py` arbitrates the active behavior
   and capability set.
-- `tutor/domain/behavior.py` owns the stable capability, mode, expression, and
+- `robot/tutor/domain/behavior.py` owns the stable capability, mode, expression, and
   decision contracts.
 - `TurnService` consumes one behavior plan per turn and remains responsible for
   streaming, cancellation, TTS, and WebSocket event ordering.
 
-The orchestrator does not call model SDKs or browser APIs. It combines the
+The orchestrator does not call model SDKs or devices. It combines the
 existing Perception, Language, Memory, Safety, Expression, Session, and
 Extension capabilities without moving their implementations out of their
 established modules.
@@ -45,7 +45,7 @@ not the primary behavior.
 | [SYN] Synergizing | Active-capability plan and multi-capability synergy flag | Implemented |
 | [SAF] Safety filters | LangGraph child-safety flow (`orchestration/safety_flow.py`): bilingual rules, optional classifier, fixed support/redirect replies, category guidance | Implemented |
 | [PER] Perception | Existing visual-intent planner plus image/live-context routing | Implemented for camera/image |
-| [AUD] Audio perception | Browser microphone, VAD, and STT pipeline | Implemented baseline |
+| [AUD] Audio perception | Microphone, VAD, and STT pipeline | Implemented baseline |
 | [CAM] Camera perception | Consent-bound Camera Ready, capture, upload, and Live Vision | Implemented |
 | [DIA] Diagnostics | Image/audio context reaches the multimodal model | Implemented for model-based diagnosis |
 | [DEC] Action decision | Behavior plan chooses visual, memory, learning, or conversational action | Implemented baseline |

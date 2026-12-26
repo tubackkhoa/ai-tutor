@@ -6,7 +6,7 @@ Reads a short clip of one person speaking, extracts a VieNeu-TTS voice profile
 once, on any machine with ``requirements-voice-clone.txt`` installed; copy the
 profile to the device.
 
-    python scripts/enroll_voice.py data/my_voice.wav --consent \\
+    python robot/scripts/enroll_voice.py data/my_voice.wav --consent \\
         --segments 0-6.4,14.1-16.1 --preview "Xin chào! Hello, I'm DORA."
 
 The reference is cut to speech only: long pauses and clipped frames are

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Measure memory recall on the invented child in tests/fixtures.
 
-  python scripts/eval_memory.py                # both halves, by question type
-  python scripts/eval_memory.py --half heldout --misses
-  python scripts/eval_memory.py --minilm models/embedding/<folder>
+  python robot/scripts/eval_memory.py                # both halves, by question type
+  python robot/scripts/eval_memory.py --half heldout --misses
+  python robot/scripts/eval_memory.py --minilm models/embedding/<folder>
 
 Tune on the "tune" half only; report the held-out half. Uses a temporary
 database and never reads the data folder or .env.

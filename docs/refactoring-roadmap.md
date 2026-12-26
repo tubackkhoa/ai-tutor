@@ -1,5 +1,8 @@
 # Incremental Refactoring Roadmap
 
+> History of the web version, kept for its reasons. Paths are from before the split into
+> `robot/` and `mobile/` (2026-12-26); see `architecture.md` for today's layout.
+
 Status: Pipecat bilingual runtime complete, 2026-12-11
 
 The user approved the modularization and companion expansion. The voice tutor,

@@ -135,7 +135,7 @@ def ensure_models(
             problems[path] = "no known download source"
             logger.warning(
                 "Missing model %s and no known download source; "
-                "run scripts/setup_edge_models.py or fix its path in .env.",
+                "run robot/scripts/setup_edge_models.py or fix its path in .env.",
                 path,
             )
             continue

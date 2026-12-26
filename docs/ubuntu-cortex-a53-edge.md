@@ -1,6 +1,7 @@
 # Ubuntu ARM64 / Cortex-A53 Edge Deployment
 
-Status: Pipecat bilingual profile, 2026-12-11
+Status: plan. The robot runs on a Mac today; nothing below has been run on a board
+since the browser was removed (2026-12-26).
 
 ## Target Hardware
 
@@ -11,17 +12,17 @@ Status: Pipecat bilingual profile, 2026-12-11
 - Main camera: 5 MP
 - Audio: one microphone input and one 3 W speaker
 - OS: Ubuntu ARM64
-- Browser: Chromium/kiosk mode
+- No desktop and no browser: SDL can draw straight to the screen (KMSDRM)
 
 ## Runtime Components
 
 Local:
 
-- FastAPI and one Uvicorn worker;
-- Chromium browser VAD, microphone capture, and PCM playback;
+- one Python process: face, microphone, loudspeaker, and FastAPI for the phone;
+- Silero VAD;
 - Whisper Tiny language identification and English Faster Whisper Base, only with
   `SPOKEN_LANGUAGES=en,vi` (the default is `vi`);
-- owner recognition: CAM++ voice, YuNet/SFace faces, loaded once enrolled;
+- owner recognition: ReDimNet2-B3 voice, YuNet/SFace faces, loaded once enrolled;
 - Vietnamese Gipformer 1.5 68M INT8 through sherpa-onnx;
 - Pipecat `PiperTTSService` with cached English and Vietnamese voices;
 - PyAV/libav for non-contract audio normalization;
@@ -90,11 +91,11 @@ competing speech is the remaining weak spot and is better handled by turn
 gating and microphone placement than by the STT model.
 
 To compare against the previous model or another Vietnamese Sherpa transducer,
-fetch it (`python scripts/setup_edge_models.py --with-legacy-vi-30m`), record
+fetch it (`python robot/scripts/setup_edge_models.py --with-legacy-vi-30m`), record
 device-microphone clips with reference transcripts, then on the A53 run:
 
 ```bash
-python scripts/compare_vi_stt.py recordings/vi.tsv \
+python robot/scripts/compare_vi_stt.py recordings/vi.tsv \
   --model gipformer=models/sherpa-onnx/gipformer1.5-68M-rnnt-int8 \
   --model legacy30m=models/sherpa-onnx/sherpa-onnx-zipformer-vi-30M-int8-2026-02-09 \
   --threads 2 --max-p95-ms <budget> --details /tmp/vi-details.tsv
@@ -139,8 +140,7 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | Component | Target |
 |-----------|--------|
 | Ubuntu and services | 350-500 MB |
-| Chromium kiosk | 300-500 MB |
-| Python API | 120-220 MB |
+| Python, face and phone API | 150-250 MB (estimate) |
 | Whisper Tiny LID | 80-160 MB |
 | English Base | 300-500 MB |
 | Vietnamese Gipformer 1.5 INT8 | 200-300 MB |
@@ -149,14 +149,12 @@ Exact Cortex-A53 use must be measured. Reference targets:
 | LangGraph child-safety flow | 40-60 MB |
 | Optional cloned voice, VieNeu v3 Nano | 400-500 MB |
 
-Run one Uvicorn worker and keep Live Vision off when memory is tight.
-
 The cloned voice is optional and not in the default budget. On the 2 GB device
 enroll with `--model v3nano` (the Turbo default, 1.1-1.4 GB, does not fit);
 `TTS_CLONE_LANGUAGES=auto` then keeps English on Piper. Use
 `TTS_CLONE_STEPS=8` if replies start too slowly, and measure first audio and
 peak RSS before enabling it for children. Enroll on a desktop
-(`scripts/enroll_voice.py`) and copy only `data/voice/clone_profile.json` to
+(`robot/scripts/enroll_voice.py`) and copy only `data/voice/clone_profile.json` to
 the device.
 
 ## Language Policy
@@ -186,50 +184,17 @@ configuration. API keys must never be logged, returned, or committed.
 ## Install
 
 ```bash
-cd /opt/dora/ai_tutor
-./deploy/install-ubuntu-arm64.sh
+sudo apt install libportaudio2
+python3 -m venv .venv
+.venv/bin/pip install -r robot/requirements.txt
+cp .env.example .env            # then set DEEPSEEK_API_KEY
+.venv/bin/python robot/scripts/setup_edge_models.py
+SDL_VIDEODRIVER=kmsdrm .venv/bin/python robot/app.py --fullscreen
 ```
 
-Edit `.env` and provide the DeepSeek key. Then:
-
-```bash
-.venv/bin/python -m uvicorn app:app \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --workers 1 \
-  --limit-concurrency 2
-```
-
-Open:
-
-```text
-http://127.0.0.1:8000
-```
-
-Kiosk:
-
-```bash
-./deploy/run-kiosk.sh
-```
-
-## Audio Contract
-
-Browser microphone to server:
-
-- 16 kHz;
-- mono;
-- little-endian PCM16;
-- WAV container;
-- 16 kHz path bypasses decode/resample.
-
-Server to browser:
-
-- `tts_start.sample_rate` before the first audio byte;
-- raw little-endian PCM16;
-- no WAV header after `tts_start`.
-
-The browser schedules each chunk through Web Audio. Barge-in and stop-audio
-invalidate the current socket and scheduled sources.
+`kmsdrm` draws without a desktop; the user needs the groups `video`, `render`, `input`
+and `audio`. Leave the variable out under a desktop. The old install and kiosk
+scripts are gone; a systemd unit and a disk image come once a board is chosen.
 
 ## Validation
 
@@ -243,29 +208,25 @@ from pipecat.services.piper.tts import PiperTTSService"
 2. Run a five-second English WAV:
 
 ```bash
-python scripts/check_stt.py /tmp/speech_en.wav
+python robot/scripts/check_stt.py /tmp/speech_en.wav
 ```
 
 3. Run a Vietnamese WAV with the same model:
 
 ```bash
-python scripts/check_stt.py /tmp/speech_vi.wav
+python robot/scripts/check_stt.py /tmp/speech_vi.wav
 ```
 
 The script reports load time, inference time, peak RSS, detected configuration,
 and transcript. It uses the real Pipecat service.
 
 4. Confirm Piper first chunk and sample rate for both languages.
-5. Open Chromium at 1024 x 600 and check touch controls and audio unlock.
-6. Verify microphone/camera permission and immediate off controls.
-7. Verify stop-audio and barge-in.
-8. Verify DeepSeek failures return a typed error without hanging the socket.
+5. Check the face at 1024 x 600: smooth, and the right way up.
+6. Pair a phone; open and close the microphone.
+7. Check Stop, and that the robot does not answer its own voice.
+8. Unplug the network: DORA must say that she cannot answer.
 
-Check health:
-
-```bash
-curl -s http://127.0.0.1:8000/api/health | python -m json.tool
-```
+Check health at `/api/health` in the browser of a paired phone.
 
 Required fields:
 
@@ -282,6 +243,7 @@ Record:
 - English and Vietnamese transcript latency;
 - first DeepSeek text delta;
 - first Piper PCM chunk;
-- barge-in to silence;
+- Stop to silence;
+- frame time of the face;
 - idle and active RSS;
-- successful microphone, camera, and speaker session in kiosk mode.
+- a successful conversation with the real microphone and loudspeaker.

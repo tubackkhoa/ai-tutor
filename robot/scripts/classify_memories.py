@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Give memories from before sharing levels a level: open, ask or private.
 
-  python scripts/classify_memories.py --dry-run
-  python scripts/classify_memories.py
+  python robot/scripts/classify_memories.py --dry-run
+  python robot/scripts/classify_memories.py
 
 Unclassified memories already count as private, so running this is optional. The
 memories go to the same language model that extracted them. The database is copied

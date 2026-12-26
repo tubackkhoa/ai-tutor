@@ -32,7 +32,8 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 | Unit | Prompts, history, intent classification, memory ranking/dedup, WAV/VAD | Seconds | Every pure-logic change |
 | Adapter contract | PyAV/libav, Pipecat Whisper/Piper frame translation, DeepSeek SSE, SQLite against fakes/mocks | Seconds | Provider changes |
 | Integration | `/ws/turn`, vision request/response, memory APIs, real ASGI stack | Seconds | Any route/orchestration change |
-| Browser | Camera consent/modes, visual cache, WAV/VAD/playback, transport, memory client | Fast and deterministic | Frontend changes |
+| Body | Face, screen, utterance cutting, talking, pairing, control socket, against fake devices | Seconds | Changes in `robot/body` |
+| Phone page | `node --check`, then a paired phone or Playwright at 390 px | Manual | Changes in `mobile/` |
 | Hardware smoke | Real multilingual Pipecat Whisper/Piper, DeepSeek, camera, mic, speakers | Manual/Ubuntu ARM64 | Before releases |
 
 ## Critical Regression Cases
@@ -135,15 +136,15 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - DORA speaks first only about a lasting mood of the owner, once, and stays
   silent when the picture disagrees; nothing of it is remembered.
 - With an enrolled voice, other speakers get `reason: not_owner` and no LLM call.
-- Steady background noise alone never becomes a turn (browser VAD).
-- A loud sound that is no voice does not pause the reply; without the voice
-  model loudness alone still does (`speech_gate.test.js`, `vad.test.js`).
-- Barking after the last word does not hold an utterance open; a voice hardly louder
-  than a fan still makes a turn; in a quiet room the voice model cannot drop a soft
-  voice (`vad.test.js`).
-- Unknown or malformed messages between the test page and the conversation page are
-  ignored; without test controls nothing of either is loaded or sent
-  (`test_controls.test.js`, `test_admin.py`).
+- Steady background noise alone never becomes a turn (`test_utterance.py`).
+
+### Body And Phone
+
+- Without pairing every route but the page itself is refused, WebSockets included;
+  a wrong code is counted, and forgetting phones ends their open connections.
+- The microphone opens only on an order, and closes at once.
+- Nothing said while the robot speaks becomes a turn.
+- Lips, subtitle and faces follow the sound played, not the sound queued.
 
 ### History And Configuration
 
@@ -221,22 +222,10 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 
 ### Cancellation And Barge-In
 
-- Client stop-audio closes the active turn and stops scheduled playback.
-- Barge-in invalidates the old turn before sending the new turn.
-- Late events from an older turn are ignored by the browser.
+- Stop ends the active turn and the queued sound; late events of it are ignored.
 - WebSocket disconnect stops LLM streaming, Pipecat TTS generation, and queued
   sentences.
 - A failed provider cannot leave an asyncio task or queue shutdown hung.
-- Socket close finalization waits for pending async message handlers.
-- A missed Web Audio `onended` callback cannot leave the microphone blocked.
-
-### Browser Compatibility
-
-- AudioContext is unlocked from the microphone user gesture in Chromium.
-- The same unlocked context is reused across streamed replies.
-- Visibility loss discards partial VAD audio and does not submit it.
-- AudioWorklet fallback to ScriptProcessor still captures frames.
-- Pause/resume and session teardown release media tracks and nodes.
 
 ## Test Design
 
@@ -245,35 +234,27 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Use `httpx.MockTransport` for DeepSeek SSE streaming and failure tests.
 - Generate short deterministic WAV data in fixtures instead of committing
   private speech.
-- Export pure browser VAD/WAV helpers as ES modules for Node tests.
-- Inject fake `getUserMedia`, fetch, and provider interfaces for camera/memory tests.
-- Use Playwright or the Codex browser tooling only for browser integration; use
-  unit tests for deterministic state-machine cases.
+- Give the robot a fake loudspeaker, microphone and voice model
+  (`tests/body/fakes.py`), and temporary data folders, never the real ones.
 - Keep a separate opt-in hardware marker/suite for real Pipecat STT/TTS.
 
 ## Tooling
 
 - Python: `pytest`, FastAPI test client, and `httpx.MockTransport`.
-- Browser: Node's built-in test runner for pure modules; Playwright remains the
-  next step for Chromium audio lifecycle coverage.
+- Phone page: `node --check`, and Playwright for a full trial.
 - Coverage: prioritize domain/application boundaries, not a project-wide
   percentage that encourages model-loading tests.
 
 ## Commands
+
+From `robot/`:
 
 ```bash
 python -m pytest -q
 python -m pytest tests/unit/test_speech_text.py
 python -m pytest tests/contract/test_pipecat_whisper_adapter.py
 python -m pytest tests/integration/test_ws_turn.py
-node --test tests/browser/*.test.js
-```
-
-The current browser tests use `.test.js` under `package.json` with
-`"type": "module"`:
-
-```bash
-node --test tests/browser/*.test.js
+node --check ../mobile/app.js
 ```
 
 The hardware smoke suite must be documented separately and remain opt-in.
@@ -286,9 +267,10 @@ Record on the reference Ubuntu ARM64 machine:
 - transcript event delay after audio frame;
 - first assistant text delay;
 - first PCM chunk delay;
-- barge-in to audio stop delay;
+- frame time of the face;
+- Stop to silence delay;
 - idle and active memory;
-- successful session in Chromium and Chromium kiosk with both voice files.
+- a successful conversation with the real microphone and loudspeaker.
 
 After each streaming refactor, compare against that baseline. A structural
 refactor should not intentionally change latency, VAD thresholds, sentence

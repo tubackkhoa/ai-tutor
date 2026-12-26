@@ -70,7 +70,7 @@ class VoiceProfile:
 def load_voice_profile(path: Path) -> VoiceProfile:
     if not path.exists():
         raise ProviderUnavailableError(
-            f"Missing cloned-voice profile {path}; run scripts/enroll_voice.py first."
+            f"Missing cloned-voice profile {path}; run robot/scripts/enroll_voice.py first."
         )
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("format") != PROFILE_FORMAT:

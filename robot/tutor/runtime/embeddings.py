@@ -27,7 +27,7 @@ def build_embedder(settings: Settings) -> EmbeddingProvider:
     except Exception as exc:  # noqa: BLE001 - memory must work without the model
         logger.warning(
             "MEMORY_EMBEDDING=minilm but %s cannot be used (%s); memories are "
-            "compared by letters. Run scripts/setup_edge_models.py "
+            "compared by letters. Run robot/scripts/setup_edge_models.py "
             "--with-memory-embedding and restart.",
             folder,
             type(exc).__name__,

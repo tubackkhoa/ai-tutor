@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#071632" />
+    <title>Điều khiển DORA</title>
+    <link rel="stylesheet" href="/mobile/style.css" />
+    <script type="module" src="/mobile/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>DORA</strong>
+      <span id="phase" role="status">Đang kết nối…</span>
+    </header>
+
+    <main id="pairing" hidden>
+      <h1>Ghép với robot</h1>
+      <p>Nhập mã 6 số đang hiện trên màn hình robot.</p>
+      <form id="pairForm">
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"
+          aria-label="Mã 6 số" placeholder="000 000" required />
+        <button class="main">Ghép</button>
+      </form>
+      <p id="pairProblem" class="problem" role="alert"></p>
+    </main>
+
+    <main id="control" hidden>
+      <p id="notice" class="notice" role="status" hidden></p>
+
+      <section class="listen">
+        <button id="listen" class="main big" aria-pressed="false">Bật micro của robot</button>
+        <button id="hush" class="big" disabled>Dừng nói</button>
+      </section>
+
+      <section>
+        <h2>Nói chuyện</h2>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="sayForm" class="row">
+          <input id="sayText" maxlength="2000" autocomplete="off" aria-label="Nhắn cho DORA"
+            placeholder="Nhắn cho DORA" />
+          <button class="main">Gửi</button>
+        </form>
+        <button id="newConversation" class="quiet">Bắt đầu cuộc trò chuyện mới</button>
+      </section>
+
+      <section>
+        <h2>Biểu cảm</h2>
+        <div id="expressions" class="grid"></div>
+      </section>
+
+      <section>
+        <h2>Âm lượng</h2>
+        <input id="volume" type="range" min="0" max="100" aria-label="Âm lượng của robot" />
+      </section>
+
+      <section>
+        <h2>Giọng chủ nhân</h2>
+        <p id="voiceStatus"></p>
+        <div class="row">
+          <button id="takeSample">Lấy một mẫu giọng</button>
+          <button id="forgetVoice" class="danger">Xóa mẫu</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Ký ức</h2>
+        <form id="memoryForm" class="row">
+          <input id="memoryText" maxlength="1000" autocomplete="off" aria-label="Ký ức mới"
+            placeholder="Thêm điều DORA nên nhớ" />
+          <button class="main">Thêm</button>
+        </form>
+        <p id="memoryProblem" class="problem" role="alert"></p>
+        <div id="memories"></div>
+      </section>
+
+      <section>
+        <h2>Điện thoại</h2>
+        <div class="row">
+          <button id="invite">Ghép thêm điện thoại</button>
+          <button id="forgetPhones" class="danger">Bỏ ghép tất cả</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

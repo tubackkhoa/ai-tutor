@@ -7,7 +7,7 @@ Status: implemented, 2026-12-08
 **Name:** DORA Living Constitution
 
 **DFII:** 13/15 — strong contextual fit, high visual distinction, low
-implementation risk in the existing vanilla HTML/CSS/JS frontend.
+implementation risk in plain HTML, CSS and OpenCV drawing.
 
 The interface borrows the organizational logic of the supplied DORA Product
 Genesis document rather than copying its pages:
@@ -42,44 +42,22 @@ and companion system, not like opening a generic AI chat dashboard.
 
 ## Layout
 
-Desktop pairs the face (1.6) with the conversation (1); the control panels sit
-in a row below:
-
-1. **Face panel** — DORA's face, the largest surface of the page, with the
-   status line, microphone, pause, and stop controls under it.
-2. **Conversation panel** — reading and writing, beside the face.
-3. **Perception panel** — explicit Camera Ready, Live Vision, and Off states.
-4. **Voice presence panel** — input signal and voice settings.
-5. **Memory panel** — collapsible long-term memory management.
-
-Mobile collapses to a single document column, face first, while retaining the
-numbering and technical hierarchy.
+The robot's screen holds only DORA: the face in the upper part, then one or two
+subtitle lines and the voice bars. The pairing code replaces the face while it shows.
+Everything to press or read at length is on the phone (`mobile/`), a single column of
+numbered sections usable at 390 px.
 
 ## Face
 
-- `static/js/ui/dora_face.js` draws; `face_director.js` decides what to show;
-  `face_frame.js` owns the DOM around it. `static/data/expressions.json` is the
-  only list of expressions, for the browser and the server.
-- The face reads `--navy`, `--paper`, and `--magenta`; the bars below it use
+- `robot/body/face/drawing.py` draws; `director.py` decides what to show; `screen.py`
+  places the words, bars and signs. `robot/assets/expressions.json` is the only list
+  of expressions.
+- The face uses `--navy`, `--paper`, and `--magenta`; the bars below it use
   `--blue`, or `--amber` and `--red` when noise makes it hard to hear.
-- Signs on the face (camera open, connection lost, hard to hear) carry text and
-  never change the expression. The camera sign has no off switch.
+- Signs on the face (microphone open, connection lost, hard to hear) carry text and
+  never change the expression.
 - The bars follow the microphone only and rest while DORA speaks.
 - DORA is never shown sad, angry, or pleading.
-- Presentation mode fills the screen with the face, one subtitle line, and the
-  signs.
-
-## Test Page
-
-- `/admin` (`static/admin.html`, `static/js/admin/`, `static/css/admin.css`)
-  exists only with `TEST_CONTROLS=true`. It opens in its own window beside the
-  conversation, one narrow column of folding clusters, usable at 480 px.
-- The two windows talk over a `BroadcastChannel` (`static/js/state/`
-  `test_protocol.js`). Sound and microphone stay in the conversation page; the
-  test page only sends orders and never opens a microphone or a camera.
-- Simulated sound (`static/js/audio/sim_mixer.js`) enters the microphone's input
-  bus, not the speakers. While it is on, the face shows a small "giả lập" sign.
-- `scripts/make_sim_sounds.py` makes the placeholder sounds.
 
 ## Differentiation Anchor
 
@@ -87,40 +65,27 @@ The interface is recognizable without its product name because every screen
 sits inside a constitutional page frame and uses numbered system layers,
 technical codes, magenta decrees, blue links, and red/amber boundary notes.
 
-## UX Mapping
-
-| Product concept | Interface expression |
-|-----------------|----------------------|
-| Companion identity | DORA masthead and Personality Layer |
-| Embodiment | `00 / DORA`, the living face |
-| Conversation | `01 / Hội thoại sống` |
-| Vision and environment | `02 / Perception` with consent states |
-| Voice presence | `03 / Voice presence` and live input signal |
-| Memory and continuity | `04 / Long-term memory` |
-| Privacy rules | Red constitutional annotation |
-| Camera transmission boundary | Amber dashed perception panel |
-
 ## Interaction Rules
 
 - Primary actions use cobalt fill; destructive or privacy actions use red text.
-- Camera Ready and Live Vision are selectable mode cards, not generic toggles.
-- Camera Off remains visually available at all times.
+- Whether the microphone is open is always visible, on the robot and on the phone.
+- Deleting takes two taps; there are no browser dialogs, which a WebView may not show.
 - Conversation messages read as document entries with blue/magenta side rules.
 - System status uses mono-spaced metadata, not decorative pills.
 - Motion is limited to the face, state pulses, hover shifts, and the recorder
   signal.
-- Prompt and memory panels preserve the same document hierarchy when expanded.
+- Panels preserve the same document hierarchy when expanded.
 
 ## Accessibility
 
 - Maintain WCAG-readable dark text on white/soft wash backgrounds.
 - Preserve keyboard focus outlines on all controls.
-- Keep large touch targets for mobile camera and voice actions.
+- Keep large touch targets for voice actions.
 - Respect `prefers-reduced-motion`.
 - Do not encode mode only by color; text labels remain explicit.
 
 ## Differentiation Callout
 
 This avoids generic UI by turning every operational area into a numbered layer
-of a living DORA constitution, instead of presenting camera, voice, memory, and
+of a living DORA constitution, instead of presenting voice, memory, and
 chat as unrelated rounded cards.

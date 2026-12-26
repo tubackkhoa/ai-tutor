@@ -1,53 +1,29 @@
-# AI Tutor Architecture
+# DORA Architecture
 
-Status: Pipecat bilingual local voice runtime implemented, 2026-12-11
+Status: robot without a browser, phone as remote control, 2026-12-26
 
 ## Summary
 
-DORA remains a modular monolith behind a small FastAPI entrypoint. Pipecat owns
-the language-specific STT and TTS services, while a dedicated local language-ID
-adapter routes audio first. DORA keeps provider-neutral
-ports for deterministic tests, turn orchestration, camera/memory policy, and
-the stable browser protocol.
-
-Text and image completion have one backend: DeepSeek Flash through the
-OpenAI-compatible HTTP/SSE adapter. Ollama, alternate provider selection,
-OpenVINO STT, and the custom Piper wrapper are removed.
+One Python process is the whole robot. `robot/body` draws the face, listens and
+speaks; `robot/tutor` is the mind, a modular monolith with provider-neutral ports.
+`mobile/` is a plain web page that a phone opens from the robot over the local
+network. Text and image completion have one backend: DeepSeek Flash.
 
 ## Runtime Flow
 
 ```text
-Browser text / microphone / image / Camera Ready / Live Vision
-  -> bounded browser conversation history
-  -> /ws/turn validated config and optional 16 kHz mono PCM16 WAV
-  -> LanguageRoutedSTT
-       -> Whisper Tiny language identification
-       -> en: Pipecat Whisper base.en
-       -> vi: Gipformer 1.5 68M INT8 (Sherpa Zipformer)
-       -> en vs vi only (vi pools zh/th/km/... confusions)
-       -> unsure: COMPANION_LANGUAGE engine; no speech: empty transcript, no LLM
-  -> normalize transcript
-  -> ChildSafetyFlow (LangGraph): screen -> classify? -> support/redirect/guide/allow
-       -> support/redirect: fixed reply, no memory/camera/tools/model call
-  -> BehaviorOrchestrator
-       -> English/Vietnamese dominant-language detection
-       -> safety, perception, memory, learning, and conversation arbitration
-  -> visual intent request/reuse when needed
-  -> ConversationOrchestrator and local SQLite memory
-  -> DeepSeek Flash streaming completion
-  -> text_delta immediately
-  -> sentence splitter
-  -> PipecatPiperTTS
-       -> English Piper voice or Vietnamese Piper voice
-       -> Pipecat PiperTTSService
-  -> tts_start + 22.05 kHz little-endian PCM16 chunks
-  -> browser Web Audio scheduling
-  -> text_done + tts_done
+microphone (sounddevice, 16 kHz)          phone: typed text, orders, memories
+  -> UtteranceCutter (Silero VAD)           -> PhoneGate -> /ws/control, /api/*
+  -> Talk  <-------------------------------------'
+  -> TurnService, called directly, no socket in between
+       -> STT -> transcript gate -> owner and noise (scene)
+       -> ChildSafetyFlow (LangGraph): support/redirect/guide/allow
+       -> BehaviorOrchestrator -> memory -> DeepSeek stream -> sentence splitter
+       -> TTS, sentence by sentence
+  -> Talk
+       -> Speaker: one queue of sound, with the text and faces pinned to it
+       -> Director -> Face -> Screen -> Window (60 frames a second)
 ```
-
-The browser still sends one JSON configuration frame and then one binary audio
-frame. The backend still emits the existing ordered JSON events and raw PCM16
-audio without a WAV header.
 
 ## Boundaries
 
@@ -79,67 +55,81 @@ The voice adapters expose only the existing `SpeechToText` and
 ## Folder Structure
 
 ```text
-.
-├── app.py
+robot/
+├── app.py                 entry point: window on the main thread, the rest beside it
+├── body/
+│   ├── robot.py           builds the body around the mind
+│   ├── talk.py            listen -> reply -> speak; history of the conversation
+│   ├── state.py           what phones are told
+│   ├── phones.py          pairing code and keys of paired phones
+│   ├── api.py             PhoneGate, /api/pair, /api/expressions, /ws/control
+│   ├── face/              pose, drawing, director, screen, window
+│   └── audio/             microphone, voice_model, utterance, speaker
 ├── tutor/
-│   ├── main.py
-│   ├── config.py
-│   ├── api/
-│   │   ├── http.py
-│   │   ├── memory.py
-│   │   ├── vision.py
-│   │   └── ws_turn.py
-│   ├── application/
-│   │   ├── behavior_orchestrator.py
-│   │   ├── conversation_orchestrator.py
-│   │   ├── early_reply.py
-│   │   ├── events.py
-│   │   ├── memory_manager.py
-│   │   ├── text_stream.py
-│   │   ├── turn_service.py
-│   │   ├── voice_style.py
-│   │   └── vision_orchestrator.py
-│   ├── orchestration/
-│   │   ├── agent.py
-│   │   ├── safety_flow.py
-│   │   ├── workflow.py
-│   │   └── workflows/{web_search,mcp_tool}.py
-│   ├── contracts/
-│   │   ├── memory.py
-│   │   ├── vision.py
-│   │   └── ws_turn.py
-│   ├── domain/
-│   │   ├── behavior.py
-│   │   ├── child_safety.py
-│   │   ├── language.py
-│   │   ├── messages.py
-│   │   ├── prompts.py
-│   │   └── speech_text.py
-│   ├── ports/
-│   │   ├── audio.py
-│   │   ├── language_id.py
-│   │   ├── llm.py
-│   │   ├── memory.py
-│   │   ├── providers.py
-│   │   ├── stt.py
-│   │   ├── tools.py
-│   │   ├── tts.py
-│   │   └── vision.py
-│   ├── adapters/
-│   │   ├── audio/pyav.py
-│   │   ├── stt/{pipecat_whisper,routed,sherpa_zipformer,whisper_language_id}.py
-│   │   ├── tts/{chotu_onnx,chotu_g2p,chotu_styles,pipecat_piper,vieneu_clone,routed}.py
-│   │   ├── openai_compatible/{chat,vision,common}.py
-│   │   ├── mcp/{client,config}.py
-│   │   └── memory/{hashing,onnx_sentence,unigram_tokenizer,sqlite}.py
-│   └── runtime/providers.py
-├── static/
-│   ├── index.html
-│   ├── css/
-│   └── js/{audio,camera,memory,state,transport,ui}/
-├── tests/{unit,contract,integration,browser}/
-└── docs/
+│   ├── main.py, config.py
+│   ├── api/               memory, identity, vision, health and /ws/turn routes
+│   ├── application/       turn, memory, scene, behavior and vision orchestration
+│   ├── orchestration/     child-safety flow, tool loop, workflows
+│   ├── domain/            prompts, language, safety rules, speech text
+│   ├── contracts/         validated HTTP and WebSocket schemas
+│   ├── ports/             provider-neutral interfaces
+│   ├── adapters/          STT, TTS, DeepSeek, MCP, SQLite, identity models
+│   └── runtime/           the only concrete provider composition root
+├── assets/                expressions.json, font, small models
+├── scripts/
+└── tests/{unit,contract,integration,body}/
+mobile/                    index.html, style.css, app.js
 ```
+
+Paths such as `application/scene.py` below are inside `robot/tutor/`. `body` may
+import `tutor`; `tutor` never imports `body`. `mobile/` shares no code with either,
+only the HTTP and WebSocket messages, so it can become a repository of its own.
+
+## The Body
+
+- **Threads.** SDL needs the main thread on a Mac, so the window runs there and the
+  event loop (uvicorn, `Talk`) in a second thread. Orders for the face go through a
+  queue that `Robot.tick()` empties before each frame; `Robot.call()` goes the other
+  way. Neither side touches the other's objects. The sound card has its own callback.
+- **Face.** `assets/expressions.json` is the only list of expressions. `pose.py` moves
+  numbers, `drawing.py` draws them with OpenCV into a plain RGB array, and `window.py`
+  copies the array to the screen. Another display only needs another `window.py`.
+  Drawing takes 0.4 ms at 1024 x 600 on a Mac.
+- **Lips, words and faces** follow the sound that has really been played: the speaker
+  reports its position minus the latency of the sound card.
+- **Hearing.** Silero VAD finds the voice. At a 0.35 s pause transcription starts
+  provisionally; at 0.8 s of silence the turn is committed, otherwise dropped.
+- **Half duplex.** Nothing cancels the loudspeaker's echo, so the robot does not listen
+  while it speaks and 0.4 s after. Interrupting by voice needs echo cancellation (or a
+  microphone array that does it) and is the next big step for the body.
+- **No camera.** `Robot` turns `model_visual_requests` off; a turn that needs a picture
+  ends with a spoken sentence saying there is no camera.
+
+Measured on a Mac, 2026-12-26: 17.9 ms between frames (median, 21 ms at most) at
+2048 x 1200; speech starts 0.7-1.0 s after the last word of a synthetic voice. Not
+measured: an ARM board, real speakers in a room.
+
+## The Phone
+
+Wi-Fi was chosen over Bluetooth: a phone page needs no app, iOS browsers have no Web
+Bluetooth, and lists of memories are too much for it. Bluetooth is worth adding later
+for one thing: giving a new robot its first Wi-Fi password.
+
+- The robot listens on every address of the machine, so everything is closed unless
+  the phone is paired. `PhoneGate` is plain ASGI around the whole application, so routes
+  added later are closed too. Open are only `/`, `/mobile/*` and `POST /api/pair`.
+- Pairing: six digits and a QR code on the robot's own screen, valid 10 minutes and once.
+  The code is behind `#` in the address, which browsers do not send. After 5 wrong
+  codes there is a new one and a rest of 30 s.
+- The phone keeps a random key in an `HttpOnly`, `SameSite=Strict` cookie. The robot keeps
+  only its SHA-256 in `data/robot/phones.json` (0600), for at most 10 phones. "Forget all
+  phones" also ends open connections.
+- WebSockets and requests that change something must come from the same origin.
+- Traffic is plain HTTP: whoever can read the Wi-Fi can read it. A product needs
+  encryption here.
+- `/ws/control` sends the robot's state after each change and takes orders
+  (`body/api.py`). The phone never sends or receives sound. A mark on the robot's screen
+  shows while the microphone is open.
 
 ## Provider Ports
 
@@ -256,7 +246,7 @@ fallback.
 styles; sentences without a tag go on in the last one, as the prompt tells the
 model. There is no tired, bored, pained or sad style: caring faces are spoken
 gently, and safety turns can only be normal, gentle or serious. Fixed sentences
-(`CannedSpeech`) and browsers without a face always get the normal voice.
+(`CannedSpeech`) and clients without a face always get the normal voice.
 
 `speak()` in `ports/tts.py` passes `style` only to engines with
 `speaks_styles`; Piper and the cloned voice speak as before. In Chotu,
@@ -325,7 +315,7 @@ English WER 31%, 1.9x: Vietnamese WER 16%).
 
 ### Voice Transcript Gate
 
-Noise, sound effects, and unclear audio can pass the browser VAD and come back
+Noise, sound effects, and unclear audio can pass the VAD and come back
 from STT as filler, loops, or text. `domain/transcript_gate.py` decides whether
 a voice transcript is worth answering; a rejected voice turn ends with
 `empty_transcript` and the LLM is never called. Typed text is never gated.
@@ -344,8 +334,8 @@ a voice transcript is worth answering; a rejected voice turn ends with
   (32 of 40 still answered); that needs speaker or direction detection.
 - No server-side denoiser: GTCRN before STT raised Gipformer WER on every
   noisy condition (household 5 dB 8.9% -> 10.5%, babble 10 dB 9.5% -> 12.6%)
-  and did not help clean speech. The browser already applies WebRTC noise
-  suppression, echo cancellation, and gain control.
+  and did not help clean speech. The robot's own
+  microphone is not processed at all.
 
 ## DeepSeek Boundary
 
@@ -367,7 +357,7 @@ a voice transcript is worth answering; a rejected voice turn ends with
 
 The rest of this section applies to typed text and to replies.
 
-- `tutor/domain/language.py` detects the dominant supported language using
+- `robot/tutor/domain/language.py` detects the dominant supported language using
   Vietnamese characters and deterministic word signals.
 - `COMPANION_LANGUAGE=auto` uses English only as the fallback for ambiguous
   empty or very short input.
@@ -393,7 +383,7 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   gets the open memories only, except right after the owner spoke with nobody
   else around: then a short word or a likely voice still counts as the owner.
 - Samples belong to the model that made them. After a change of model they count
-  as unsure and the page asks the owner to record again.
+  as unsure and the phone asks the owner to record again.
 
   Measured 2026-12-26 on 133 Vietnamese speakers of Common Voice (5 enrolled
   clips, 1,261 other clips; median 2.4 s). Miss: the owner's clips refused when 1%
@@ -417,9 +407,9 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   Live Vision frames and in pictures a turn already uses. The result is added to
   the live description and the prompt, since the vision model cannot know who
   the owner is. Live Vision resends a still scene every 60 s.
-- Speaking first (`SPEAK_FIRST=true`): in Live Vision the browser posts a frame to
+- Speaking first (`SPEAK_FIRST=true`): in Live Vision the client posts a frame to
   `/api/vision/look` every 3 s, once a face is enrolled. The check is local. When
-  the owner's face looks happy or sad in two looks in a row, the browser starts a
+  the owner's face looks happy or sad in two looks in a row, the client starts a
   turn with `initiative: laughing|sad` and that frame, if nobody is talking. The
   vision model confirms the mood, or answers `[[SILENT]]` and the turn ends as
   `empty_transcript` with `reason: nothing_to_say`. DORA asks at most every 3
@@ -428,123 +418,18 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
 - Nothing is analyzed before the owner enrolls. `data/identity/owner.json`
   (mode 0600) holds embeddings only, never audio or pictures.
 - `GET/DELETE /api/identity`, `POST /api/identity/voice`, `POST
-  /api/identity/face` back the "Nhận diện chủ nhân" panel. Like the memory API
-  they are open to anyone unless `AUTH_REQUIRED=true`.
+  /api/identity/face` enroll and forget samples. Like the
+  memory API they need a paired phone. The robot takes voice samples with its own
+  microphone (`take_voice_sample`), since that is the one it will listen with.
 - This is a convenience, not authentication: a recording can pass as the owner.
 
 Denoising (GTCRN) was tried and left out: it made Gipformer's errors worse.
 
-## Access And Profiles
+## One Robot, One Household
 
-`AUTH_REQUIRED=false` (the default, for tests and a robot of your own) serves one
-profile, `default`, to anyone who can reach the server, and logs a warning at
-startup. Set it to `true` on any server others can reach.
-
-With `true`, `api/access.py` wraps the whole application as plain ASGI middleware,
-so pages, `/static`, `/docs`, WebSockets and routes added later are closed unless
-listed in `OPEN_PATHS`. Without a session `/` leads to `/login`, other paths return
-401, `/ws/turn` is refused before `accept`, and `/api/health` returns only
-`{"status":"ok"}`. WebSockets and requests that change something must come from the
-same origin.
-
-- Accounts: `scripts/create_account.py` asks for a password and writes its scrypt
-  hash to `data/accounts.json` (0600). There is no sign-up page. Changes apply at
-  once; removing an account or changing its password ends its sessions.
-- Sessions: the `dora_session` cookie is signed with `data/session.key` (made on
-  first start, 0600) and lasts `SESSION_DAYS`. Deleting the key and restarting logs
-  everyone out. Logout is remembered in memory only, so a copy of a logged-out
-  cookie works again after a restart until it expires; change the password if a
-  cookie may have leaked.
-- Guessing: 5 failures in 5 minutes per address and profile, 30 for the server,
-  then 429 for the correct password too. Unknown profiles and wrong passwords give
-  the same answer in the same time.
-- Reverse proxy: keep the original `Host` (origin checks compare against it), pass
-  `X-Forwarded-For` (else everyone shares one address), and do not expose the
-  uvicorn port.
-
-`application/profiles.py` holds one `ProfileServices` per account: owner samples,
-scene, memories, consolidator, conversation and turn service, built on first use.
-Providers, voice and face models, the safety flow and tools are built once and
-shared. Routes must take personal services from `api/session.py: services()`, never
-from `app.state`, whose attributes are the default profile's.
-
-```text
-data/accounts.json, data/session.key
-data/identity/owner.json, data/companion_memory.db   profile "default"
-data/profiles/<id>/owner.json, memory.db             one folder per account
-```
-
-Data collected before accounts existed stays in `default`, which no account can
-open. `create_account.py --id NAME --import-existing` copies it into an account that
-has no data yet.
-
-### Login by voice and face
-
-A convenience for the test build, off by default and weaker than the password,
-which always stays available. It exists only with `FACE_LOGIN=true`,
-`AUTH_REQUIRED=true` and `OWNER_RECOGNITION=true`; otherwise its routes and files
-are 404 and the login page does not mention it.
-
-1. Someone logs in with the password and ticks "Tin máy này". The `dora_device`
-   cookie (random, 30 days) is stored as a hash in `data/devices.json` and opens only
-   that profile. A password login without the tick, a new password, or a sixth device
-   ends the trust.
-2. `POST /api/auth/challenge` returns a random seven-word phrase and a side to turn
-   the head to. It is valid once, on that device, for 45 seconds. A device may ask 10
-   times in 10 minutes.
-3. `POST /api/auth/verify` (multipart: `challenge_id`, `audio` as a 16 kHz mono WAV,
-   six JPEG `frames`; 1 MB in all) passes when the transcript is within 25% of the
-   phrase, `who_spoke` says owner, every picture shows exactly one face, at least four
-   match the owner, and those go from facing the camera to the requested side.
-
-`application/face_login.py` runs every check and answers 401 without saying which
-failed; the log names the checks only. 410 means an old challenge, 429 too many
-attempts or a busy server (one check at a time), 503 a missing model. Failures count
-with wrong passwords, but voice and face stop at 3 of the 5 attempts, and rest for 10
-minutes after 3 failures in a row, so they cannot lock the password out. Uploads are
-read only from trusted devices, checked before decoding, and kept in memory or in a
-temporary folder deleted before the answer.
-
-What can still pass: a video of the owner turning the right way together with a voice
-clone or a live imitation of the phrase, fed through a virtual camera. Lips are not
-compared with the sound. Counters and challenges are in memory, so a restart clears
-them. Accuracy with real people has not been measured.
-
-In the browser `state/session.js` reads `GET /api/auth/me` before the page starts,
-adds the profile to the `localStorage` keys, and opens `/login` when a request or a
-socket fails because the session ended.
-
-## Noisy Rooms
-
-- `static/js/audio/vad.js` starts and ends utterances by loudness in a quiet room. In a
-  loud one (steady noise above 0.015 RMS) the voice model decides instead, and once it
-  has recognised a voice, its "no voice" ends the utterance even while a dog barks on.
-  Sound without any voice is dropped after 3 s. A TV as loud as the speaker still fails.
-- `state/noise_level.js` averages the room without voices. After 20 s above index 5
-  DORA speaks 3 dB louder, and returns after 20 s of calm; `audio/playback.js` ramps
-  over 2 s and bends peaks instead of clipping them.
-- A turn with a simulated voice is never the owner's, even when the two are mixed.
-
-## Test Page
-
-`/admin` (`static/admin.html`, `static/js/admin/`) exists only with
-`TEST_CONTROLS=true`; its files and `/api/admin/*` are 404 otherwise.
-
-- It opens in its own window and never touches the microphone. Both pages talk over
-  `BroadcastChannel('dora-test:<profile>')`; `state/test_protocol.js` lists what each
-  side accepts.
-- `state/test_link.js` is the only part the conversation page always loads. With test
-  controls it loads `state/test_bench.js`, which obeys the test page, runs
-  `audio/sim_mixer.js` and reports each turn. Simulations stop 5 s after the test page
-  goes away.
-- Changed voices (`audio/pitch_worklet.js`, 5 semitones up or down) and household sounds
-  join the microphone's `inputBus` in `audio/capture.js`, never the loudspeaker. Such
-  turns carry `simulated`, are marked "GIẢ LẬP" and are not remembered unless allowed.
-- The memory panel and the system prompt move to the test page while it is available
-  and stay on the conversation page otherwise, so memories can always be managed.
-- The server keeps the last 200 `turn_info` entries of a profile in memory, without
-  words. Words shown beside them come from the open conversation page.
-- A changed voice played over the owner's own voice can still be taken for the owner.
+There are no accounts: `application/companion.py` holds the one owner's samples, scene,
+memories, conversation and turn service. The web version with accounts, login and a
+test page is on the `feat/mvp` branch.
 
 ## General Behavior Orchestration
 
@@ -561,11 +446,15 @@ Session continuity, expression, and capability synergy are composed across the
 selected behavior. Safety remains active in the background. The orchestrator
 does not call Pipecat, DeepSeek, browser APIs, or storage.
 
-## WebSocket Compatibility
+## Turn Protocol (`/ws/turn`)
+
+The robot calls `TurnService` directly. The socket stays for a client with its own
+microphone or camera, such as a later phone app, and needs pairing like everything
+else. The events are the same in both cases; "browser" below is that client.
 
 Preserved:
 
-- `/`, `/api/health`, and `/ws/turn`;
+- `/api/health` and `/ws/turn`;
 - one JSON config frame followed by binary audio for audio turns;
 - `transcript` before assistant `text_delta`;
 - `tts_start` before the first binary audio chunk;
@@ -604,33 +493,10 @@ Added without changing the above:
   pieces when it would not be synthesized before the queued audio ends
   (`application/tts_pacing.py`). Event order and PCM framing are unchanged.
 
-## Interrupting DORA
-
-Anyone can speak over DORA while she speaks or thinks. The browser pauses
-first and decides later:
-
-- `static/js/state/barge_in.js` holds the reply (`AudioContext.suspend()` in
-  `audio/playback.js`) after 160 ms of sound; the active turn stays alive.
-- `static/js/transport/turn_pair.js` sends the new utterance on a second
-  `/ws/turn` socket. Its first `transcript` promotes that socket and drops the
-  old turn. `empty_transcript` without a reason, an error, a too short sound, or
-  6 s without an answer lets the reply go on from the same sample.
-  `empty_transcript` with a reason (`not_owner`) drops the reply in silence.
-- History keeps only the part of a dropped reply that was heard, marked as
-  interrupted; the interrupting turn is already sent with that history.
-- A second utterance sent before the first has a transcript is joined to it, so
-  neither is lost.
-- `static/js/state/stop_request.js`: an interruption that only asks for silence
-  ends the reply without a new one.
-- `static/js/audio/speech_gate.js` keeps barks, birds and fans from pausing her:
-  the sound must also score at least 0.5 in three 32 ms windows in a row of a
-  Silero model, run in a worker while there is a reply to interrupt or anything to
-  hear at all.
-  Until the model is loaded, or if it fails or falls behind, loudness decides
-  alone. A sneeze, a crying child or a talking TV is a voice and still pauses.
-- Turning barge-in off restores the closed microphone and the echo guard.
-
 ## Vision And Privacy
+
+The robot has no camera yet. These rules hold for `/ws/turn` clients and for the
+camera to come.
 
 - Camera and microphone require explicit user actions.
 - Camera Off / Ready / Live states remain visible with immediate controls.
@@ -662,8 +528,8 @@ TTS, or history is produced:
 
 ## Memory
 
-- Browser history is bounded (12 messages) and remains session-local; the
-  server keeps the newest 20 and uses `HISTORY_LIMIT` of them.
+- The conversation is bounded, kept in memory only, and gone after a restart; the
+  mind keeps the newest 20 and uses `HISTORY_LIMIT` of them.
 - SQLite stores only permitted long-term memories. Kinds follow Hindsight's
   memory networks, adapted for a child companion: `profile`, `preference`,
   `fact` (about the user), `object` (where a thing is), `event` (with a date),
@@ -705,7 +571,7 @@ TTS, or history is produced:
   words, because close meaning ("thích nước cam" / "thích nước chanh") is not a
   duplicate.
 
-Recall on an invented child (2026-12-25, `scripts/eval_memory.py`, 60 memories,
+Recall on an invented child (2026-12-25, `robot/scripts/eval_memory.py`, 60 memories,
 held-out half: 71 questions with an answer, 10 without; the best 5 returned):
 
 | | Before | Fixed rankings, `hashing` | Fixed rankings, `minilm` |
@@ -730,7 +596,7 @@ multilingual-e5-small (MIT, 118 MB) was close behind (90%, MRR 0.81).
 
 ## Child Safety Flow
 
-`tutor/orchestration/safety_flow.py` is a LangGraph `StateGraph`, compiled
+`robot/tutor/orchestration/safety_flow.py` is a LangGraph `StateGraph`, compiled
 once at startup, that runs before behavior arbitration on every turn:
 
 ```text
@@ -744,7 +610,7 @@ classify -> decide --(self-harm, abuse, danger now)---> support  (fixed reply)
                    +-(classifier says harmless)-------> allow
 ```
 
-- Policy lives in `tutor/domain/child_safety.py`: bilingual rules, categories,
+- Policy lives in `robot/tutor/domain/child_safety.py`: bilingual rules, categories,
   fixed English/Vietnamese replies, model guidance, and the classifier prompt.
 - `screen` uses rules only. Patterns are written against everyday child talk
   ("con lạc đà", "bị đánh thức", "guns in Fortnite" are not crises); play
@@ -759,7 +625,7 @@ classify -> decide --(self-harm, abuse, danger now)---> support  (fixed reply)
   decline kindly and offer another activity (rotating). Neither calls the
   voice model; they stream and speak like any reply, with
   `model_used="dora-safety"`, and `text_done` waits for `tts_start` so the
-  browser keeps the turn until the reply is audible.
+  client keeps the turn until the reply is audible.
 - Support, redirect, and serious categories run in Safety mode: no memory
   retrieval or storage, tools, or `[[LOOK]]`. Gentler categories keep the
   normal behavior with guidance; memory storage and tools are off.
@@ -771,7 +637,7 @@ classify -> decide --(self-harm, abuse, danger now)---> support  (fixed reply)
 ## Voice-Agent Workflows (MCP Tools)
 
 DORA can run *workflows*: tasks that need outside data, such as a web search
-for current news. They live in `tutor/orchestration/`:
+for current news. They live in `robot/tutor/orchestration/`:
 
 | File | Role |
 |------|------|
@@ -804,13 +670,13 @@ respond --(tool calls)--> run workflows (parallel, timed out) --> respond
   instructions inside them and keep only child-suitable facts.
 - MCP servers come from `MCP_CONFIG` (Claude-Desktop format, see
   `mcp_servers.example.json`), one `MCPToolClient` each in
-  `tutor/adapters/mcp/`. stdio servers get only a minimal environment plus
+  `robot/tutor/adapters/mcp/`. stdio servers get only a minimal environment plus
   their own `env`, so provider keys never reach them. Servers are discovered
   in the background at startup; `/api/health` lists active workflows in
   `tools`.
 
 Adding a workflow: write a class with `spec`, `announcement(language)` and
-`async run(arguments) -> str` in `tutor/orchestration/workflows/`, and build
+`async run(arguments) -> str` in `robot/tutor/orchestration/workflows/`, and build
 it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
 `TOOL_WORKFLOWS=web_search,mcp:weather.get_forecast`.
 
@@ -822,13 +688,13 @@ it in `ToolAgent._build_workflows`. A single MCP tool needs no code:
 | Run Tiny Whisper LID before STT | Avoids running one multilingual model for every language; comparing only en/vi keeps short child phrases from being dropped |
 | Use English Base + Vietnamese Sherpa Zipformer | Faster English decoding and a compact Vietnamese-specialized model |
 | Keep routed STT models lazy | Avoids loading both language models unless both languages are used |
-| Keep browser VAD instead of adding server-side Silero VAD | Audio is already segmented before `/ws/turn`; a second VAD adds work without a streaming transport |
+| Draw the face in Python instead of a kiosk browser | One process and no Chromium (300-500 MB) on a small board; the drawing matches the browser version |
+| Control page over Wi-Fi, not Bluetooth | See [The Phone](#the-phone) |
 | Keep Whisper Tiny LID instead of ECAPA-TDNN | Avoids PyTorch runtime overhead and ECAPA's documented weakness on children's speech |
 | Use English high + Vietnamese medium Piper | High English quality and the best available official Vietnamese Piper voice |
 | Cache one Piper service per language | Removes voice-switch load stalls without duplicating models per request |
 | Use DeepSeek Flash for text and vision | One remote reasoning/image provider matches the companion contract |
-| Preserve `/ws/turn` | Avoids simultaneous backend, protocol, and frontend migration risk |
-| Keep browser VAD and playback | Existing Chromium kiosk behavior and barge-in remain stable |
+| Keep `/ws/turn` | Clients with their own microphone or camera can come back without a new protocol |
 | Write the tool loop directly instead of LangGraph | The graph has three nodes; avoiding langchain-core keeps RAM and startup low on Cortex-A53 |
 | Use LangGraph for the child-safety flow (requested 2026-12-16) | Explicit, inspectable support/redirect/guide branches; measured cost ~37 MB RSS and a ~2 s import on a Mac, paid once at startup; rules keep working without it |
 | Optional VieNeu-TTS cloned voice, Piper by default | Local, torch-free, bilingual cloning; Turbo (default) is clearest in en and vi but needs ≥4 GB; Nano fits 2 GB for Vietnamese |
