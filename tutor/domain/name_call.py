@@ -57,6 +57,6 @@ NAME_CALL_GUIDANCE = (
 )
 # After every other instruction, or a hesitant start pushes the "Dạ" out.
 GUEST_NAME_CALL_GUIDANCE = (
-    'They called you by name, so the very first word of this reply is "Dạ", even when '
-    'you hesitate: "Dạ, ừm… để mình nghĩ xem nhé."'
+    'They called you by name, so the very first word of this reply is "Dạ", before '
+    'any pause to think ("Dạ, ừm…").'
 )

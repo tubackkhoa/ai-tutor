@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
+from tutor.application import scene as scene_module
 from tutor.application.owner_identity import Mood, OwnerIdentity, Speaker
 from tutor.application.scene import Hearing, SceneTracker, read_levels
+from tutor.domain.name_call import GUEST_NAME_CALL_GUIDANCE
 from tutor.domain.sharing import MemoryScope
 from tutor.ports.identity import FaceReading
 
@@ -205,3 +207,10 @@ def test_dora_asks_once_about_a_lasting_mood_of_the_owner(tmp_path: Path) -> Non
     faces.found = [(0.0, 1.0)]
     look(sad=0.9)
     assert look(sad=0.9) is None
+
+
+def test_guest_guidance_holds_no_whole_sentence_to_repeat() -> None:
+    # A ready sentence came back word for word in every reply (2026-12-26).
+    for sentence in ("để mình nghĩ xem nhé", "để bạn ấy tự kể thì vui hơn"):
+        assert sentence not in scene_module.GUEST_GUIDANCE
+        assert sentence not in GUEST_NAME_CALL_GUIDANCE
