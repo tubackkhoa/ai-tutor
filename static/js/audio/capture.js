@@ -135,7 +135,8 @@ export class MicrophoneCapture {
         'vad-processor'
       );
       this.workletNode.port.onmessage = (event) => {
-        this.onFrame(event.data, this.context.sampleRate);
+        // Frames already on their way still arrive after stop().
+        if (this.context) this.onFrame(event.data, this.context.sampleRate);
       };
       this.inputBus.connect(this.workletNode);
       this.workletNode.connect(this.gainNode);
@@ -150,6 +151,7 @@ export class MicrophoneCapture {
   _attachScriptProcessor() {
     this.scriptNode = this.context.createScriptProcessor(2048, 1, 1);
     this.scriptNode.onaudioprocess = (event) => {
+      if (!this.context) return;
       const input = event.inputBuffer.getChannelData(0);
       this.onFrame(new Float32Array(input), this.context.sampleRate);
     };

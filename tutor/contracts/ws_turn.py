@@ -175,6 +175,8 @@ class TextDoneEvent(BaseModel):
     behavior_mode: str = "conversation"
     screen_expression: str = "warm"
     active_capabilities: list[str] = Field(default_factory=list)
+    # True after a goodbye: close the session once the reply has been played.
+    ends_session: bool = False
 
 
 class TtsDoneEvent(BaseModel):

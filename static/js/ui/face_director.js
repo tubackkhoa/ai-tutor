@@ -72,6 +72,7 @@ export class FaceDirector {
     this.calledUntil = -Infinity;
     this.reflexUntil = -Infinity;
     this.unsureUntil = -Infinity;
+    this.farewellUntil = -Infinity;
     this.glanceSince = null;
     this.obedientDue = false;
     this.nextEngrossed = 0;
@@ -112,12 +113,14 @@ export class FaceDirector {
 
   sessionOpened() {
     this.awake = true;
+    this.farewellUntil = -Infinity;
     this._active();
     this._settle();
     this.face?.express('greeting', 2);
   }
 
-  sessionClosed() {
+  /** goodbye: one more happy look before DORA sleeps. */
+  sessionClosed({ goodbye = false } = {}) {
     this.awake = false;
     this.hearing = false;
     this.waiting = false;
@@ -126,7 +129,11 @@ export class FaceDirector {
     this.unsureUntil = -Infinity;
     this.calledUntil = -Infinity;
     this._endOfWords();
+    if (goodbye) {
+      this.farewellUntil = this.now() + (this.face?.holdMs('goodbye') ?? 0);
+    }
     this._settle();
+    if (goodbye) this.face?.express('goodbye', 3);
   }
 
   /** Every microphone frame: level 0..100, the noise floor, speech or not. */
@@ -324,6 +331,7 @@ export class FaceDirector {
     if (this.speaking) return this.playback.paused ? 'listening' : 'speaking';
     if (t < this.unsureUntil) return 'unsure';
     if (this.awake && t - this.lastActivity < FACE_TIMING.sleepAfterMs) return 'idle';
+    if (t < this.farewellUntil) return 'idle';
     return 'sleeping';
   }
 

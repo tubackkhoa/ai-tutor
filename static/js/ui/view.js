@@ -1,3 +1,9 @@
+const AGE_GROUP_NOTES = {
+  everyone: 'DORA trả lời một, hai câu như với bạn bè.',
+  '4-6': 'DORA nói tối đa 2 câu, mỗi câu khoảng 12 từ, dùng từ thật đơn giản.',
+  '7-10': 'DORA nói tối đa 3 câu ngắn, giải thích từ khó.'
+};
+
 export class TutorView {
   constructor(documentRef = document) {
     const query = (selector) => documentRef.querySelector(selector);
@@ -55,6 +61,8 @@ export class TutorView {
     this.ownerVoiceState = query('#ownerVoiceState');
     this.ownerFaceState = query('#ownerFaceState');
     this.ownerStatus = query('#ownerStatus');
+    this.ageGroupSelect = query('#ageGroupSelect');
+    this.ageGroupNote = query('#ageGroupNote');
     this.liveVisionInterval = query('#liveVisionInterval');
     this.imageUploadInput = query('#imageUploadInput');
     this.pendingImageWrap = query('#pendingImageWrap');
@@ -77,6 +85,16 @@ export class TutorView {
       ? type
       : 'ready';
     this.statusDot.classList.add(statusClass);
+  }
+
+  // group null: unknown, so nothing can be chosen until the page reloads.
+  setAgeGroup(group, { saved = false, error = '' } = {}) {
+    this.ageGroupSelect.disabled = group === null;
+    if (group !== null) this.ageGroupSelect.value = group;
+    const note = AGE_GROUP_NOTES[group] || '';
+    this.ageGroupNote.textContent =
+      error || (saved ? `Đã lưu, dùng từ lượt nói tiếp theo. ${note}` : note);
+    this.ageGroupNote.classList.toggle('error', Boolean(error));
   }
 
   setVadBadge(text, type = '') {

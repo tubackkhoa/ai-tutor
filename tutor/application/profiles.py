@@ -11,6 +11,7 @@ from tutor.application.conversation_orchestrator import ConversationOrchestrator
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
+from tutor.application.preferences import ProfilePreferences
 from tutor.application.scene import SceneTracker
 from tutor.application.turn_service import TurnService
 
@@ -19,6 +20,7 @@ from tutor.application.turn_service import TurnService
 class ProfileServices:
     profile_id: str
     owner_identity: OwnerIdentity | None
+    preferences: ProfilePreferences
     scene: SceneTracker
     memory_manager: MemoryManager
     memory_consolidator: MemoryConsolidator

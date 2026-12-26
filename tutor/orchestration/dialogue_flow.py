@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any, TypedDict
 
+from tutor.domain.age_group import LENGTH_GUIDANCE, LONG_GUIDANCE, AgeGroup
 from tutor.domain.dialogue_steps import (
     ASKS_BY_ITSELF,
     BEHAVIOR_OF,
@@ -43,6 +44,7 @@ from tutor.domain.dialogue_steps import (
     HURT_GUIDANCE,
     MAY_ASK,
     MAY_SUGGEST_BREAK,
+    NEEDS_ROOM,
     NEVER_ASKS,
     NO_NAME,
     NO_OFFERS,
@@ -96,6 +98,7 @@ class Moment:
     learning: bool = False
     practice: bool = False
     name_just_used: bool = False
+    age_group: AgeGroup = AgeGroup.EVERYONE
     # What the voice and face check found, if they ask who they are.
     recognition: str = ""
     talk: TalkFacts = field(default_factory=TalkFacts)
@@ -118,6 +121,8 @@ class DialoguePlan:
     refused: bool = False
     lifts_refusal: bool = False
     suggests_break: bool = False
+    # They are leaving: nothing more is expected after this reply.
+    leaving: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +328,9 @@ def _coordinate(state: DialogueState) -> DialogueState:
         lines.append(BREAK_GUIDANCE)
     if step is Step.GREET and talk.first_today and moment.owner:
         lines.append(FIRST_TODAY)
+    lengths = LONG_GUIDANCE if step in NEEDS_ROOM else LENGTH_GUIDANCE
+    if moment.age_group in lengths:
+        lines.append(lengths[moment.age_group])
     notes = [(_AFTER_STEPS, "\n".join(lines))]
     if moment.spoken and not moment.unheard:
         notes.append((_AFTER_STEPS + 1, HEARING_GUIDANCE))
@@ -385,6 +393,7 @@ class DialogueFlow:
             refused=choice.step in {Step.ACCEPT_NO, Step.STAY_QUIET},
             lifts_refusal=asked_for and choice.step is not Step.ACCEPT_NO,
             suggests_break=state["suggests_break"],
+            leaving=choice.step is Step.GOODBYE,
         )
 
 

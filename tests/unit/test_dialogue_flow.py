@@ -3,6 +3,7 @@
 import pytest
 
 from tutor.application.talk_state import TalkState
+from tutor.domain.age_group import LENGTH_GUIDANCE, LONG_GUIDANCE, AgeGroup
 from tutor.domain.dialogue_steps import SHOWN_WAYS, Behavior, Step
 from tutor.orchestration.dialogue_flow import DialogueFlow, Moment, TalkFacts
 
@@ -227,3 +228,42 @@ def test_a_small_word_stays_with_a_sad_talk_for_a_while() -> None:
         talk.planned(chosen, 0, worrying=False)
         steps.append(chosen.steps[0])
     assert steps == [Step.COMFORT, Step.CHAT, Step.COMFORT]
+
+
+BYES = (
+    "Tạm biệt|Tạm biệt DORA|tạm biệt nha mai mình nói tiếp|DORA ơi tạm biệt|Đi ngủ đi|"
+    "DORA ngủ đi nhé|Mình phải đi rồi, tạm biệt|Mẹ gọi mình rồi, tạm biệt nhé|Ngủ ngon nhé|"
+    "Bye DORA|Good night DORA|See you tomorrow|Hẹn gặp lại nhé|Mai gặp lại nhé|Thôi tớ về đây|"
+    "Con đi ngủ đây ạ|Mình đi nhé|Hôm nay chơi vui lắm, tạm biệt DORA|chúc bạn ngủ ngon nhé"
+)
+NOT_BYES = (
+    "Hôm nay con tạm biệt cô giáo|Đêm qua mình ngủ ngon|Giải thích cho mình đi nhé|"
+    "Hát cho mình nghe đi nhé|Tạm biệt tiếng Anh là gì|Goodbye nghĩa là gì|Mai mình đi bơi nhé|"
+    "Cô giáo nói tạm biệt|Mình vừa chào tạm biệt bà|Mình không muốn đi ngủ đâu|Bài hát tạm biệt|"
+    "Mẹ bắt mình đi ngủ sớm|Con gấu bông đi ngủ rồi|Mình đi Đà Lạt nhé|Dừng lại|Đọc thơ đi nha"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "leaving"),
+    [(text, True) for text in BYES.split("|")]
+    + [(text, False) for text in NOT_BYES.split("|")],
+)
+def test_leaving_is_a_goodbye_said_to_dora(text: str, leaving: bool) -> None:
+    assert plan(text).leaving is leaving
+
+
+def test_worry_and_safety_are_not_a_goodbye() -> None:
+    assert not plan("tạm biệt", safety=True).leaving
+
+
+def test_the_age_group_limits_every_answer_but_not_care_and_silence() -> None:
+    for group in (AgeGroup.CHILD_4_6, AgeGroup.CHILD_7_10):
+        short, long = LENGTH_GUIDANCE[group], LONG_GUIDANCE[group]
+        for text in ("Tại sao trời xanh", "Chào DORA", "Hôm nay mình đá bóng"):
+            assert short in plan(text, age_group=group).guidance
+        for text in ("Kể chuyện con cáo đi", "Đọc bài thơ đi"):
+            guidance = plan(text, age_group=group).guidance
+            assert long in guidance and short not in guidance
+        assert plan("im đi", age_group=group).guidance == ""
+    assert "years old" not in plan("Tại sao trời xanh").guidance

@@ -494,6 +494,7 @@ from `app.state`, whose attributes are the default profile's.
 data/accounts.json, data/session.key
 data/identity/owner.json, data/companion_memory.db   profile "default"
 data/profiles/<id>/owner.json, memory.db             one folder per account
+.../preferences.json                                 next to each owner.json
 ```
 
 Data collected before accounts existed stays in `default`, which no account can
@@ -631,6 +632,33 @@ Added without changing the above:
 - TTS pacing. Sentence-level engines may receive a long sentence in clause
   pieces when it would not be synthesized before the queued audio ends
   (`application/tts_pacing.py`). Event order and PCM framing are unchanged.
+
+## Session End And Age Group
+
+`state/session_clock.js` decides when a session ends by itself; `main.js` asks it
+once a second:
+
+- **Goodbye.** `Step.GOODBYE` sets `ends_session: true` on `text_done` (additive).
+  The browser closes the session once the goodbye has been played, with one more
+  happy look (`sessionClosed({ goodbye: true })`). Talking, typing or pressing stop
+  during the goodbye keeps it open. A visitor's goodbye, a safety reply and words
+  about a goodbye ("hôm nay con tạm biệt cô giáo") do not close it.
+- **Idle.** Five minutes without an answered turn or a touch. DORA's own thinking
+  and speaking are not counted; other people's voices do not reset it.
+- **Nobody there.** 60 s of face checks with nobody in view, only while Live Vision
+  runs and a face is registered (`looked` in `/api/vision/look`). Any face, answer
+  or reply starts the minute again.
+
+Closing this way also turns the camera off. Nothing reopens the microphone or the
+camera except a tap: there is no wake word in the browser.
+
+The age group (`domain/age_group.py`: `everyone`, `4-6`, `7-10`) is chosen in the
+"Người nói chuyện với DORA" list, kept per profile in `preferences.json` next to
+`owner.json`, and served by `GET/PUT /api/preferences`. The dialogue flow reads it
+on every turn and adds one length rule as its last word: two sentences of about 12
+words, or three short ones; stories, poems and long explanations get a little more
+room. Safety replies are not shortened. Nothing said to DORA can change it. The
+default is `everyone`, because the owner may be an adult.
 
 ## Interrupting DORA
 

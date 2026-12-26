@@ -247,6 +247,9 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
 - Visibility loss discards partial VAD audio and does not submit it.
 - AudioWorklet fallback to ScriptProcessor still captures frames.
 - Pause/resume and session teardown release media tracks and nodes.
+- The session closes after a goodbye was heard, after 5 idle minutes, and after 60 s
+  with nobody in Live Vision; not when someone talks, types or stops the goodbye.
+- The age group is per account, survives a restart, and cannot be changed by words.
 
 ## Test Design
 

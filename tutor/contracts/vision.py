@@ -20,6 +20,8 @@ class LookRequest(BaseModel):
 
 
 class LookResponse(BaseModel):
+    # False: no face is registered, so nobody looked and ``people`` says nothing.
+    looked: bool = False
     people: int = 0
     owner: bool = False
     # Set when DORA may ask the owner about it, unprompted.

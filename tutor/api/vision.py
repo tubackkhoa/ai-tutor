@@ -66,5 +66,8 @@ async def look(payload: LookRequest, request: Request) -> LookResponse:
         else None
     )
     return LookResponse(
-        people=faces.count, owner=faces.owner, ask_about=mood.value if mood else None
+        looked=True,
+        people=faces.count,
+        owner=faces.owner,
+        ask_about=mood.value if mood else None,
     )

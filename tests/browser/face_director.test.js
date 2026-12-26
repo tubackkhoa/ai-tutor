@@ -405,3 +405,21 @@ test('subtitle lines keep every word and respect the width', () => {
   assert.equal(lines.map((line) => line.text).join(' '), text);
   assert.deepEqual(subtitleLines(''), []);
 });
+
+test('after a goodbye DORA looks happy once more and then sleeps', () => {
+  const { director, shown, run, states, face } = setup();
+  director.sessionOpened();
+  run(500);
+  director.sessionClosed({ goodbye: true });
+  assert.equal(shown.at(-1), 'goodbye');
+  assert.notEqual(director.state, 'sleeping');
+  run(face.holdMs('goodbye') + 100);
+  assert.equal(states.at(-1), 'sleeping');
+
+  // Called back in the middle of it: awake again, and nothing sleeps later.
+  director.sessionOpened();
+  director.sessionClosed({ goodbye: true });
+  director.sessionOpened();
+  run(5000);
+  assert.equal(director.state, 'idle');
+});

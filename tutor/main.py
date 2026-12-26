@@ -24,6 +24,7 @@ from tutor.adapters.identity.json_profile import JsonOwnerProfileRepository
 from tutor.adapters.identity.onnx_speaker import OnnxVoiceEmbedder
 from tutor.adapters.identity.opencv_faces import OpenCvFaceEmbedder
 from tutor.adapters.memory.sqlite import SQLiteMemoryRepository
+from tutor.adapters.settings.json_preferences import JsonPreferencesRepository
 from tutor.api.access import AccessMiddleware
 from tutor.api.admin import router as admin_router
 from tutor.api.auth import router as auth_router
@@ -31,6 +32,7 @@ from tutor.api.face_login import router as face_login_router
 from tutor.api.http import router as http_router
 from tutor.api.identity import router as identity_router
 from tutor.api.memory import router as memory_router
+from tutor.api.preferences import router as preferences_router
 from tutor.api.vision import router as vision_router
 from tutor.api.ws_turn import router as ws_router
 from tutor.application.access import (
@@ -46,6 +48,7 @@ from tutor.application.face_login import FaceLogin
 from tutor.application.memory_consolidator import MemoryConsolidator
 from tutor.application.memory_manager import MemoryManager
 from tutor.application.owner_identity import OwnerIdentity
+from tutor.application.preferences import ProfilePreferences
 from tutor.application.profiles import ProfileRegistry, ProfileServices
 from tutor.application.scene import SceneTracker
 from tutor.application.turn_service import TurnService
@@ -164,6 +167,9 @@ def create_app(
             else None
         )
         scene = SceneTracker(owner_identity)
+        preferences = ProfilePreferences(
+            JsonPreferencesRepository(owner_file.with_name("preferences.json"))
+        )
         conversation = ConversationOrchestrator(
             llm=app_providers.llm,
             vision=app_providers.vision,
@@ -198,10 +204,12 @@ def create_app(
             reply_before_commit=app_settings.reply_before_commit,
             dialogue=dialogue_flow,
             owner_name=partial(owner_name, profile_id),
+            age_group=lambda: preferences.age_group,
         )
         return ProfileServices(
             profile_id=profile_id,
             owner_identity=owner_identity,
+            preferences=preferences,
             scene=scene,
             memory_manager=memory_manager,
             memory_consolidator=memory_consolidator,
@@ -284,6 +292,7 @@ def create_app(
         app.include_router(face_login_router)
     app.include_router(memory_router)
     app.include_router(identity_router)
+    app.include_router(preferences_router)
     app.include_router(vision_router)
     app.include_router(ws_router)
     app.include_router(admin_router)

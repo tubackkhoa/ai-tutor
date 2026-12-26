@@ -45,6 +45,8 @@ class TextDone:
     behavior_mode: str = "conversation"
     screen_expression: str = "warm"
     active_capabilities: tuple[str, ...] = ()
+    # They said goodbye: the browser closes the session once this has been heard.
+    ends_session: bool = False
 
 
 @dataclass(frozen=True, slots=True)

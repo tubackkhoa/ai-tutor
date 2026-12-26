@@ -70,7 +70,7 @@ line in `_cases`, and a sentence in `tests/unit/test_dialogue_flow.py`.
 |------------|------------------------|--------|
 | [GBO] General Behavior Orchestration | `BehaviorOrchestrator.plan()` returns one `TurnBehavior` | Implemented |
 | [ARB] Arbitration | Capabilities: `BehaviorOrchestrator`; what to do with the turn: `DialogueFlow` (LangGraph) | Implemented |
-| [SES] Session | Conversation ID plus bounded client history; behavior guidance preserves continuity | Implemented |
+| [SES] Session | Conversation ID plus bounded client history; closes after a goodbye, 5 idle minutes, or 60 s with nobody in Live Vision | Implemented |
 | [SYN] Synergizing | Active-capability plan and multi-capability synergy flag | Implemented |
 | [SAF] Safety filters | LangGraph child-safety flow (`orchestration/safety_flow.py`): bilingual rules, optional classifier, fixed support/redirect replies, category guidance | Implemented |
 | [PER] Perception | Existing visual-intent planner plus image/live-context routing | Implemented for camera/image |

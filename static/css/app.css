@@ -1608,6 +1608,29 @@ a {
   line-height: 1.5;
 }
 
+.owner-row label {
+  flex: 1 1 200px;
+}
+
+.owner-row select {
+  min-height: 40px;
+  padding: 4px 10px;
+  border: 1px solid var(--navy);
+  border-radius: 0;
+  background: white;
+  color: var(--navy);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.owner-row select:disabled {
+  opacity: 0.42;
+}
+
+.owner-row span.error {
+  color: var(--red);
+}
+
 .owner-status {
   margin: 10px 0 0;
 }

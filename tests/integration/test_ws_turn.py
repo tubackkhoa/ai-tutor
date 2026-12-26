@@ -26,6 +26,7 @@ def _settings(tmp_path: Path) -> Settings:
         env={
             "STT_MODEL": "fake-stt",
             "SPOKEN_LANGUAGES": "en,vi",
+            "DATA_DIR": str(tmp_path / "data"),
             "MEMORY_DB": str(tmp_path / "memory.db"),
         },
     )

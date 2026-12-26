@@ -45,10 +45,27 @@ _STOP = re.compile(
     rf"^(?:dora (?:ơi )?)?{_STOP_WORD}"
     rf"(?: (?:{_STOP_WORD}|đi|nào|lại|lặng|nhé|nha|ngay|dora|ơi|ạ|bạn|em))*$"
 )
+# A goodbye closes the session, so only words said to DORA about leaving now count:
+# not "hôm nay con tạm biệt cô giáo", "đêm qua mình ngủ ngon" or "kể cho mình đi nhé".
+_TO_DORA = (
+    r"(?: (?:dora|robot|bạn|cậu|em|nhé|nha|nhá|ạ|ơi|nào|đây|rồi|thôi|luôn|everyone))"
+)
+_BYE = r"(?:tạm biệt|bai bai|bái bai|bye(?: bye)?|goodbye|good night|see you(?: later| tomorrow| soon)?)"
+_LEAVE = r"(?:đi ngủ|đi học|đi làm|đi chơi|đi về|đi ăn cơm|về nhà|về|ngủ)"
+_OPENING = rf"^(?:(?:thôi|dora|ơi|à|ừ|ok|vâng|dạ|rồi|giờ|vậy|thế|bye|chào|bạn|{_ME}|phải|xin phép|đến giờ) )*"
 _GOODBYE = re.compile(
-    r"\b(?:tạm biệt|bai bai|bye|goodbye|good night|see you|ngủ ngon|hẹn gặp lại|mai gặp(?: lại)?"
-    r"|(?:đi ngủ|đi học|đi làm|đi|ngủ) (?:đây|nhé|nha|thôi nhé))(?: \w+){0,2}$"
-    r"|^(?:tạm biệt|bye|goodbye|good night|chúc (?:bạn |dora )?ngủ ngon)\b"
+    rf"{_OPENING}{_BYE}{_TO_DORA}*(?: (?:{_ME}|hẹn|mai|good night|bye)\b.*)?$"
+    rf"|(?<!nói )(?<!câu )(?<!chữ )(?<!từ )(?<!bài )(?<!hát )\b{_BYE}{_TO_DORA}*$"
+    rf"|{_OPENING}(?:{_LEAVE}|đi) (?:đây|nhé|nha|thôi|trước nhé|trước đây|trước nha){_TO_DORA}*$"
+    rf"|\b{_LEAVE} đây{_TO_DORA}*$"
+    # Sent to sleep: "đi ngủ đi", "DORA ngủ đi nhé".
+    rf"|^(?:(?:thôi|dora|robot|bạn|ơi|cậu|em) )*(?:đi )?ngủ đi{_TO_DORA}*$"
+    rf"|\bchúc (?:\w+ ){{0,3}}ngủ ngon\b|^(?:(?:dora|bạn|cậu|em|ơi) )*ngủ ngon{_TO_DORA}*$"
+    rf"|\b(?:hẹn gặp lại|(?:hẹn )?mai gặp(?: lại)?|mai (?:mình )?(?:nói|gặp) (?:tiếp|lại)){_TO_DORA}*$"
+)
+# Told about a goodbye that happened, not saying one.
+_TOLD_BYE = re.compile(
+    rf"\b(?:lúc nãy|vừa|mới|đã|cô giáo|cô|thầy|bố|mẹ|bà|ông|bạn ấy)(?: (?:chào|nói|bảo|{_ME}))* {_BYE}\b"
 )
 _STORY = re.compile(
     r"\b(?:kể|đọc)\b.{0,25}\b(?:chuyện|truyện|cổ tích|sự tích)\b(?! (?:gì|hôm|của|ở|lớp|trường))"
@@ -253,7 +270,8 @@ def read_situation(
         about_self=about_self,
         question=question,
         stop=bool(_STOP.match(words)),
-        goodbye=bool(_GOODBYE.search(words)) and not (story or play or "?" in text),
+        goodbye=bool(_GOODBYE.search(words))
+        and not (story or play or question or _TOLD_BYE.search(words)),
         greeting=bool(_GREET.search(words)),
         story=story,
         story_on=story_on,

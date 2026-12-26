@@ -75,6 +75,8 @@ NEVER_ASKS = frozenset(
     }
     | {Step.ABOUT_DORA, Step.LOOK}
 )
+# Longer by nature; a child's age still limits them (age_group.py).
+NEEDS_ROOM = frozenset({Step.TELL_STORY, Step.LONGER})
 # Only here may DORA add that it is time for a rest.
 MAY_SUGGEST_BREAK = frozenset(
     {Step.CHAT, Step.TEACH, Step.GREET, Step.PRAISE, Step.THANKED, Step.LISTEN_ON}

@@ -14,6 +14,8 @@ import { MemoryClient } from './memory/client.js';
 import { openSession } from './state/session.js';
 import { BargeIn, heardPart } from './state/barge_in.js';
 import { NoiseLevel } from './state/noise_level.js';
+import { PreferencesClient } from './settings/client.js';
+import { SessionClock } from './state/session_clock.js';
 import { isStopRequest } from './state/stop_request.js';
 import {
   ConversationStore,
@@ -47,6 +49,8 @@ const speechGate = new SpeechGate();
 const noiseLevel = new NoiseLevel();
 const memoryClient = new MemoryClient();
 const identityClient = new IdentityClient();
+const preferencesClient = new PreferencesClient();
+const sessionClock = new SessionClock();
 const visualContext = new VisualContextCache({ ttlMs: 90000, maxItems: 3 });
 
 let sessionActive = false;
@@ -87,6 +91,10 @@ let liveVisualUpdatedAt = null;
 let liveVisionBusy = false;
 let ownerFaceSamples = 0;
 let quietSince = Date.now();
+// They said goodbye: the session closes once DORA's own goodbye has been heard.
+let closesAfterReply = false;
+// DORA opened this exchange, so it does not show that anybody is there.
+let turnIsInitiative = false;
 
 const playback = new PcmPlayback({
   onProgress: (percent) => view.setTtsProgress(percent),
@@ -140,6 +148,8 @@ const turnHandlers = {
   onEmptyTranscript: ({ reason } = {}) => {
     face.emptied(reason);
     leaveUnanswered();
+    // Told to be quiet: somebody is there. Other voices do not keep DORA awake.
+    if (reason === 'nothing_to_say' && !turnIsInitiative) sessionClock.activity();
     isProcessingTurn = false;
     retryAllowed = false;
     unheardUtterance = null;
@@ -179,6 +189,8 @@ const turnHandlers = {
     currentTurnRecorded = Boolean(currentUserTranscript && finalReply);
     conversation.appendTurn(currentUserTranscript, finalReply);
     scheduleMemoryRefresh();
+    if (!turnIsInitiative) sessionClock.activity();
+    closesAfterReply = sessionActive && message.ends_session === true;
     isProcessingTurn = false;
     retryAllowed = false;
     view.setTextBusy(false);
@@ -492,6 +504,7 @@ async function watchOwner(captureFrame) {
   if (!ownerFaceSamples) return;
   const frame = captureFrame();
   const seen = await lookAtFaces({ conversationId: conversation.id, image: frame });
+  sessionClock.saw(seen.looked ? seen.people : null);
   if (!seen.ask_about || !canSpeakFirst()) return;
   beginTurn({
     inputMode: 'text',
@@ -501,6 +514,7 @@ async function watchOwner(captureFrame) {
     initiative: seen.ask_about
   });
   currentUserTranscript = INITIATIVE_HISTORY[seen.ask_about];
+  turnIsInitiative = true;
 }
 
 async function captureForVisionRequest(request) {
@@ -708,6 +722,7 @@ async function startSession() {
     speechGate.start();
     sessionActive = true;
     micPaused = false;
+    sessionClock.open();
     face.sessionOpened();
     vad.noiseFloor = 0.006;
     vad.smoothedRms = 0;
@@ -730,8 +745,10 @@ async function startSession() {
   }
 }
 
-function stopSession() {
+function stopSession({ status = null, goodbye = false } = {}) {
   sessionActive = false;
+  closesAfterReply = false;
+  sessionClock.close();
   micPaused = false;
   if (voiceSamplesLeft) stopVoiceEnrollment();
   endReply();
@@ -739,9 +756,53 @@ function stopSession() {
   capture.stop();
   speechGate.stop();
   resetVad();
-  face.sessionClosed();
-  view.setStatus('Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
+  face.sessionClosed({ goodbye });
+  view.setStatus(status || 'Đã kết thúc phiên. Nhấn micro để bắt đầu lại.');
   refreshSessionUI();
+}
+
+// Nobody pressed the button. The camera goes off too: outside a session DORA
+// must not look. Only a tap opens the microphone or the camera again.
+const CLOSED_BY_ITSELF = {
+  goodbye: 'Đã chào tạm biệt. Micro và camera đã tắt. Nhấn micro khi muốn nói tiếp.',
+  idle: 'Đã 5 phút không ai nói với DORA nên phiên tự đóng. Nhấn micro để bắt đầu lại.',
+  nobody: 'Không còn ai trước camera nên phiên tự đóng. Nhấn micro để bắt đầu lại.'
+};
+
+function closeByItself(reason) {
+  const status = CLOSED_BY_ITSELF[reason];
+  if (camera.mode !== 'off') camera.disable();
+  stopSession({ status, goodbye: reason === 'goodbye' });
+}
+
+// Somebody already speaking again may want to go on: words start a new turn,
+// which clears the flag, and a mere noise is over by the next check.
+function closeAfterGoodbye() {
+  if (
+    !closesAfterReply ||
+    !sessionActive ||
+    replyInProgress() ||
+    candidateUtterance ||
+    vad.state === 'speaking'
+  ) {
+    return false;
+  }
+  closeByItself('goodbye');
+  return true;
+}
+
+function checkSessionClock() {
+  if (!sessionActive || closeAfterGoodbye()) return;
+  const reason = sessionClock.check({
+    busy: Boolean(
+      replyInProgress() ||
+      candidateUtterance ||
+      pendingVision ||
+      voiceSamplesLeft
+    ),
+    speaking: vad.state === 'speaking'
+  });
+  if (reason) closeByItself(reason);
 }
 
 function processMicFrame(rawFrame, sampleRate) {
@@ -1136,6 +1197,8 @@ function showTurnInProgress(status) {
   currentTtsFinished = false;
   currentTurnId++;
   currentTurnRecorded = false;
+  closesAfterReply = false;
+  turnIsInitiative = false;
   unheardUtterance = null;
   isProcessingTurn = true;
   retryAllowed = true;
@@ -1251,6 +1314,8 @@ function resumeReply() {
 // The reply ends here, and history keeps what was heard of it. Harmless when
 // no reply is in progress.
 function dropReply() {
+  // Whoever talks over the goodbye is still here.
+  closesAfterReply = false;
   if (replyInProgress()) {
     if (candidateUtterance?.includesActiveTurn) {
       // Its words come back as part of the utterance that interrupts it.
@@ -1361,6 +1426,7 @@ function onTTSFullyEnded() {
   quietSince = Date.now();
   echoGuardUntil = Date.now() + 180;
   view.stopAudioBtn.disabled = true;
+  if (closeAfterGoodbye()) return;
   showIdleStatus('Phiên đang bật. Mời bạn nói tiếp.');
 }
 
@@ -1498,6 +1564,29 @@ view.enrollFaceBtn.addEventListener('click', enrollFaceSample);
 view.forgetOwnerBtn.addEventListener('click', forgetOwner);
 loadOwnerSamples();
 
+let savedAgeGroup = view.ageGroupSelect.value;
+
+async function loadPreferences() {
+  try {
+    savedAgeGroup = (await preferencesClient.load()).age_group;
+    view.setAgeGroup(savedAgeGroup);
+  } catch (error) {
+    view.setAgeGroup(null, { error: error.message });
+  }
+}
+
+view.ageGroupSelect.addEventListener('change', async () => {
+  const chosen = view.ageGroupSelect.value;
+  view.ageGroupSelect.disabled = true;
+  try {
+    savedAgeGroup = (await preferencesClient.save({ age_group: chosen })).age_group;
+    view.setAgeGroup(savedAgeGroup, { saved: true });
+  } catch (error) {
+    view.setAgeGroup(savedAgeGroup, { error: error.message });
+  }
+});
+loadPreferences();
+
 view.memoryBtn.addEventListener('click', async () => {
   view.memoryPanel.classList.toggle('open');
   if (view.memoryPanel.classList.contains('open')) {
@@ -1632,6 +1721,12 @@ window.addEventListener('beforeunload', () => {
   stopSession();
   camera.disable();
 });
+
+// Touching the page is being there too.
+for (const event of ['pointerdown', 'keydown']) {
+  document.addEventListener(event, () => sessionClock.activity(), { passive: true });
+}
+setInterval(checkSessionClock, 1000);
 
 refreshSessionUI();
 view.setCameraState('off', 'Camera đang tắt. Không có khung hình nào được gửi.');

@@ -58,6 +58,7 @@ from tutor.application.vision_orchestrator import (
 )
 from tutor.application.voice_style import style_for
 from tutor.contracts.ws_turn import ImageAttachment, TurnConfig
+from tutor.domain.age_group import AgeGroup
 from tutor.domain.behavior import BehaviorCapability, BehaviorMode
 from tutor.domain.child_safety import (
     SafetyAction,
@@ -160,6 +161,7 @@ class TurnService:
         reply_before_commit: bool = False,
         dialogue: DialogueFlow | None = None,
         owner_name: Callable[[], str | None] = lambda: None,
+        age_group: Callable[[], AgeGroup] = lambda: AgeGroup.EVERYONE,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -178,6 +180,7 @@ class TurnService:
         self._reply_before_commit = reply_before_commit
         self._dialogue = dialogue or DialogueFlow()
         self._owner_name = owner_name
+        self._age_group = age_group
         # Shared between profiles so the fixed sentences are synthesized once.
         self._speech = speech or CannedSpeech(tts, ())
         self._name_calls: OrderedDict[str, _NameCalls] = OrderedDict()
@@ -500,6 +503,12 @@ class TurnService:
                             ),
                             guest_of=conversation_id if plan.guest else None,
                             stranger=hearing.stranger,
+                            # A visitor who leaves does not send the owner away.
+                            ends_session=(
+                                plan.dialogue.leaving
+                                and fixed_reply is None
+                                and not hearing.stranger
+                            ),
                         ),
                         sentence_queue,
                         event_queue,
@@ -678,6 +687,7 @@ class TurnService:
                 practice=turn_behavior.decision.practice,
                 recognition=recognition,
                 name_just_used=_says_name(self._owner_name(), replies[-NAME_REST:]),
+                age_group=self._age_group(),
                 talk=scene.talk_facts(
                     conversation_id, owner=speaker_scope is MemoryScope.ALL
                 ),
@@ -1071,6 +1081,7 @@ class TurnService:
                         turn_behavior,
                         perception=llm_reply.model_requested_visual,
                     ),
+                    ends_session=llm_reply.ends_session,
                 )
             )
         except ProviderUnavailableError as exc:
@@ -1279,6 +1290,7 @@ class _LlmReply:
     # The conversation in which someone other than the owner gets this reply.
     guest_of: str | None = None
     stranger: bool = False
+    ends_session: bool = False
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
