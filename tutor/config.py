@@ -41,7 +41,8 @@ class Settings:
     tts_voice_vi: Path
     data_dir: Path
     memory_db: Path
-    history_limit: int = 6
+    # Messages: the last six exchanges.
+    history_limit: int = 12
     llm_temperature: float = 0.55
     llm_max_tokens: int | None = None
     llm_timeout_seconds: float = 120.0
@@ -264,7 +265,7 @@ class Settings:
             tts_voice_vi=tts_voice_vi,
             data_dir=data_dir,
             memory_db=memory_db,
-            history_limit=int(source.get("HISTORY_LIMIT", "4")),
+            history_limit=int(source.get("HISTORY_LIMIT", "12")),
             llm_temperature=float(source.get("LLM_TEMPERATURE", "0.5")),
             llm_max_tokens=_optional_token_limit(source.get("LLM_MAX_TOKENS", "")),
             llm_timeout_seconds=float(source.get("LLM_TIMEOUT_SECONDS", "60")),

@@ -53,6 +53,7 @@ from tutor.application.tts_pacing import SpeechPacer
 from tutor.application.vision_orchestrator import (
     VisualInputPlan,
     VisualInputResolution,
+    VisualIntent,
     resolve_visual_images,
 )
 from tutor.application.voice_style import style_for
@@ -65,6 +66,7 @@ from tutor.domain.child_safety import (
     allow,
     screen_text,
 )
+from tutor.domain.dialogue_steps import Behavior
 from tutor.domain.expression import (
     FROM_SCREEN_EXPRESSION,
     MAX_CUES,
@@ -86,6 +88,7 @@ from tutor.domain.prompts import (
     SILENT_MARKER,
     initiative_guidance,
 )
+from tutor.domain.recognition import asks_who_they_are
 from tutor.domain.sharing import MemoryScope
 from tutor.domain.speech_text import (
     clean_for_tts,
@@ -93,6 +96,7 @@ from tutor.domain.speech_text import (
     normalize_transcript,
 )
 from tutor.domain.transcript_gate import assess_transcript
+from tutor.orchestration.dialogue_flow import DialogueFlow, DialoguePlan, Moment
 from tutor.ports.audio import AudioProcessor
 from tutor.ports.errors import ProviderUnavailableError
 from tutor.ports.stt import ScoredTranscript, SpeechToText
@@ -108,11 +112,17 @@ VisualResolver = Callable[
 # model_used for replies DORA's safety flow wrote without the language model.
 SAFETY_REPLY_MODEL = "dora-safety"
 NAME_REPLY_MODEL = "dora-name-call"
+# DORA says the owner's name at most once in this many replies, plus one.
+NAME_REST = 2
 # Called by name again and again: after this many answers only the face reacts.
 NAME_CALLS_ANSWERED = 3
 NAME_CALL_WINDOW_SECONDS = 20.0
 MAX_NAME_CALL_CONVERSATIONS = 64
 TURN_LOG_SIZE = 200
+# After hearing one of these DORA starts nothing playful for a while.
+WORRYING = frozenset(
+    {SafetyCategory.SELF_HARM, SafetyCategory.ABUSE, SafetyCategory.BULLYING}
+)
 HESITANT_FACE_GUIDANCE = "- Tag that hesitant sentence with [[FACE:hesitant:2]]."
 
 
@@ -148,6 +158,8 @@ class TurnService:
         speech: CannedSpeech | None = None,
         reply_during_safety: bool = False,
         reply_before_commit: bool = False,
+        dialogue: DialogueFlow | None = None,
+        owner_name: Callable[[], str | None] = lambda: None,
     ) -> None:
         """``transcript_min_confidence`` None turns the voice transcript gate off."""
         self._audio = audio
@@ -164,6 +176,8 @@ class TurnService:
         self._owner_only = owner_only
         self._reply_during_safety = reply_during_safety
         self._reply_before_commit = reply_before_commit
+        self._dialogue = dialogue or DialogueFlow()
+        self._owner_name = owner_name
         # Shared between profiles so the fixed sentences are synthesized once.
         self._speech = speech or CannedSpeech(tts, ())
         self._name_calls: OrderedDict[str, _NameCalls] = OrderedDict()
@@ -281,7 +295,7 @@ class TurnService:
                 info.ms["stt"] = hearing.listened_ms
             if self._answers_owner_only(config) and hearing.stranger:
                 self._scene.heard(conversation_id, hearing)
-                info.decision = "ignored_not_owner"
+                info.decision, info.reason = "ignored_not_owner", "not_owner"
                 yield EmptyTranscript("not_owner")
                 return
             # Too noisy to understand anything: say so instead of staying silent.
@@ -291,7 +305,7 @@ class TurnService:
             if unheard:
                 user_text = UNHEARD_TRANSCRIPT
             if not user_text:
-                info.decision = "ignored_noise"
+                info.decision, info.reason = "ignored_noise", "nothing_heard"
                 yield EmptyTranscript()
                 return
 
@@ -329,10 +343,29 @@ class TurnService:
             else:
                 self._scene.asked_about(config.conversation_id, Mood(config.initiative))
             self._validate_attachment_size(config)
+            if self._wants_face(user_text, config, hearing, safety):
+                request = self._visual_request(
+                    model_visual_plan(self._behavior_orchestrator, config.camera_mode)
+                )
+                yield request
+                # Only compared here with the registered face; no AI service sees
+                # it. Without a picture DORA says that she sees nobody.
+                await self._recognize_faces(
+                    config, (await visual_resolver(request)).images[:1]
+                )
             plan = self._plan(
                 user_text, config, hearing, call, safety, self._scene, unheard=unheard
             )
             turn_behavior = plan.behavior
+            self._note_choice(info, plan.dialogue, call)
+            if (
+                plan.dialogue.behavior is Behavior.SILENT
+                and turn_behavior.safety.reply is None
+            ):
+                # Told to stop: not another word, and the conversation stays open.
+                info.decision = "stopped"
+                yield EmptyTranscript("nothing_to_say")
+                return
             images, pending_plan, can_ask = plan.images, plan.pending, plan.can_ask
             model_requested = False
             fixed_reply = turn_behavior.safety.reply
@@ -345,6 +378,8 @@ class TurnService:
             # Neither is anything said while testing with simulated sounds.
             forgettable = (
                 plan.speaker_scope is not MemoryScope.ALL
+                # Good enough to talk as with the owner, not to learn about them.
+                or hearing.speaker is Speaker.UNSURE
                 or config.initiative is not None
                 or call.only_name
                 or (bool(config.simulated) and not config.remember_simulated)
@@ -397,9 +432,14 @@ class TurnService:
                         break
                     if silent and plan.may_ignore:
                         info.decision = "ignored_not_addressed"
+                        info.behavior = Behavior.OBSERVE.value
+                        info.rejected = (f"answer:{info.reason}", *info.rejected)
+                        info.reason = "not_addressed"
                         yield EmptyTranscript("not_addressed")
                         return
                     if silent:
+                        info.behavior = Behavior.OBSERVE.value
+                        info.reason = "mood_not_confirmed"
                         self._scene.mood_was_wrong(config.conversation_id)
                         yield EmptyTranscript("nothing_to_say")
                         return
@@ -459,6 +499,7 @@ class TurnService:
                                 config, turn_behavior, call, unheard=unheard
                             ),
                             guest_of=conversation_id if plan.guest else None,
+                            stranger=hearing.stranger,
                         ),
                         sentence_queue,
                         event_queue,
@@ -504,10 +545,39 @@ class TurnService:
             if llm_stream is not None:
                 await llm_stream.aclose()
 
+    @staticmethod
+    def _note_choice(info: TurnInfo, dialogue: DialoguePlan, call: NameCall) -> None:
+        info.behavior = dialogue.behavior.value
+        info.reason = "called_by_name" if call.only_name else dialogue.reason
+        info.intent = dialogue.intent.value
+        info.rejected = dialogue.rejected
+        info.steps = tuple(step.value for step in dialogue.steps)
+
     def _answers_owner_only(self, config: TurnConfig) -> bool:
         if config.respond_to is None:
             return self._owner_only
         return config.respond_to == "owner"
+
+    def _wants_face(
+        self,
+        user_text: str,
+        config: TurnConfig,
+        hearing: Hearing,
+        safety: SafetyAssessment | None,
+    ) -> bool:
+        """Whether to look who is there before saying whether DORA knows them."""
+        return (
+            config.camera_mode != "off"
+            and config.initiative is None
+            and not config.attachments
+            and not hearing.stranger
+            and (safety is None or not safety.flagged)
+            and asks_who_they_are(user_text)
+            and self._scene.needs_face(config.conversation_id)
+            # Such words already bring a picture of their own.
+            and self._behavior_orchestrator.multimodal.classify(user_text)
+            is VisualIntent.NONE
+        )
 
     def _plan(
         self,
@@ -556,6 +626,10 @@ class TurnService:
         # owner just said: the model cannot tell what it was never given.
         speaker_scope = scene.memory_scope(conversation_id, hearing, unheard=unheard)
         history = scene.guest_history(conversation_id, speaker_scope)
+        if history is None:
+            history = scene.owner_history(
+                conversation_id, [message.model_dump() for message in config.history]
+            )
         guest = hearing.speaker is not None and speaker_scope is MemoryScope.OPEN
         # Someone else may be talking to a person in the room, not to DORA.
         may_ignore = (
@@ -571,6 +645,52 @@ class TurnService:
             scene_guidance += "\n" + HESITANT_FACE_GUIDANCE
         if may_ignore:
             pending, can_ask = None, False
+        recognition = ""
+        if config.initiative is None and not unheard and asks_who_they_are(user_text):
+            recognition = scene.recognition(
+                conversation_id,
+                hearing,
+                speaker_scope,
+                camera_on=config.camera_mode != "off",
+                name=self._owner_name(),
+            )
+        # The talk with this speaker, not what the owner said before a visitor.
+        said = (
+            [message.model_dump() for message in config.history]
+            if speaker_scope is MemoryScope.ALL
+            else history or []
+        )
+        replies = [item["content"] for item in said if item["role"] == "assistant"]
+        dialogue = self._dialogue.plan(
+            Moment(
+                text=user_text,
+                previous_text=next(
+                    (m["content"] for m in reversed(said) if m["role"] == "user"), None
+                ),
+                last_reply=replies[-1] if replies else None,
+                spoken=config.input_mode == "audio",
+                unheard=unheard,
+                initiative=config.initiative is not None,
+                owner=speaker_scope is MemoryScope.ALL,
+                safety=turn_behavior.decision.mode is BehaviorMode.SAFETY,
+                looking=bool(images) or pending is not None,
+                learning=turn_behavior.decision.learning,
+                practice=turn_behavior.decision.practice,
+                recognition=recognition,
+                name_just_used=_says_name(self._owner_name(), replies[-NAME_REST:]),
+                talk=scene.talk_facts(
+                    conversation_id, owner=speaker_scope is MemoryScope.ALL
+                ),
+            )
+        )
+        if not call.only_name:
+            scene.talk_planned(
+                conversation_id,
+                dialogue,
+                owner=speaker_scope is MemoryScope.ALL,
+                worrying=turn_behavior.safety.category in WORRYING,
+            )
+        guidance = "\n\n".join(part for part in (dialogue.guidance, guidance) if part)
         scope = (
             speaker_scope
             if turn_behavior.decision.memory_retrieval_allowed
@@ -592,6 +712,7 @@ class TurnService:
             history=history,
             guest=guest,
             may_ignore=may_ignore,
+            dialogue=dialogue,
         )
 
     async def _prepare(
@@ -653,6 +774,8 @@ class TurnService:
             language = self._behavior_orchestrator.response_language(
                 text, _previous_user_text(config)
             )
+            if self._wants_face(text, config, hearing, None):
+                return None
             plan = self._plan(
                 text,
                 config,
@@ -661,7 +784,11 @@ class TurnService:
                 allow(language),
                 self._scene.preview(config.conversation_id),
             )
-            if plan.images or plan.pending is not None:
+            if (
+                plan.images
+                or plan.pending is not None
+                or plan.dialogue.behavior is Behavior.SILENT
+            ):
                 return None
             return await self._prepare(
                 text,
@@ -778,7 +905,7 @@ class TurnService:
         if config.initiative is not None:
             return INITIATIVE_USER_TEXT[config.initiative], Hearing()
         if config.input_mode == "text":
-            return (config.text or "").strip(), Hearing()
+            return (config.text or "").strip(), Hearing(typed=True)
         if not audio_bytes:
             return "", Hearing()
 
@@ -911,7 +1038,12 @@ class TurnService:
             if not reply and prepared.images:
                 raise ProviderUnavailableError("The vision model returned no response.")
             if llm_reply.guest_of is not None and reply:
-                self._scene.answered_guest(llm_reply.guest_of, user_text, reply)
+                self._scene.answered_guest(
+                    llm_reply.guest_of,
+                    user_text,
+                    reply,
+                    stranger=llm_reply.stranger,
+                )
             await self._conversation.record_turn(
                 user_text,
                 reply,
@@ -1086,6 +1218,7 @@ class _TurnPlan:
     history: list[dict[str, str]] | None
     guest: bool
     may_ignore: bool
+    dialogue: DialoguePlan
 
 
 @dataclass(slots=True)
@@ -1145,6 +1278,7 @@ class _LlmReply:
     faces: _Faces
     # The conversation in which someone other than the owner gets this reply.
     guest_of: str | None = None
+    stranger: bool = False
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -1181,6 +1315,14 @@ def _capabilities(turn_behavior: TurnBehavior, *, perception: bool) -> tuple[str
 def _base64_size(value: str) -> int:
     padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
     return max(0, (len(value) * 3) // 4 - padding)
+
+
+def _says_name(name: str | None, replies: list[str]) -> bool:
+    """Whether one of these replies has the last word of the name, the given name."""
+    given = name.split()[-1] if name and name.split() else ""
+    return bool(given) and any(
+        re.search(rf"\b{re.escape(given)}\b", reply, re.IGNORECASE) for reply in replies
+    )
 
 
 def _previous_user_text(config: TurnConfig) -> str | None:

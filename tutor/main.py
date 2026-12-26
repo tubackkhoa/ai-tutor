@@ -6,6 +6,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -56,6 +57,7 @@ from tutor.config import Settings
 from tutor.domain.child_safety import normalize_region
 from tutor.domain.name_call import NAME_REPLIES
 from tutor.orchestration import ToolAgent, ToolBox
+from tutor.orchestration.dialogue_flow import DialogueFlow
 from tutor.orchestration.safety_flow import ChildSafetyFlow
 from tutor.ports.providers import ProviderSet
 from tutor.runtime.embeddings import build_embedder
@@ -105,6 +107,7 @@ def create_app(
         region=safety_region,
         timeout_seconds=app_settings.safety_timeout_seconds,
     )
+    dialogue_flow = DialogueFlow()
     vision_manager = VisionManager(
         app_providers.vision,
         modal_orchestrator,
@@ -119,6 +122,11 @@ def create_app(
     )
 
     embedder = build_embedder(app_settings)
+    access = _build_access(app_settings) if app_settings.auth_required else None
+
+    def owner_name(profile_id: str) -> str | None:
+        account = access.account(profile_id) if access is not None else None
+        return account.name if account is not None else None
 
     # The name replies are synthesized once and played from memory after that.
     speech = CannedSpeech(app_providers.tts, NAME_REPLIES)
@@ -188,6 +196,8 @@ def create_app(
             speech=speech,
             reply_during_safety=app_settings.reply_during_safety,
             reply_before_commit=app_settings.reply_before_commit,
+            dialogue=dialogue_flow,
+            owner_name=partial(owner_name, profile_id),
         )
         return ProfileServices(
             profile_id=profile_id,
@@ -201,7 +211,6 @@ def create_app(
 
     profiles = ProfileRegistry(build_profile)
     default = profiles.get(DEFAULT_PROFILE)
-    access = _build_access(app_settings) if app_settings.auth_required else None
     face_login = (
         FaceLogin(
             access,
@@ -224,8 +233,9 @@ def create_app(
             # Before warmup, so a fresh checkout loads its models on first start.
             await asyncio.to_thread(ensure_models, required_model_paths(app_settings))
         await app_providers.warmup()
-        # Compile the LangGraph safety flow before the first turn.
+        # Compile the LangGraph flows before the first turn.
         await asyncio.to_thread(safety_flow.warmup)
+        await asyncio.to_thread(dialogue_flow.warmup)
         await speech.warmup()
         # MCP servers start in the background; tools appear once discovered.
         tools_start = (

@@ -44,6 +44,9 @@ class BehaviorDecision:
     synergy_enabled: bool
     guidance: str
     reason: str
+    # They want to know something, or to practise it.
+    learning: bool = False
+    practice: bool = False
     # Child-safety flow result for this turn (tutor/domain/child_safety.py).
     safety_action: str = "allow"
     safety_category: str = "none"

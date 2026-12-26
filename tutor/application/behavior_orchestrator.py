@@ -244,16 +244,15 @@ class BehaviorOrchestrator:
             )
             >= 2,
             guidance=_build_guidance(
-                mode=mode,
                 safety=safety_mode,
                 safety_guidance=assessment.guidance,
                 sensitive=sensitive,
                 memory_disabled=memory_disabled,
-                learning=learning,
-                practice=practice,
                 response_language=response_language,
             ),
             reason=reason,
+            learning=learning,
+            practice=practice,
             safety_action=assessment.action.value,
             safety_category=assessment.category.value,
         )
@@ -290,48 +289,22 @@ def _tone_for_text(text: str, *, learning: bool) -> ScreenExpression:
 
 def _build_guidance(
     *,
-    mode: BehaviorMode,
     safety: bool,
     safety_guidance: str,
     sensitive: bool,
     memory_disabled: bool,
-    learning: bool,
-    practice: bool,
     response_language: SupportedLanguage,
 ) -> str:
-    instructions = [
-        "General Behavior Orchestration plan:",
-        f"- Primary behavior: {mode.value}.",
-        f"- Respond in natural {language_name(response_language)}.",
-        (
-            "- The companion supports English and Vietnamese; match the user's "
-            "current dominant language and do not translate unnecessarily."
-        ),
-        "- Preserve the user's conversational continuity and established identity.",
-        "- Use one coherent response; do not expose internal routing or module names.",
-    ]
+    """Only what always decides; how to handle the moment is the dialogue flow's."""
+    instructions = [f"- Respond in natural {language_name(response_language)}."]
     if safety:
         instructions.append(
             "- Prioritize immediate safety, encourage contacting a trusted adult "
             "or local emergency help when there may be danger, and do not "
             "diagnose, shame, or promise secrecy."
         )
-        if safety_guidance:
-            instructions.append(safety_guidance)
-    elif safety_guidance:
+    if safety_guidance:
         instructions.append(safety_guidance)
-    elif practice:
-        instructions.append(
-            "- Treat this as practice: encourage the user's own attempt, "
-            "give one useful hint before the full answer, and keep language "
-            "right for the user's age."
-        )
-    elif learning:
-        instructions.append(
-            "- This is a learning question: answer it directly and clearly "
-            "first, then add at most one short example or tip. Do not quiz "
-            "the user or ask them to guess unless they ask to practise."
-        )
     if sensitive:
         instructions.append(
             "- Do not repeat, store, or ask for credentials or other sensitive identifiers."
@@ -340,11 +313,4 @@ def _build_guidance(
         instructions.append(
             "- Do not use or create long-term memory for this turn; acknowledge the boundary briefly."
         )
-    else:
-        instructions.append(
-            "- Use only relevant, permitted memories naturally and never invent memories."
-        )
-    instructions.append(
-        "- Screen expression should match the emotional tone without overstating certainty."
-    )
     return "\n".join(instructions)

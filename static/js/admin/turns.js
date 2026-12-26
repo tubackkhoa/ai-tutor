@@ -1,6 +1,7 @@
 // Clusters 5, 7 and 8: turn-taking switches, the turn log, delays and health.
 import { $, make, reporter } from './dom.js';
 import {
+  BEHAVIORS,
   DECISIONS,
   SCOPES,
   SOURCES,
@@ -143,6 +144,10 @@ function turnRow(row, opened) {
   fact('Có tiếng nói', row.voiced_seconds === null ? null : `${row.voiced_seconds} giây`);
   fact('Độ chắc của chữ (STT)', row.stt_confidence);
   fact('Ký ức đã dùng', SCOPES[row.memory_scope]);
+  fact('Hành vi đã chọn', BEHAVIORS[row.behavior]);
+  fact('Lý do (mã)', row.reason);
+  fact('Bước xử lý', row.steps?.join(', '));
+  fact('Đã loại', row.rejected?.join(', '));
   fact('Giả lập', row.simulated.map((id) => SOURCES[id] || id).join(', '));
   fact('Bị ngắt', row.interrupted ? 'có' : 'không');
   for (const [step, name] of Object.entries(STEPS)) {

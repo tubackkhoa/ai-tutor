@@ -187,6 +187,16 @@ measured Ubuntu ARM64 multimodal latency/resource baselines.
   and store no memory; a reply whose TTS yields no audio still finishes.
 - Without LangGraph the same rules and fixed replies apply.
 
+### Dialogue Flow And Recognition
+
+- Each kind of sentence gets its step; safety wins; exactly one behaviour with a reason.
+- Told to stop: no model call and no speech. `turn_info` never holds the words.
+- Refusal, worry, break, story and game last as long as they should, no longer, and a
+  planned turn that may not count changes nothing.
+- Unsure voice plus the owner's face opens memories only when both agree and nobody
+  else is around; an unsure turn stores nothing.
+- A look to recognize someone sends no picture to the AI and never opens the camera.
+
 ### Cloned Voice
 
 - Profiles set the sample rate and voice layout; a missing or invalid

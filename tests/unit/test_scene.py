@@ -14,6 +14,7 @@ from tutor.application.scene import Hearing, SceneTracker, read_levels
 from tutor.config import Settings
 from tutor.domain.name_call import GUEST_NAME_CALL_GUIDANCE
 from tutor.domain.sharing import MemoryScope
+from tutor.orchestration.dialogue_flow import DialogueFlow, Moment
 from tutor.ports.identity import FaceReading
 
 RATE = 16_000
@@ -129,7 +130,11 @@ def test_music_behind_the_owner_asks_for_less_likeness(tmp_path: Path) -> None:
     # to rule the owner out.
     assert who(0.50, voiced=0.3, noise=0.9) is Speaker.OWNER
     assert who(0.10, voiced=0.3, noise=0.9) is Speaker.UNSURE
-    assert who(0.90, voiced=0.3) is Speaker.UNSURE
+    # A short clip in quiet, too: "Mình là ai?" is half a second of voice.
+    assert who(0.90, voiced=0.3) is Speaker.OWNER
+    assert who(0.34, voiced=0.3) is Speaker.UNSURE
+    assert who(0.05, voiced=0.3) is Speaker.UNSURE
+    assert who(0.90, voiced=0.1) is Speaker.UNSURE
 
 
 def test_owner_and_stranger_are_told_apart(tmp_path: Path) -> None:
@@ -240,6 +245,8 @@ def test_guest_guidance_holds_no_whole_sentence_to_repeat() -> None:
     # A ready sentence came back word for word in every reply (2026-12-26).
     for sentence in ("để mình nghĩ xem nhé", "để bạn ấy tự kể thì vui hơn"):
         assert sentence not in scene_module.GUEST_GUIDANCE
+        assert sentence not in scene_module.UNSURE_GUIDANCE
+        assert sentence not in scene_module.ABOUT_OWNER_GUIDANCE
         assert sentence not in GUEST_NAME_CALL_GUIDANCE
 
 
@@ -298,3 +305,92 @@ def test_the_shipped_voice_model_runs(tmp_path: Path) -> None:
     vector = np.array(embedder.embed(_clip(tmp_path / "a.wav", 0.005)))
 
     assert vector.shape == (192,) and np.linalg.norm(vector) == pytest.approx(1.0)
+
+
+UNSURE = Hearing(speaker=Speaker.UNSURE, speaker_score=0.3, voiced_seconds=2.0)
+
+
+def test_voice_and_face_together_confirm_the_owner(tmp_path: Path) -> None:
+    identity, _, faces = _identity(tmp_path)
+    identity.enroll_face(b"jpeg")
+    now = 100.0
+    scene = SceneTracker(identity, clock=lambda: now)
+
+    def scope(hearing: Hearing = UNSURE) -> MemoryScope:
+        return scene.memory_scope("c", hearing)
+
+    assert scope() is MemoryScope.OPEN
+    scene.look("c", b"jpeg")
+    assert scope() is MemoryScope.ALL
+    # The two disagree: a voice that is clearly another's, or hardly alike.
+    assert scope(Hearing(speaker=Speaker.OTHER)) is MemoryScope.OPEN
+    low = Hearing(speaker=Speaker.UNSURE, speaker_score=0.05, voiced_seconds=0.4)
+    assert scope(low) is MemoryScope.OPEN
+    now += 16
+    assert scope() is MemoryScope.OPEN, "an old picture proves nothing"
+    faces.found = [(1.0, 0.0), (0.0, 1.0)]
+    scene.look("c", b"jpeg")
+    assert scope() is MemoryScope.OPEN, "somebody else is there too"
+    faces.found = [(1.0, 0.0)]
+    scene.look("c", b"jpeg")
+    scene.heard("c", Hearing(speaker=Speaker.OTHER))
+    assert scope() is MemoryScope.OPEN, "another voice was just heard"
+
+
+def test_recognition_says_only_what_was_really_checked(tmp_path: Path) -> None:
+    identity, _, _ = _identity(tmp_path)
+    scene = SceneTracker(identity)
+
+    def said(hearing: Hearing, scope: MemoryScope, camera_on: bool = False) -> str:
+        return scene.recognition("c", hearing, scope, camera_on=camera_on, name="Minh")
+
+    owner = Hearing(speaker=Speaker.OWNER)
+    nothing = said(Hearing(), MemoryScope.ALL)
+    assert "not registered a voice" in nothing and "not registered a face" in nothing
+    assert "not by voice or face" in nothing
+    identity.enroll_voice(_clip(tmp_path / "a.wav", 0.005), voiced_seconds=2.0)
+    identity.enroll_face(b"jpeg")
+    assert "it matches" in said(owner, MemoryScope.ALL)
+    assert "your owner, Minh" in said(owner, MemoryScope.ALL)
+    assert "heard no voice" in said(Hearing(typed=True), MemoryScope.ALL)
+    assert "camera is off" in said(owner, MemoryScope.ALL)
+    assert "no face in front" in said(owner, MemoryScope.ALL, camera_on=True)
+    scene.look("c", b"jpeg")
+    assert "là chủ nhân" in said(owner, MemoryScope.ALL, camera_on=True)
+    for speaker in (Speaker.OTHER, Speaker.UNSURE):
+        assert "Minh" not in said(Hearing(speaker=speaker), MemoryScope.OPEN)
+
+
+def test_history_tells_the_owner_who_said_what() -> None:
+    scene = SceneTracker()
+    history = [
+        {"role": "user", "content": "mình thích hoa"},
+        {"role": "assistant", "content": "Đẹp ghê."},
+        {"role": "user", "content": "chào"},
+    ]
+    assert scene.owner_history("c", history) is None
+    scene.answered_guest("c", "mình thích hoa", "Đẹp ghê.")
+    scene.answered_guest("c", "chào", "Chào bạn.", stranger=False)
+
+    labelled = scene.owner_history("c", history)
+
+    assert labelled is not None
+    assert labelled[0]["content"] == f"{scene_module.SOMEBODY_ELSE_SAID} mình thích hoa"
+    assert labelled[1] == history[1]
+    assert labelled[2]["content"] == f"{scene_module.UNSURE_WHO_SAID} chào"
+
+
+def test_a_story_told_to_a_visitor_does_not_go_on_with_the_owner() -> None:
+    scene, flow = SceneTracker(), DialogueFlow()
+    story = flow.plan(Moment(text="Kể chuyện đi"))
+    scene.talk_planned("c", story, owner=False, worrying=False)
+    assert scene.talk_facts("c", owner=False).story_part == 1
+    assert scene.talk_facts("c", owner=True).story_part == 0
+    # A worrying disclosure counts whoever seemed to say it.
+    scene.talk_planned("c", story, owner=False, worrying=True)
+    assert scene.talk_facts("c", owner=True).worried
+    # Planning a turn that may not count leaves the real conversation alone.
+    preview = scene.preview("c")
+    preview.talk_planned("c", story, owner=True, worrying=False)
+    assert scene.talk_facts("c", owner=True).story_part == 0
+    assert scene.talk_facts("c", owner=True).first_today

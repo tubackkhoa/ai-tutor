@@ -103,7 +103,7 @@ def test_websocket_preserves_streaming_turn_contract(tmp_path: Path) -> None:
     assert text_done["screen_expression"] == "warm"
     assert "language" in text_done["active_capabilities"]
     assert any(
-        "General Behavior Orchestration plan" in str(message.get("content"))
+        "This moment:" in str(message.get("content"))
         for message in providers.llm.messages
     )
     assert providers.stt.warmed_up
@@ -304,8 +304,7 @@ def test_visual_intent_requests_frame_then_uses_vision_model(
         for message in vision_messages
     )
     assert any(
-        "General Behavior Orchestration plan" in str(message.get("content"))
-        for message in vision_messages
+        "This moment:" in str(message.get("content")) for message in vision_messages
     )
     text_done = next(
         message
@@ -1430,3 +1429,87 @@ def test_only_test_controls_may_change_who_gets_an_answer(tmp_path: Path) -> Non
     app = create_app(settings=_settings(tmp_path), providers=FakeProviders())
     messages = _speak(app, STRANGER, respond_to="everyone", owner_only=True)
     assert messages == [{"type": "empty_transcript", "reason": "not_owner"}]
+
+
+def test_told_to_stop_dora_says_nothing_more(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Thôi im đi"
+    owner = Hearing(speaker=Speaker.OWNER, voiced_seconds=1.0)
+
+    messages = _speak(app, owner, debug=True)
+
+    assert _types(messages) == ["transcript", "empty_transcript", "turn_info"]
+    assert messages[1]["reason"] == "nothing_to_say"
+    info = messages[2]
+    assert (info["decision"], info["behavior"]) == ("stopped", "silent")
+    assert (info["reason"], info["intent"]) == ("told_to_stop", "refuse")
+    assert providers.llm.messages == [] and providers.tts.texts == []
+
+
+def test_turn_info_gives_the_choice_without_the_words(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Chán quá, con mèo HIDDENWORD"
+
+    owner = Hearing(speaker=Speaker.OWNER, voiced_seconds=1.0)
+    info = _speak(app, owner, debug=True)[-1]
+
+    assert info["behavior"] == "answer" and info["steps"] == ["chat"]
+    assert "HIDDENWORD" not in json.dumps(info)
+
+
+def test_an_unsure_voice_teaches_nothing_new(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    providers.stt.transcript = "Nhớ là mình thích bơi nhé"
+    unsure = Hearing(speaker=Speaker.UNSURE, speaker_score=0.35, voiced_seconds=0.5)
+    # Right after the owner it is talked to as the owner, and still stores nothing.
+    app.state.scene.heard("local-session", Hearing(speaker=Speaker.OWNER))
+    info = _speak(app, unsure, debug=True)[-1]
+    assert info["memory_scope"] == "all"
+    assert app.state.memory_manager.list() == []
+    _speak(app, Hearing(speaker=Speaker.OWNER, voiced_seconds=2.0))
+    assert len(app.state.memory_manager.list()) == 1
+
+
+def test_asked_who_they_are_dora_looks_but_sends_no_picture_to_the_ai(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    scene = app.state.scene
+    looked: list[bytes] = []
+    scene.needs_face = lambda conversation_id: not looked
+
+    def look(conversation_id: str, image: bytes, *, live: bool = True) -> FacesSeen:
+        looked.append(image)
+        return FacesSeen(count=1, owner=True)
+
+    scene.look = look
+    with TestClient(app) as client, client.websocket_connect("/ws/turn") as websocket:
+        websocket.send_json(
+            {
+                "type": "config",
+                "input_mode": "text",
+                "text": "Bạn có nhận ra mình không?",
+                "camera_mode": "ready",
+            }
+        )
+        assert websocket.receive_json()["type"] == "transcript"
+        request = websocket.receive_json()
+        assert request["type"] == "vision_request"
+        websocket.send_text(_frame_response(request["request_id"]))
+        messages = _receive_until_done(websocket)
+
+    assert "text_done" in _types(messages)
+    assert len(looked) == 1 and providers.vision.requests == []
+    assert _test_image_data() not in json.dumps(providers.llm.messages)
+
+
+def test_with_the_camera_off_nothing_is_asked_of_it(tmp_path: Path) -> None:
+    providers = FakeProviders()
+    app = create_app(settings=_settings(tmp_path), providers=providers)
+    app.state.scene.needs_face = lambda conversation_id: True
+    messages = _text_turn(app, "Bạn có nhận ra mình không?")
+    assert "vision_request" not in _types(messages)

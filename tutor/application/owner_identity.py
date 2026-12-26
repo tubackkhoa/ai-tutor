@@ -42,8 +42,14 @@ VOICE_SAMPLE_MIN = 0.40
 NOISY_RATIO = 0.4
 NOISY_VOICE_OTHER_MAX = 0.15
 MIN_ENROLL_SECONDS = 1.2
-# Below this a voice cannot be judged, unless noise hides how long it was.
+# "Mình là ai?" is this short. Such a clip can show the owner but never rules the
+# owner out. Loudest 0.4-0.85 s of 2,116 clips, 134 speakers (2026-12-26): at 0.35
+# 83% of the owner's clips of 0.4-0.6 s pass and 93% of 0.6-0.8 s, 0.3-0.5% of
+# other people's.
 MIN_VOICED_SECONDS = 0.8
+SHORT_OWNER_MIN = 0.35
+# Below this nothing is judged, unless noise hides how long someone spoke.
+MIN_SCORED_SECONDS = 0.2
 # Published SFace threshold for "same person".
 FACE_OWNER_MIN = 0.363
 MAX_SAMPLES = 5
@@ -160,6 +166,10 @@ class OwnerIdentity:
         return bool(self.profile.voices)
 
     @property
+    def face_enrolled(self) -> bool:
+        return bool(self.profile.faces)
+
+    @property
     def voice_outdated(self) -> bool:
         """Samples of an earlier model prove nothing; the owner must record again."""
         profile = self.profile
@@ -172,16 +182,19 @@ class OwnerIdentity:
         known = self.profile.voices
         if not known:
             return None
-        # Over music few moments stand out, however long someone spoke: such a
-        # clip can still show the owner, but never rules the owner out.
+        # Over music few moments stand out, however long someone spoke.
         too_short = voiced_seconds < MIN_VOICED_SECONDS
-        if self.voice_outdated or (too_short and noise_ratio < NOISY_RATIO):
+        if self.voice_outdated or (
+            voiced_seconds < MIN_SCORED_SECONDS and noise_ratio < NOISY_RATIO
+        ):
             return VoiceMatch(Speaker.UNSURE)
         score = _cosine(_mean(known), self._voices.embed(wav_path))
         if noise_ratio >= NOISY_RATIO:
             owner_min = NOISY_OWNER_MIN
         elif noise_ratio >= CLEAR_NOISE_RATIO:
             owner_min = SOME_NOISE_OWNER_MIN
+        elif too_short:
+            owner_min = SHORT_OWNER_MIN
         else:
             owner_min = VOICE_OWNER_MIN
         if score >= owner_min:

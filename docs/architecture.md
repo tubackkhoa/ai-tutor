@@ -32,6 +32,8 @@ Browser text / microphone / image / Camera Ready / Live Vision
   -> BehaviorOrchestrator
        -> English/Vietnamese dominant-language detection
        -> safety, perception, memory, learning, and conversation arbitration
+  -> DialogueFlow (LangGraph): perceive -> understand -> arbitrate -> step -> coordinate
+       -> told to stop: no reply at all
   -> visual intent request/reuse when needed
   -> ConversationOrchestrator and local SQLite memory
   -> DeepSeek Flash streaming completion
@@ -101,6 +103,7 @@ The voice adapters expose only the existing `SpeechToText` and
 │   │   └── vision_orchestrator.py
 │   ├── orchestration/
 │   │   ├── agent.py
+│   │   ├── dialogue_flow.py
 │   │   ├── safety_flow.py
 │   │   ├── workflow.py
 │   │   └── workflows/{web_search,mcp_tool}.py
@@ -391,7 +394,14 @@ finds into prompt guidance. It adds no WebSocket events and no fixed replies.
   `empty_transcript` with `reason: not_owner`, before any LLM call. With `false`,
   another speaker's turn neither reads nor writes the owner's memories. Unsure
   gets the open memories only, except right after the owner spoke with nobody
-  else around: then a short word or a likely voice still counts as the owner.
+  else around: then a short word or a likely voice still counts as the owner. The
+  owner's face, alone in view within 15 s, also settles an unsure voice. An unsure
+  turn never adds a memory. Words others said are marked as theirs in the history.
+- A clip of 0.2-0.8 s of voice is scored too: owner from 0.35, otherwise unsure,
+  never other. On 134 speakers this accepts 65-93% of the owner's clips and
+  0.2-0.45% of other people's.
+- Asked who they are, DORA answers from what the checks really found. With the camera
+  on and no fresh face it asks for one frame, compared locally and not sent to the AI.
 - Samples belong to the model that made them. After a change of model they count
   as unsure and the page asks the owner to record again.
 

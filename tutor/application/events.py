@@ -67,6 +67,7 @@ Decision = Literal[
     "ignored_not_owner",
     "ignored_not_addressed",
     "ignored_noise",
+    "stopped",
 ]
 
 
@@ -83,6 +84,13 @@ class TurnInfo:
     stt_confidence: float | None = None
     decision: Decision = "replied"
     memory_scope: str = "none"
+    # What the dialogue flow chose, why, and what it turned down: codes from
+    # domain/dialogue_steps.py and orchestration/dialogue_flow.py.
+    behavior: str = "observe"
+    reason: str = ""
+    rejected: tuple[str, ...] = ()
+    intent: str = "unclear"
+    steps: tuple[str, ...] = ()
     simulated: tuple[str, ...] = ()
     # The person spoke again (or left) before DORA finished.
     interrupted: bool = False

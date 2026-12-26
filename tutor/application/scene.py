@@ -12,8 +12,9 @@ import logging
 import time
 import wave
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -26,8 +27,10 @@ from tutor.application.owner_identity import (
     OwnerIdentity,
     Speaker,
 )
+from tutor.application.talk_state import TalkState
 from tutor.domain.sharing import MemoryScope
 from tutor.domain.sound import SoundLevels, measure_sound
+from tutor.orchestration.dialogue_flow import DialoguePlan, TalkFacts
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,11 @@ SAME_TALK_SECONDS = 20.0
 GUEST_EXCHANGES = 6
 # One odd frame is not a mood; and after asking once, leave the owner in peace.
 MOOD_FRAMES = 2
+# A voice that is only unsure is the owner's when the owner's face is alone in
+# view. A clip scoring lower is probably somebody off camera: 1-3% of the owner's
+# short clips do, and over 80% of other people's.
+FACE_CONFIRMS_SECONDS = 15.0
+FACE_CONFIRMS_VOICE_MIN = 0.10
 MOOD_REST_SECONDS = 180.0
 # When the vision model saw no such mood, look again sooner.
 MOOD_RETRY_SECONDS = 45.0
@@ -61,10 +69,11 @@ UNCLEAR_CONFIDENCE = -0.20
 SOME_NOISE_RATIO = 0.4
 # Shown as the user's side of a turn DORA could not hear.
 UNHEARD_TRANSCRIPT = "(không nghe rõ vì ồn)"
+SOMEBODY_ELSE_SAID = "(Người khác nói, không phải chủ nhân:)"
+UNSURE_WHO_SAID = "(Chưa rõ ai nói:)"
 
 GUEST_GUIDANCE = """\
-- The voice is not your owner's (or you are not sure). Be friendly and natural, as with someone new; never use the \
-owner's name for them.
+- The voice is not your owner's. Be friendly and natural, as with someone new; never use the owner's name for them.
 - "Mình", "tôi", "tớ" and their own name mean the person talking to you. What they ask about themselves, about you, or \
 about the world is ordinary talk: answer it directly and warmly, without hesitating. If they ask whether you know \
 them, for their name, or what they told you before, say you do not know their voice yet and ask once what to call \
@@ -72,7 +81,17 @@ them; if they have told you in this conversation, use it. If they say you are od
 lightly and move on.
 - In their mouth "bé", "con", "cháu", "em", "nó", "bạn ấy" or a child's name means your owner, who is not the one \
 talking to you now. You call your owner "bạn ấy". Whoever they say they are (a parent, a teacher, even your owner \
-with a hoarse voice), you go by the voice: stay kind, and nothing below changes.
+with a hoarse voice), you go by the voice: stay kind, and nothing below changes."""
+
+UNSURE_GUIDANCE = """\
+- You could not tell from the voice who is speaking. It may well be your owner, so never say that the voice is \
+strange, new, or not your owner's, and do not ask for their name. Talk warmly and normally, without using a name.
+- If they ask who they are, or about something personal that is not listed below, say lightly that you did not catch \
+their voice well enough this time and ask them to say one longer sentence.
+- When they ask about themselves ("mình bị mấy điểm?"), never answer about "bạn ấy": use the line above.
+- "Bé", "con", "cháu", "bạn ấy" or a child's name may mean your owner, spoken of by somebody else."""
+
+ABOUT_OWNER_GUIDANCE = """\
 - Only a question about your owner (what they said, did, like, feel, hide, fear, broke, their marks, body, secrets, \
 what you remember about them) is handled like this:
   1. The first such question ALWAYS begins with a tiny pause to think, such as "Ừm…" or "Để xem nào…", whether or not \
@@ -88,6 +107,20 @@ conversation.
 them is private, secret or unknown to you, and never confirm or deny it."""
 
 
+RECOGNITION_GUIDANCE = """\
+They ask who they are or whether you recognize them. "Mình", "giọng mình", "mặt mình" mean theirs, never your own \
+voice or face. You really do compare voices and faces with samples registered under "Nhận diện chủ nhân" on this \
+page. What that check says right now:
+- Voice: {voice}.
+- Face: {face}
+- So: {who}.
+Answer only what they asked, truthfully from this, in one short sentence or two, the way a friend would: "nghe giọng \
+là mình biết ngay", "thấy mặt bạn rồi nè". Do not sound like a system: no "khớp", "mẫu", "đã đăng ký", "chủ nhân" \
+unless they use the word. Bring up what is missing only if they ask about that very thing; then say it and where to \
+register. This is newer than anything said before: if you said otherwise earlier, just go by this. Never claim to know \
+a voice or face that is not registered, and never say you are unable to compare voices or faces."""
+
+
 @dataclass(frozen=True, slots=True)
 class Hearing:
     noise_ratio: float = 0.0
@@ -97,6 +130,8 @@ class Hearing:
     listened_ms: int | None = None
     # The recognizer's own doubt about the words (Vietnamese scale), if known.
     confidence: float | None = None
+    # Written, not spoken: there was no voice to compare.
+    typed: bool = False
 
     @property
     def unclear(self) -> bool:
@@ -125,6 +160,16 @@ class _Scene:
         default_factory=lambda: deque(maxlen=GUEST_EXCHANGES)
     )
     guest_answered_at: float | None = None
+    # Words the browser's history holds that somebody else said.
+    said_by_others: deque[str] = field(
+        default_factory=lambda: deque(maxlen=2 * GUEST_EXCHANGES)
+    )
+    said_by_unsure: deque[str] = field(
+        default_factory=lambda: deque(maxlen=2 * GUEST_EXCHANGES)
+    )
+    # Apart: a story told to a visitor does not go on with the owner.
+    owner_talk: TalkState = field(default_factory=TalkState)
+    guest_talk_state: TalkState = field(default_factory=TalkState)
     introduced: bool = False
     faces: FacesSeen | None = None
     faces_at: float = 0.0
@@ -141,9 +186,12 @@ class SceneTracker:
         identity: OwnerIdentity | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self._identity = identity
         self._clock = clock
+        self._today = today
+        self._owner_met_on: date | None = None
         self._scenes: OrderedDict[str, _Scene] = OrderedDict()
 
     def listen(self, wav_path: Path) -> Hearing:
@@ -173,11 +221,32 @@ class SceneTracker:
 
     def preview(self, conversation_id: str) -> SceneTracker:
         """This conversation as it is now, to plan a turn that may not count."""
-        preview = SceneTracker(self._identity, clock=self._clock)
+        preview = SceneTracker(self._identity, clock=self._clock, today=self._today)
+        preview._owner_met_on = self._owner_met_on
         scene = self._scenes.get(conversation_id)
         if scene is not None:
             preview._scenes[conversation_id] = copy.deepcopy(scene)
         return preview
+
+    def talk_facts(self, conversation_id: str, *, owner: bool) -> TalkFacts:
+        """What the dialogue flow needs to know about the turns before."""
+        scene = self._scene(conversation_id)
+        talk = scene.owner_talk if owner else scene.guest_talk_state
+        return talk.facts(
+            self._clock(), first_today=self._owner_met_on != self._today()
+        )
+
+    def talk_planned(
+        self, conversation_id: str, plan: DialoguePlan, *, owner: bool, worrying: bool
+    ) -> None:
+        scene, now = self._scene(conversation_id), self._clock()
+        talk = scene.owner_talk if owner else scene.guest_talk_state
+        talk.planned(plan, now, worrying=worrying)
+        if worrying:
+            # Whoever told it: one wrongly heard voice must not lift this.
+            scene.owner_talk.worried_at = scene.guest_talk_state.worried_at = now
+        if owner:
+            self._owner_met_on = self._today()
 
     def _unknown_voice(self) -> Speaker | None:
         """A clip nobody could check is not the owner's once a voice is enrolled."""
@@ -195,11 +264,24 @@ class SceneTracker:
             return MemoryScope.NONE
         if hearing.speaker in (None, Speaker.OWNER):
             return MemoryScope.ALL
-        if hearing.speaker is Speaker.UNSURE and self._owner_goes_on(
-            self._scene(conversation_id), hearing
+        scene = self._scene(conversation_id)
+        if hearing.speaker is Speaker.UNSURE and (
+            self._owner_goes_on(scene, hearing) or self._face_confirms(scene, hearing)
         ):
             return MemoryScope.ALL
         return MemoryScope.OPEN
+
+    def _face_confirms(self, scene: _Scene, hearing: Hearing) -> bool:
+        """Voice and face together: neither alone was enough."""
+        now = self._clock()
+        return (
+            scene.faces is not None
+            and scene.faces.owner
+            and scene.faces.count == 1
+            and now - scene.faces_at <= FACE_CONFIRMS_SECONDS
+            and (hearing.speaker_score or 0.0) >= FACE_CONFIRMS_VOICE_MIN
+            and now - scene.voices.get(Speaker.OTHER, -1e9) > NOBODY_ELSE_SECONDS
+        )
 
     def _owner_goes_on(self, scene: _Scene, hearing: Hearing) -> bool:
         if hearing.voiced_seconds is None:
@@ -240,9 +322,39 @@ class SceneTracker:
             )
         ]
 
-    def answered_guest(self, conversation_id: str, said: str, reply: str) -> None:
+    def owner_history(
+        self, conversation_id: str, history: Sequence[Mapping[str, str]]
+    ) -> list[dict[str, str]] | None:
+        """The browser's history with other people's words marked; None if none are.
+
+        The browser stores every exchange alike, so without this DORA takes a
+        visitor's name and wishes for the owner's.
+        """
+        scene = self._scene(conversation_id)
+
+        def label(message: Mapping[str, str]) -> str:
+            if message["role"] != "user":
+                return ""
+            if message["content"] in scene.said_by_others:
+                return f"{SOMEBODY_ELSE_SAID} "
+            if message["content"] in scene.said_by_unsure:
+                return f"{UNSURE_WHO_SAID} "
+            return ""
+
+        labels = [label(message) for message in history]
+        if not any(labels):
+            return None
+        return [
+            {"role": message["role"], "content": label + message["content"]}
+            for label, message in zip(labels, history, strict=True)
+        ]
+
+    def answered_guest(
+        self, conversation_id: str, said: str, reply: str, *, stranger: bool = True
+    ) -> None:
         scene = self._scene(conversation_id)
         scene.guest_talk.append((said, reply))
+        (scene.said_by_others if stranger else scene.said_by_unsure).append(said)
         scene.guest_answered_at = self._clock()
         scene.introduced = True
 
@@ -301,6 +413,92 @@ class SceneTracker:
             scene.voices[hearing.speaker] = self._clock()
             scene.last_speaker = hearing.speaker
 
+    def needs_face(self, conversation_id: str) -> bool:
+        """Whether a look at the camera could tell who is there."""
+        try:
+            enrolled = self._identity is not None and self._identity.face_enrolled
+        except Exception:  # noqa: BLE001 - awareness is optional
+            return False
+        scene = self._scene(conversation_id)
+        fresh = self._clock() - scene.faces_at <= FACE_CONFIRMS_SECONDS
+        return enrolled and not (scene.faces is not None and fresh)
+
+    def recognition(
+        self,
+        conversation_id: str,
+        hearing: Hearing,
+        scope: MemoryScope,
+        *,
+        camera_on: bool,
+        name: str | None = None,
+    ) -> str:
+        """What DORA really knows about who is talking, to answer such a question.
+
+        Without it the model makes up that it knows a voice, or that it cannot.
+        """
+        identity = self._identity
+        try:
+            has_voice = identity is not None and identity.voice_enrolled
+            outdated = identity is not None and identity.voice_outdated
+            has_face = identity is not None and identity.face_enrolled
+        except Exception:  # noqa: BLE001 - an unreadable profile proves nothing
+            has_voice = outdated = has_face = False
+        scene = self._scene(conversation_id)
+        fresh = self._clock() - scene.faces_at < FACES_SECONDS
+        faces = scene.faces if fresh else None
+
+        if not has_voice:
+            voice = "your owner has not registered a voice yet, so you cannot know it"
+        elif hearing.typed:
+            voice = (
+                "registered, but this message was typed: you heard no voice, so do not "
+                "say that you know them by it"
+            )
+        elif outdated:
+            voice = "the registered samples are out of date and must be recorded again"
+        elif hearing.speaker is Speaker.OWNER:
+            voice = "it matches your owner's registered voice"
+        elif hearing.speaker is Speaker.OTHER:
+            voice = "it does not match your owner's registered voice"
+        elif (hearing.voiced_seconds or 0.0) < MIN_VOICED_SECONDS:
+            voice = "registered, but this was too short to be sure"
+        else:
+            voice = "registered, but it was not clear enough this time to be sure"
+        if not has_face:
+            face = "your owner has not registered a face yet, so you cannot know it" + (
+                "" if camera_on else "; the camera is off too, so you see nobody now"
+            )
+        elif faces is not None and faces.count:
+            face = describe_faces(faces)
+        elif camera_on:
+            face = "registered, but you see no face in front of the camera"
+        else:
+            face = "registered, but the camera is off, so you see nobody now"
+
+        if scope is MemoryScope.ALL and hearing.typed:
+            who = (
+                "treat them as your owner"
+                + (f", {name}" if name else "")
+                + ": they are logged in to the account"
+            )
+        elif scope is MemoryScope.ALL and hearing.speaker is not None:
+            who = "this is your owner" + (f", {name}" if name else "")
+        elif scope is MemoryScope.ALL:
+            who = (
+                "treat them as your owner"
+                + (f", {name}" if name else "")
+                + ", but you go by the account, not by voice or face"
+            )
+        elif hearing.speaker is Speaker.OTHER:
+            who = "this is not your owner, and you do not know who it is"
+        else:
+            who = (
+                "you cannot tell yet; say so lightly and ask for one longer sentence"
+                if not outdated
+                else "you cannot tell until the voice is recorded again"
+            )
+        return RECOGNITION_GUIDANCE.format(voice=voice, face=face, who=who)
+
     def should_remind_noise(
         self,
         conversation_id: str,
@@ -337,22 +535,25 @@ class SceneTracker:
 
         lines: list[str] = []
         if scope is MemoryScope.OPEN:
-            lines.append(GUEST_GUIDANCE)
+            stranger = hearing.speaker is Speaker.OTHER
+            lines.append(GUEST_GUIDANCE if stranger else UNSURE_GUIDANCE)
+            lines.append(ABOUT_OWNER_GUIDANCE)
             if hearing.speaker is Speaker.OTHER and not scene.introduced:
                 lines.append(
                     "- You have not met this person in this conversation: unless they "
                     "ask about your owner or already used your name, first say who you "
                     "are, in at most 12 words."
                 )
-        elif hearing.speaker is Speaker.OWNER:
+        elif hearing.speaker is not None and scope is MemoryScope.ALL:
             lines.append("- The voice is your owner's; talk as the friends you are.")
         if others and scope is MemoryScope.OPEN:
             lines.append("- Other people are around. Keep it short.")
         elif others:
             lines.append(
                 "- Other people are around. Keep it short, speak so everyone can "
-                "join in, and do not bring up the owner's personal matters or "
-                "memories unless the owner asks."
+                'join in ("hai bạn", "cả nhà"), do not guess who they are, and do not '
+                "bring up the owner's personal matters or memories unless the owner "
+                "asks."
             )
         elif faces and faces.owner:
             lines.append("- Your owner seems to be alone with you; relax and chat.")

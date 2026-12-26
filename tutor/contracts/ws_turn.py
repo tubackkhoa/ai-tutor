@@ -205,8 +205,14 @@ class TurnInfoEvent(BaseModel):
         "ignored_not_owner",
         "ignored_not_addressed",
         "ignored_noise",
+        "stopped",
     ]
     memory_scope: Literal["all", "open", "none"]
+    behavior: Literal["answer", "ask_again", "open_up", "observe", "silent"] = "observe"
+    reason: str = ""
+    rejected: list[str] = Field(default_factory=list)
+    intent: str = "unclear"
+    steps: list[str] = Field(default_factory=list)
     simulated: list[str]
     interrupted: bool
     ms: dict[str, int]

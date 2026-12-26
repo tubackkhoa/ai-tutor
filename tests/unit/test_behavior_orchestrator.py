@@ -117,8 +117,8 @@ def test_learning_question_is_answered_directly() -> None:
     )
 
     assert plan.decision.mode is BehaviorMode.LEARNING
-    assert "answer it directly" in plan.decision.guidance
-    assert "hint before the full answer" not in plan.decision.guidance
+    assert plan.decision.learning
+    assert not plan.decision.practice
 
 
 def test_practice_request_encourages_own_attempt() -> None:
@@ -130,4 +130,4 @@ def test_practice_request_encourages_own_attempt() -> None:
     )
 
     assert plan.decision.mode is BehaviorMode.LEARNING
-    assert "hint before the full answer" in plan.decision.guidance
+    assert plan.decision.practice

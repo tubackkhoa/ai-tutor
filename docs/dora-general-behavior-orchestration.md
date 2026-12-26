@@ -35,12 +35,41 @@ The current deterministic priority is:
 chosen behavior. Safety remains active as a background filter even when it is
 not the primary behavior.
 
+## Dialogue Flow
+
+What DORA does with a turn is chosen by `orchestration/dialogue_flow.py`, a
+LangGraph graph of rules. It asks no model, and the same turn always gives the same
+plan (the early reply depends on that).
+
+```text
+START -> perceive -> understand -> arbitrate -+-> one step ----------+-> coordinate -> END
+                                              +-> comfort beside it -+
+```
+
+- `perceive`: settled before the words: safety, nothing heard, DORA speaking first.
+- `understand`: intent, feeling and clear cases (`domain/situation.py`).
+- `arbitrate`: exactly one behaviour (answer, ask again, open up, observe, silent)
+  with its reason and what lost. Exclusions first, then the cases in `_cases` order.
+- The step adds only its own lines (`domain/dialogue_steps.py`). The core prompt
+  (`domain/prompts.py`) holds only what every turn needs.
+- `coordinate`: whether to ask back, offers, the name, a break, reading a transcript.
+
+What has to last between turns is times and counts in `application/talk_state.py`,
+kept apart for the owner and for others: a refused offer rests 5 minutes, nothing
+playful is offered for 10 minutes after a worrying disclosure, a break is suggested
+after 20 minutes, a story has at most four parts. "Dừng", "thôi", "im đi" end the turn
+as `empty_transcript` with `nothing_to_say`.
+
+`turn_info` carries `behavior`, `reason`, `rejected`, `intent` and `steps` as codes,
+never words. To add a case: a pattern in `situation.py`, a step with its lines, one
+line in `_cases`, and a sentence in `tests/unit/test_dialogue_flow.py`.
+
 ## Graph-To-Code Mapping
 
 | Graph node | Current implementation | Status |
 |------------|------------------------|--------|
 | [GBO] General Behavior Orchestration | `BehaviorOrchestrator.plan()` returns one `TurnBehavior` | Implemented |
-| [ARB] Arbitration | Deterministic precedence in `BehaviorOrchestrator` | Implemented |
+| [ARB] Arbitration | Capabilities: `BehaviorOrchestrator`; what to do with the turn: `DialogueFlow` (LangGraph) | Implemented |
 | [SES] Session | Conversation ID plus bounded client history; behavior guidance preserves continuity | Implemented |
 | [SYN] Synergizing | Active-capability plan and multi-capability synergy flag | Implemented |
 | [SAF] Safety filters | LangGraph child-safety flow (`orchestration/safety_flow.py`): bilingual rules, optional classifier, fixed support/redirect replies, category guidance | Implemented |

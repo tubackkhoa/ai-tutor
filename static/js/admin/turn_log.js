@@ -12,12 +12,20 @@ export const DECISIONS = Object.freeze({
   safety: 'câu an toàn',
   ignored_not_owner: 'bỏ qua: không phải chủ nhân',
   ignored_not_addressed: 'bỏ qua: không nói với DORA',
-  ignored_noise: 'bỏ qua: không nghe ra lời'
+  ignored_noise: 'bỏ qua: không nghe ra lời',
+  stopped: 'im vì được bảo dừng'
 });
 export const SCOPES = Object.freeze({
   all: 'tất cả',
   open: 'chỉ mức mở',
   none: 'không dùng'
+});
+export const BEHAVIORS = Object.freeze({
+  answer: 'trả lời',
+  ask_again: 'hỏi lại',
+  open_up: 'gợi mở',
+  observe: 'quan sát tiếp',
+  silent: 'im lặng'
 });
 export const SOURCES = Object.freeze({
   voice_high: 'giọng Mẹ',
