@@ -6,18 +6,9 @@ __pycache__/
 .claude
 .coverage
 node_modules/
-data/*.db
-data/*.db-*
+data/
 models/
 outputs/
 voice/reference-clone.wav
 mcp_servers.json
-# Voice recordings and cloned-voice profiles are personal data.
-data/*.wav
-data/voice/
-data/identity/
-# Password hashes, the session key and each account's voice, face and memories.
-data/accounts.json*
-data/session.key*
-data/devices.json*
-data/profiles/
+
