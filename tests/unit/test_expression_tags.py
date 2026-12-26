@@ -37,6 +37,18 @@ def _run(text: str, size: int, **options) -> tuple[str, list[ExpressionCue]]:
             [ExpressionCue("curious", 2), ExpressionCue("happy", 3)],
         ),
         ("[[face:Happy]] Vui quá", "Vui quá", [ExpressionCue("happy", 2)]),
+        # The model forgets "FACE:" now and then.
+        (
+            "[[curious:2]] Ồ, con gì đây? [[happy:2]] Khủng long!",
+            "Ồ, con gì đây? Khủng long!",
+            [ExpressionCue("curious", 2), ExpressionCue("happy", 2)],
+        ),
+        ("[[ happy : 3 ]] Vui", "Vui", [ExpressionCue("happy", 3)]),
+        ("[[Smile]] Chào", "Chào", [ExpressionCue("smile", 2)]),
+        ("[[vui vẻ:2]] Chào", " Chào", []),
+        ("Chào [[hap", "Chào ", []),
+        ("Bảng [[a, b], [c, d]] nhé", "Bảng [[a, b], [c, d]] nhé", []),
+        ("Hết [", "Hết [", []),
         ("[[FACE:angry:2]] Chào", "Chào", []),
         ("[[FACE:obedient:2]] Chào", "Chào", []),
         ("[[FACE:happy:9]] Chào", " Chào", []),

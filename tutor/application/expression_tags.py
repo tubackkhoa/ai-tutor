@@ -1,4 +1,7 @@
-"""Take [[FACE:id:strength]] tags out of the reply the LLM is streaming."""
+"""Take [[FACE:id:strength]] tags out of the reply the LLM is streaming.
+
+The model sometimes forgets "FACE:" and writes [[happy:2]]; that counts too.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +9,20 @@ import re
 
 from tutor.domain.expression import ExpressionCue
 
-_TAG = re.compile(r"\[\[FACE:([a-z_]{2,24})(?::([1-3]))?\]\]\s?", re.IGNORECASE)
-_OPEN = "[[FACE:"
-_OPEN_RE = re.compile(re.escape(_OPEN), re.IGNORECASE)
+_TAG = re.compile(
+    r"\[\[\s*(?:FACE\s*:\s*)?([a-z_]{2,24})\s*(?::\s*([1-3])\s*)?\]\]\s?",
+    re.IGNORECASE,
+)
+_OPEN = "[["
+_FACE_OPEN = re.compile(r"\[\[\s*FACE\s*:", re.IGNORECASE)
+# Not a face DORA knows, yet nothing to read aloud. "a[[0]]" is ordinary text.
+_MALFORMED = re.compile(
+    r"\[\[\s*(?:FACE\s*:.*?|[^\W\d][\w\s:]*)\]\]", re.IGNORECASE | re.DOTALL
+)
+# May still become one of the two above.
+_PARTIAL = re.compile(
+    r"\[\[\s*(?:FACE\s*:.*|[^\W\d][\w\s:]*\]?)?", re.IGNORECASE | re.DOTALL
+)
 _MAX_TAG_CHARS = 40
 
 
@@ -26,50 +40,45 @@ class ExpressionTagFilter:
 
     def feed(self, delta: str) -> list[str | ExpressionCue]:
         self._held += delta
-        out: list[str | ExpressionCue] = []
-        while match := _TAG.search(self._held):
-            # "]]" came last: wait for one more character to swallow its space.
-            if match.end() == len(self._held) and not match.group(0).endswith(" "):
-                break
-            self._text(out, self._held[: match.start()])
-            self._cue(out, match)
-            self._held = self._held[match.end() :]
-        keep = self._partial_start()
-        self._text(out, self._held[:keep])
-        self._held = self._held[keep:]
-        return out
+        return self._drain(final=False)
 
     def flush(self) -> list[str | ExpressionCue]:
-        out: list[str | ExpressionCue] = []
-        while match := _TAG.search(self._held):
-            self._text(out, self._held[: match.start()])
-            self._cue(out, match)
-            self._held = self._held[match.end() :]
-        cut = self._open_at()
-        self._text(out, self._held if cut < 0 else self._held[:cut])
+        out = self._drain(final=True)
+        self._text(out, self._held)
         self._held = ""
         return out
 
-    def _open_at(self) -> int:
-        match = _OPEN_RE.search(self._held)
-        return match.start() if match else -1
-
-    def _partial_start(self) -> int:
-        start = self._open_at()
-        if start >= 0:
-            end = self._held.find("]]", start)
-            if end < 0 and len(self._held) - start <= _MAX_TAG_CHARS:
-                return start
-            if end >= 0 and _TAG.match(self._held, start):
-                return start
-            # Malformed: drop up to "]]", or just the opening if it never closes.
-            stop = end + 2 if end >= 0 else start + len(_OPEN)
-            self._held = self._held[:start] + self._held[stop:]
-            return self._partial_start()
-        for size in range(min(len(_OPEN) - 1, len(self._held)), 0, -1):
-            if _OPEN.startswith(self._held[-size:].upper()):
-                return len(self._held) - size
-        return len(self._held)
+    def _drain(self, *, final: bool) -> list[str | ExpressionCue]:
+        out: list[str | ExpressionCue] = []
+        while (start := self._held.find(_OPEN)) >= 0:
+            self._text(out, self._held[:start])
+            self._held = self._held[start:]
+            if tag := _TAG.match(self._held):
+                # "]]" came last: wait for one more character to swallow its space.
+                if (
+                    not final
+                    and tag.end() == len(self._held)
+                    and self._held.endswith("]")
+                ):
+                    return out
+                self._cue(out, tag)
+                self._held = self._held[tag.end() :]
+            elif malformed := _MALFORMED.match(self._held):
+                self._held = self._held[malformed.end() :]
+            elif len(self._held) <= _MAX_TAG_CHARS and _PARTIAL.fullmatch(self._held):
+                if final and self._held.strip() != _OPEN:
+                    self._held = ""
+                return out
+            elif opening := _FACE_OPEN.match(self._held):
+                # It never closes: only the opening goes.
+                self._held = self._held[opening.end() :]
+            else:
+                self._text(out, _OPEN)
+                self._held = self._held[len(_OPEN) :]
+        keep = len(self._held) - self._held.endswith("[")
+        self._text(out, self._held[:keep])
+        self._held = self._held[keep:]
+        return out
 
     def _cue(self, out: list[str | ExpressionCue], match: re.Match[str]) -> None:
         name = match.group(1).lower()
